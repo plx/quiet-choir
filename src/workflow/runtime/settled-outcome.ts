@@ -157,17 +157,19 @@ export interface ItemClaimFacts {
  * the skipped-work check refuses the run on every resume (#919). Unfinished work needs no claim: a
  * completed run marks it superseded.
  *
- * Steps record the items around them. Maps and child frames do not, so they are found by the item's
- * ID prefix, or by the steps inside a child frame whose long ID was hashed. Two kinds of work have no
- * trace of the item, so they are not found: work done through a bound view from outside the map, and
- * a hashed child frame without a recorded step. @internal
+ * Work records the items that launched it (`launchItems`; `mapItems` when a step has only that), so an
+ * item finds its own exactly. Maps and child frames saved before schema revision 35 have no items.
+ * They are found by the item's ID prefix, or by the steps inside a child frame whose long ID was
+ * hashed (ADR 0008, the #919 amendment). @internal
  */
 export function unclaimedItemWork(facts: ItemClaimFacts): OwnedRecords {
   const { item, frame, record, used, visitedMaps, saved } = facts;
   const children = record.children ?? {};
-  const steps = Object.entries(record.steps).filter(([, step]) =>
-    step.mapItems?.some((scope) => scope.item === item),
+  const steps = Object.entries(record.steps).filter(
+    ([, step]) =>
+      step.launchItems?.includes(item) ?? step.mapItems?.some((scope) => scope.item === item),
   );
+  // Only for maps and frames without `launchItems`.
   const frames = new Set<string>();
   for (const [, step] of steps)
     // A frame that this execution entered again counts too: it may hold a map that it did not reach.
@@ -185,14 +187,15 @@ export function unclaimedItemWork(facts: ItemClaimFacts): OwnedRecords {
         ([id, map]) =>
           !visitedMaps.has(id) &&
           !saved.has(id) &&
-          (id.startsWith(item) || (map.frame !== undefined && frames.has(map.frame))) &&
+          (map.launchItems?.includes(item) ??
+            (id.startsWith(item) || (map.frame !== undefined && frames.has(map.frame)))) &&
           (map.status === 'completed' || map.items.some((entry) => entry.status === 'completed')),
       )
       .map(([id]) => id),
     children: Object.entries(children)
       .filter(
         ([id, child]) =>
-          frames.has(id) &&
+          (child.launchItems?.includes(item) ?? frames.has(id)) &&
           !used.has(id) &&
           !saved.has(id) &&
           (child.status === 'completed' || child.settled !== undefined),

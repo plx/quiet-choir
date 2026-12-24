@@ -1,0 +1,419 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "children": {
+    "child:b881189e85f867e3f186ba6c66332e6441e785d491216ce0882af8094c4c807c": {
+      "declared": true,
+      "depth": 1,
+      "error": null,
+      "finishedAt": "2026-12-24T18:07:49.633Z",
+      "inputDigest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "label": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+      "parent": null,
+      "schemaDigest": "bd46d28c8188dcdaf339bd8996d8007d0b0bef383abe8e53d5f1d9cb72ead5d2",
+      "startedAt": "2026-12-24T18:07:49.622Z",
+      "status": "completed",
+      "workflow": { "name": "child", "version": "1" }
+    },
+    "x/1/kid": {
+      "declared": true,
+      "depth": 1,
+      "error": null,
+      "finishedAt": "2026-12-24T18:07:49.619Z",
+      "inputDigest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "label": "kid",
+      "parent": null,
+      "schemaDigest": "bd46d28c8188dcdaf339bd8996d8007d0b0bef383abe8e53d5f1d9cb72ead5d2",
+      "startedAt": "2026-12-24T18:07:49.610Z",
+      "status": "completed",
+      "workflow": { "name": "child", "version": "1" }
+    }
+  },
+  "createdAt": "2026-12-24T18:07:49.521Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": "Workflow interrupted.",
+  "errorStack": "Error: Workflow interrupted.\n    at <anonymous> (/fixture/gen.mts:17:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:470:34)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:411:17)\n    at async Promise.all (index 1)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:402:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1754:20)",
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T18:07:49.523Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    },
+    {
+      "at": "2026-12-24T18:07:49.650Z",
+      "data": null,
+      "execution": 1,
+      "message": "Workflow interrupted.",
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.cancelled"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": "2026-12-24T18:07:49.637Z",
+      "error": "Workflow interrupted.",
+      "errorStack": "Error: Workflow interrupted.\n    at <anonymous> (/fixture/gen.mts:17:25)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:470:34)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:411:17)\n    at async Promise.all (index 1)\n    at async <anonymous> (/fixture/src/workflow/runtime/map.ts:402:9)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1754:20)",
+      "n": 1,
+      "outcome": "cancelled",
+      "pid": 14522,
+      "startedAt": "2026-12-24T18:07:49.522Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "513c843b-be36-4235-9194-bd9ddd22b622",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "none", "previousKinds": [] },
+  "id": "cancelled-item",
+  "input": null,
+  "maps": {
+    "x": {
+      "components": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "items": "463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c",
+        "keys": "53d7f4a048bd0daee134c84d46a9de1de3d4c71942f740eb4f964d3fccbeecf3",
+        "mapper": "aa5bc61f44d5f633935d04cbccf2654c56806fc924b0083a6cb6b7545369ad64",
+        "version": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      },
+      "fingerprint": "8eccab88e33a5dd1420b92d4be7b61390e580d568a2bbbdf79adaf367d1912de",
+      "items": [
+        { "maps": [], "outcome": null, "status": "running", "steps": [] },
+        { "maps": [], "outcome": null, "status": "running", "steps": [] }
+      ],
+      "seq": 1,
+      "status": "running"
+    },
+    "x/1/inner": {
+      "components": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "items": "d0bca111f8628137adc4c16f123496dcdd1d590d06cb5d9acd68b39fe656fb97",
+        "keys": "a37bbbb0764cc5bf8d8c251cb1c95e3d2e142934792916ccb362ceb5902d9f0b",
+        "mapper": "aa5bc61f44d5f633935d04cbccf2654c56806fc924b0083a6cb6b7545369ad64",
+        "version": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+      },
+      "fingerprint": "2e2a416ea4e740d7b7d2b8e9ec2b8643df1dfb520f54bbb4f5f4fea36d1f5173",
+      "items": [
+        {
+          "children": [],
+          "maps": [],
+          "outcome": { "ok": true, "value": 1798135669594 },
+          "status": "completed",
+          "steps": ["x/1/inner/0/deep"]
+        }
+      ],
+      "seq": 3,
+      "status": "completed"
+    }
+  },
+  "maxChildDepth": 8,
+  "nextWakeAt": null,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "recoveryCause": { "kind": "cancelled" },
+  "recoveryHint": "Resume with --resume to continue; completed steps are reused.",
+  "replayWarnings": [],
+  "rootCause": {
+    "effect": null,
+    "error": "Workflow interrupted.",
+    "errorKind": null,
+    "stepId": null
+  },
+  "runBudget": { "maxRunAgentAttempts": null, "maxRunCostUsd": null, "maxWindowUtilization": null },
+  "schemaRevision": 32,
+  "seq": 17,
+  "sessionSalt": "76f6310e-8a49-4563-a683-483468e8ae71",
+  "status": "cancelled",
+  "steps": {
+    "child:b881189e85f867e3f186ba6c66332e6441e785d491216ce0882af8094c4c807c/leaf": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 1,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T18:07:49.628Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T18:07:49.627Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 1,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T18:07:49.628Z",
+      "frame": "child:b881189e85f867e3f186ba6c66332e6441e785d491216ce0882af8094c4c807c",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 3,
+      "mapItems": [
+        {
+          "invocation": "7482a2cb441c63f1bb994e13fe330dc89db236ea1231190ab59e2fca1b83c670",
+          "item": "x/1/"
+        }
+      ],
+      "output": 1798135669628,
+      "phase": null,
+      "request": null,
+      "seq": 6,
+      "settleStamp": 4,
+      "startedAt": "2026-12-24T18:07:49.627Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "x/1/first": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 12,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T18:07:49.583Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T18:07:49.571Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 12,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T18:07:49.583Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "mapItems": [
+        {
+          "invocation": "7482a2cb441c63f1bb994e13fe330dc89db236ea1231190ab59e2fca1b83c670",
+          "item": "x/1/"
+        }
+      ],
+      "output": 1798135669583,
+      "phase": null,
+      "request": null,
+      "seq": 2,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T18:07:49.571Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "x/1/inner/0/deep": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 4,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T18:07:49.594Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T18:07:49.590Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 4,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T18:07:49.594Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 1,
+      "mapItems": [
+        {
+          "invocation": "7482a2cb441c63f1bb994e13fe330dc89db236ea1231190ab59e2fca1b83c670",
+          "item": "x/1/"
+        },
+        {
+          "invocation": "06753a361acaaedbbadbc77dfdd857a794fd1b31a03ec84566a1d66d1134703c",
+          "item": "x/1/inner/0/"
+        }
+      ],
+      "output": 1798135669594,
+      "phase": null,
+      "request": null,
+      "seq": 4,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T18:07:49.590Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "x/1/kid/leaf": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 1,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T18:07:49.617Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T18:07:49.616Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 1,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T18:07:49.617Z",
+      "frame": "x/1/kid",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 2,
+      "mapItems": [
+        {
+          "invocation": "7482a2cb441c63f1bb994e13fe330dc89db236ea1231190ab59e2fca1b83c670",
+          "item": "x/1/"
+        }
+      ],
+      "output": 1798135669617,
+      "phase": null,
+      "request": null,
+      "seq": 5,
+      "settleStamp": 3,
+      "startedAt": "2026-12-24T18:07:49.616Z",
+      "status": "completed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T18:07:49.650Z",
+  "workflow": {
+    "fingerprint": "c8e7ba86e205faa6825d1329d61c4ef7474ddafb95caf66443cc5f4b70dcab08",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "d03c54f3209978faa97a15da835462ec5e01a40c5e9d54bb6d859999ac2ccd22"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

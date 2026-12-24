@@ -662,7 +662,15 @@ makes the next effect create the checkout again when they did not finish. `launc
 `worktrees.files` and `hooks`, the text of the two flags. Older records read and resume unchanged. A
 checkout that such a run still has counts as not prepared, so its next step copies the files and
 runs the hook there. A revision-33 build cannot read a record whose launch policy has one of the
-flags, and refuses to resume, fork or rewrite any other revision-34 record.
+flags, and refuses to resume, fork or rewrite any other revision-34 record. Revision 35 (#939) is
+nested-only: settled maps in `maps` and child frames in `children` gain `launchItems`, the ID
+prefixes of the map items that launched them, outermost first, and `[]` outside every item. A step
+in `steps` gains it only when its `mapItems` do not list the same items, which happens when it was
+launched through a `ctx.within` view that was bound elsewhere. A `cancelSiblings` map finds the
+completed work of a cancelled item by it ([ADR 0008](decisions/0008-scoped-fan-out.md)). Older
+records read, replay and resume unchanged, and their work is found by its IDs, as before. A map
+gains the field when a resume runs it again. A revision-34 build reads a revision-35 record, but its
+parse strips `launchItems`, so it refuses to rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

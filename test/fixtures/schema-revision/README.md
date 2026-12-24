@@ -812,6 +812,23 @@ cancelled and that do not say why. The journal was empty, so only `run.json` is 
 paths are scrubbed to `/fixture/...` and the file was formatted with Prettier; nothing else was
 edited. Its read-view digest was computed on the same unmodified source from this file.
 
+`cancelled-item-checkpoint.json` was generated the same way at the base `855379f` of its change,
+before settled maps, child frames and steps recorded the items that launched them (#939) in
+revision 35. Its run ID is `cancelled-item`. It ran the definition that the tests of interrupted map
+items in `test/record-schema-revision.test.ts` still run, with `concurrency: 2` on both maps and
+this mapper. Item 0 waited, and item 1 did its work and then aborted the run's signal with
+`new Error('Workflow interrupted.')`:
+
+- `ctx.now('first')`;
+- a settled map `inner` with one item, which ran `ctx.now('deep')`;
+- the child frame `kid`, which ran `ctx.now('leaf')`;
+- the same child under an ID of 100 characters, which is saved as a hash.
+
+It carries `schemaRevision: 32` and has two running map items. The journal was empty, so only
+`run.json` is checked in. Stack paths are scrubbed to `/fixture/...` and the file was formatted with
+Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified base
+from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

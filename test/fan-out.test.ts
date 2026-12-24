@@ -15,6 +15,7 @@ import {
   z,
   type FanOutFailure,
   type MapStepError,
+  type RunRecord,
   type Settled,
   type WorkflowContext,
   type WorkflowEvent,
@@ -23,6 +24,7 @@ import { validateRunRecord } from '../src/workflow/runtime/record.js';
 import { FailureOrigins } from '../src/workflow/runtime/fan-out.js';
 import { ConfigurationError } from '../src/workflow/runtime/configuration-error.js';
 import { errorKind, rootCauseKind } from '../src/workflow/runtime/step-error.js';
+import { unclaimedItemWork } from '../src/workflow/runtime/settled-outcome.js';
 import { EventLineMemory, formatEventLine } from '../src/workflow/loader/events.js';
 import type { EventLine } from '../src/workflow/loader/event-line.js';
 import { it } from './setup/state-dir.js';
@@ -1960,6 +1962,217 @@ describe('completed work of an item that its map cancelled after an interruption
       });
     },
   );
+});
+
+describe('completed work of a cancelled item without the item in its ID (#939)', () => {
+  const leaf = defineWorkflow({
+    name: 'leaf',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    run: () => Promise.resolve(null),
+  });
+  const parent = defineWorkflow({
+    name: 'parent',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    children: [leaf],
+    run: (ctx) => ctx.workflow('kid', leaf, null),
+  });
+  const settled = { concurrency: 1, onError: 'return' } as const;
+
+  interface Work {
+    readonly run: (ctx: WorkflowContext, view: WorkflowContext, item: number) => Promise<unknown>;
+    readonly steps?: (item: number) => string[];
+    readonly maps?: (item: number) => string[];
+    /** How many frames the item owns; their IDs may be hashes. */
+    readonly children?: number;
+  }
+  const cases: Readonly<Record<string, Work>> = {
+    'a step through a view bound outside the map': {
+      run: (_ctx, view, item) => view.now(`first-${String(item)}`),
+      steps: (item) => [`v/first-${String(item)}`],
+    },
+    'a wait through such a view': {
+      run: (_ctx, view, item) =>
+        view.poll(`ready-${String(item)}`, {
+          input: null,
+          schema: z.null(),
+          observe: () => Promise.resolve({ done: true as const, value: null }),
+          every: 1000,
+          timeoutMs: 60_000,
+        }),
+      steps: (item) => [`v/ready-${String(item)}`],
+    },
+    'a settled map through such a view': {
+      run: (ctx, view, item) =>
+        view.map(`inner-${String(item)}`, [0], settled, () => ctx.now('deep')),
+      steps: (item) => [`v/inner-${String(item)}/0/deep`],
+      maps: (item) => [`v/inner-${String(item)}`],
+    },
+    'a child frame through such a view': {
+      run: (_ctx, view, item) => view.workflow(`kid-${String(item)}`, leaf, null),
+      children: 1,
+    },
+    'a step through such a view in a nested map': {
+      run: (ctx, view, item) =>
+        ctx.map('inner', [0], { concurrency: 1 }, () => view.now(`deep-${String(item)}`)),
+      steps: (item) => [`v/deep-${String(item)}`],
+    },
+    'child frames without a step under a hashed ID': {
+      run: (ctx) => ctx.workflow('k'.repeat(100), parent, null),
+      children: 2,
+    },
+  };
+
+  it.for(Object.keys(cases))(
+    'claims %s, for its own item only',
+    async (name, { stateDir, runs }) => {
+      const work = cases[name];
+      if (work === undefined) throw new Error(name);
+      const interrupt = new AbortController();
+      let resuming = false;
+      let blocked = 0;
+      const definition = defineWorkflow({
+        name: 'fanout',
+        version: '1',
+        input: z.null(),
+        output: z.unknown(),
+        children: [parent, leaf],
+        run: (ctx) => {
+          const view = ctx.within('v');
+          return ctx.map(
+            'x',
+            [0, 1, 2],
+            { concurrency: resuming ? 1 : 3, onError: 'return', cancelSiblings: true },
+            async (item) => {
+              if (item === 0 && resuming) throw new Error('item failed');
+              if (item !== 0) await work.run(ctx, view, item);
+              const { signal } = ctx;
+              return new Promise<null>((_resolve, reject) => {
+                signal.addEventListener('abort', () => {
+                  reject(signal.reason as Error);
+                });
+                blocked += 1;
+                if (blocked === 3) interrupt.abort(new Error('Workflow interrupted.'));
+              });
+            },
+          );
+        },
+      });
+      await expect(
+        runs.run(definition, { ...options(stateDir), signal: interrupt.signal }),
+      ).rejects.toThrow('Workflow interrupted.');
+
+      resuming = true;
+      const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
+      expect(resumed.output).toEqual([
+        {
+          ok: false,
+          error: { message: 'item failed', kind: 'unknown', attempts: 1, stepId: null },
+        },
+        cancelledBy(null, 1, null),
+        cancelledBy(null, 1, null),
+      ]);
+      const items = resumed.maps?.['x']?.items ?? [];
+      for (const item of [1, 2]) {
+        expect(items[item]?.steps).toEqual(work.steps?.(item) ?? []);
+        expect(items[item]?.maps).toEqual(work.maps?.(item) ?? []);
+        expect(items[item]?.children).toHaveLength(work.children ?? 0);
+      }
+      const frames = items.flatMap((item) => item.children ?? []);
+      expect(frames.toSorted()).toEqual(Object.keys(resumed.children ?? {}).toSorted());
+      // The saved outcomes replay.
+      const again = await runs.run(definition, { ...options(stateDir), resume: true });
+      expect(again.output).toEqual(resumed.output);
+    },
+  );
+
+  it('saves the launching items with work, and with a step only when its ID does not say them', async ({
+    stateDir,
+    runs,
+  }) => {
+    const run = await runs.run(
+      defineWorkflow({
+        name: 'fanout',
+        version: '1',
+        input: z.null(),
+        output: z.unknown(),
+        children: [leaf],
+        run: async (ctx) => {
+          const outside = ctx.within('v');
+          await ctx.now('root');
+          await ctx.map('x', ['a'], { ...settled, key: (key) => key }, async () => {
+            await ctx.now('own');
+            await outside.now('view');
+            await ctx.workflow('kid', leaf, null);
+            const inside = ctx.within('w');
+            await ctx.map('y', ['b'], { ...settled, key: (key) => key }, () => inside.now('deep'));
+            return null;
+          });
+          return null;
+        },
+      }),
+      options(stateDir),
+    );
+    const launched = (records: Readonly<Record<string, { launchItems?: string[] }>> = {}) =>
+      Object.fromEntries(Object.entries(records).map(([id, entry]) => [id, entry.launchItems]));
+    expect(launched(run.steps)).toEqual({
+      root: undefined,
+      'x/a/own': undefined,
+      'v/view': ['x/a/'],
+      'x/a/w/deep': ['x/a/', 'x/a/y/b/'],
+    });
+    expect(launched(run.maps)).toEqual({ x: [], 'x/a/y': ['x/a/'] });
+    expect(launched(run.children)).toEqual({ 'x/a/kid': ['x/a/'] });
+  });
+
+  it('saves where a fork used a copied step, not where the source ran it', async ({
+    stateDir,
+    runs,
+  }) => {
+    const definition = (mapped: boolean) =>
+      workflow((ctx) => {
+        const view = ctx.within('v');
+        const first = () => view.now('first');
+        return mapped ? ctx.map('x', [0], { concurrency: 1 }, first) : first();
+      });
+    const source = await runs.run(definition(true), options(stateDir));
+    expect(source.steps['v/first']?.launchItems).toEqual(['x/0/']);
+    const fork = await runs.run(definition(false), {
+      ...options(stateDir),
+      runId: 'fork',
+      forkFrom: { runId: 'fanout' },
+    });
+    expect(fork.steps['v/first']).toMatchObject({ reusedFrom: { runId: 'fanout' } });
+    expect(fork.steps['v/first']).not.toHaveProperty('launchItems');
+  });
+
+  it('does not claim work by its ID when the record says who launched it', () => {
+    const map = { fingerprint: '', status: 'completed', items: [] } as const;
+    const child = { parent: null, status: 'completed' } as const;
+    const record = (launchItems: { launchItems?: string[] }) =>
+      ({
+        steps: {},
+        maps: { 'x/1/own': { ...map, ...launchItems } },
+        children: { 'x/1/kid': { ...child, ...launchItems } },
+      }) as unknown as RunRecord;
+    const claimed = (launchItems: { launchItems?: string[] }) =>
+      unclaimedItemWork({
+        item: 'x/1/',
+        frame: null,
+        record: record(launchItems),
+        used: new Set(),
+        visitedMaps: new Set(),
+        saved: new Set(),
+      });
+    const own = { steps: [], maps: ['x/1/own'], children: ['x/1/kid'] };
+    expect(claimed({ launchItems: ['x/1/'] })).toEqual(own);
+    expect(claimed({ launchItems: [] })).toEqual({ steps: [], maps: [], children: [] });
+    // Saved before schema revision 35.
+    expect(claimed({})).toEqual(own);
+  });
 });
 
 describe('FailureOrigins root-cause kinds (#311)', () => {

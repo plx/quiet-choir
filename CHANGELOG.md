@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
+  on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
+  failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the
+  map, and a child frame with a long ID that ran no step. Steps, settled maps and child frames now
+  record which items launched them (`launchItems`, record schema revision 35). Older records resume
+  as before. A run that was interrupted with such work before this change still needs a fork.
 - Send the original request again when a decision transport changed its own (#937). Every attempt of
   `ctx.decide` got the same `state`, `questions` and `body.state` objects, so what a custom provider
   changed in them reached the next attempt, and a change of the questions reached the check of the

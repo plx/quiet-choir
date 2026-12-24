@@ -1991,6 +1991,7 @@ function bareQuestions(
     nextSeq: () => 0,
     launchStamp: () => 0,
     mapItems: () => undefined,
+    launchItems: () => [],
     warn: (message) => {
       warnings.push(message);
     },

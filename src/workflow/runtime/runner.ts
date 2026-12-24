@@ -314,6 +314,7 @@ import {
   hasTerminalOutcomes,
   instructionSourceSchema,
   isTerminalStep,
+  recordItems,
   recordTerminalFailure,
   refuseRecordSchemaDrift,
   SUPPORTED_SCHEMA_REVISION,
@@ -2146,6 +2147,7 @@ export async function runWorkflow<
       // The persisted form a live launch or a reused copy records, so a later fork of this run can
       // recognize sibling items whose keys it dropped (#302).
       const stepMapItems = recordedMapItems(mapItems);
+      const launchItems = scopes.items;
       const requestedIdentity = spec.identity;
       const observedExec = spec.exec;
       const wakeAt = spec.wakeAt ?? null;
@@ -2356,8 +2358,7 @@ export async function runWorkflow<
         // The copy counts toward this run's bound on recorded output, not the source's.
         recordInnerCommands(record.steps, copied, copied.innerCommands);
         // The source's scopes name its own invocations; the copy records where this run used it.
-        if (stepMapItems === undefined) delete copied.mapItems;
-        else copied.mapItems = stepMapItems;
+        recordItems(copied, stepMapItems, launchItems);
         settle(copied);
         attributeFrame(copied);
         Object.defineProperty(record.steps, id, {
@@ -2440,8 +2441,7 @@ export async function runWorkflow<
         try {
           if (attempt === 1) {
             step.launchStamp = launchStamp;
-            if (stepMapItems === undefined) delete step.mapItems;
-            else step.mapItems = stepMapItems;
+            recordItems(step, stepMapItems, launchItems);
             if (redefined) {
               (step.redefinitions ??= []).push({
                 fingerprint: step.fingerprint,
@@ -4093,6 +4093,7 @@ export async function runWorkflow<
       nextSeq: () => nextSeq++,
       launchStamp: takeLaunchStamp,
       mapItems: () => recordedMapItems(names.items),
+      launchItems: () => scopes.items,
       warn: (message) => {
         // Persisted by the next completion, failure or suspension save; bounded like worktrees.
         record.waitWarnings = [...new Set([...(record.waitWarnings ?? []), message])].slice(-20);
