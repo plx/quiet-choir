@@ -1017,7 +1017,10 @@ item that depends on an issue outside the epic counts as waiting. The
 [bundled `quiet-choir/github` summary](extensions.md#service-helper-pattern) says how to pass
 `outside`, and the repository's
 [next-ticket.workflow.ts](https://github.com/plx/quiet-choir/blob/main/examples/patterns/next-ticket.workflow.ts)
-reads those states first.
+reads those states first. The recipes here and that example read the snapshot alone, which never
+offers a ticket that only the epic's checklist names. For an epic with such tickets, also
+[read them and put them in](github.md#checklist-tickets-that-are-not-sub-issues) before each
+`nextTicket` call.
 
 <!-- skills-check: example pattern-ticket-loop -->
 

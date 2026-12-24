@@ -101,7 +101,12 @@ import {
   type WaitReviewResult,
   type WaitReviewTerminal,
 } from './github-wait-model.js';
-import { epicSnapshotRead, type GithubEpicSnapshot } from './github-epic-model.js';
+import {
+  epicItemsRead,
+  epicSnapshotRead,
+  type GithubEpicItems,
+  type GithubEpicSnapshot,
+} from './github-epic-model.js';
 import { githubWrites } from './github-writes.js';
 import type {
   GithubAlertDismissOptions,
@@ -111,8 +116,18 @@ import type {
   GithubIssueCloseOptions,
   GithubIssueCreateOptions,
   GithubIssueCreateResult,
+  GithubIssueEditOptions,
+  GithubIssueEditResult,
+  GithubIssueLabelsOptions,
+  GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubKeyedIssueCreateOptions,
+  GithubKeyedIssueCreateResult,
+  GithubLabelEnsureOptions,
+  GithubLabelEnsureResult,
+  GithubPrCloseOptions,
+  GithubPrCloseResult,
   GithubPrCreateOptions,
   GithubPrCreateResult,
   GithubPrEditOptions,
@@ -144,6 +159,7 @@ export {
 } from './github-model.js';
 export { CODEQL_LOGIN, CODEX_LOGIN } from './github-wait-model.js';
 export {
+  checklistOnly,
   epicFencedLines,
   epicSnapshotResponseSchema,
   nextTicket,
@@ -151,12 +167,14 @@ export {
   parseDependencies,
   parseEpicChecklist,
   parseSplit,
+  withChecklistItems,
 } from './github-epic-model.js';
 export type {
   GithubEpicBlocker,
   GithubEpicChecklistEntry,
   GithubEpicChecklistLine,
   GithubEpicItem,
+  GithubEpicItems,
   GithubEpicItemStatus,
   GithubEpicPullRequest,
   GithubEpicSnapshot,
@@ -167,9 +185,13 @@ export type {
   NextTicketResult,
   NextTicketSkip,
   NextTicketSkipReason,
+  PreferredTicketPick,
+  PreferredTicketPolicy,
+  PreferredTicketResult,
   RawEpicBlocker,
   RawEpicComment,
   RawEpicIssue,
+  RawEpicItemsResponse,
   RawEpicOpenPullRequest,
   RawEpicPullRequestRef,
   RawEpicRepositoryRef,
@@ -187,8 +209,19 @@ export type {
   GithubIssueCloseReason,
   GithubIssueCreateOptions,
   GithubIssueCreateResult,
+  GithubIssueEditField,
+  GithubIssueEditOptions,
+  GithubIssueEditResult,
+  GithubIssueLabelsOptions,
+  GithubIssueLabelsResult,
   GithubIssueReopenOptions,
   GithubIssueStateResult,
+  GithubKeyedIssueCreateOptions,
+  GithubKeyedIssueCreateResult,
+  GithubLabelEnsureOptions,
+  GithubLabelEnsureResult,
+  GithubPrCloseOptions,
+  GithubPrCloseResult,
   GithubPrCreateOptions,
   GithubPrCreateResult,
   GithubPrEditField,
@@ -403,7 +436,19 @@ export interface GithubIssueWrites {
    * issue is then linked with `addSubIssue`. An issue found by its marker has its parent read: link
    * it when it has none, do nothing when it already is `parent`, and throw without any write when
    * it has a different parent.
+   *
+   * With `key`, an open issue of the viewer that carries the key is found as well, whichever run or
+   * step filed it, so a run started again under a new run ID does not file it twice. It is returned
+   * as it is, with `created: false`; its title, body and labels are not updated. A closed issue
+   * with the key is passed over. An issue under another parent then comes back as `parentConflict`
+   * instead of throwing. Two runs that file the same key at the same moment can both miss.
    */
+  create(
+    id: string,
+    args: GithubKeyedIssueCreateOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubKeyedIssueCreateResult>;
+  /** Create an issue without a key: only this step's own marker finds an earlier attempt's issue. */
   create(
     id: string,
     args: GithubIssueCreateOptions,
@@ -426,6 +471,56 @@ export interface GithubIssueWrites {
     args: GithubIssueReopenOptions,
     policy?: GithubWritePolicy,
   ): Promise<GithubIssueStateResult>;
+  /**
+   * Change an issue's title or body, check-then-act on the body: read both, and `PATCH` only the
+   * fields that differ (none after a committed edit, so a retry sends nothing). A new `body` needs
+   * `expectBody`, the body it was made from: when the issue's body is neither, someone else edited
+   * it, and the op returns `reason: 'body-changed'` with no write, so read it again, redo the edit
+   * and call the op under a new ID. To append a line, pass the body `issue.view` returned and that
+   * body with the line, unless it is there already. GitHub has no `If-Match`: an edit made between
+   * the read and the `PATCH` is not detected and is overwritten.
+   */
+  edit(
+    id: string,
+    args: GithubIssueEditOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueEditResult>;
+  /**
+   * Add labels to an issue, check-then-act: read its labels and `POST` only the ones it lacks,
+   * compared without case; an issue that has them all returns `acted: false` with no write. Make
+   * sure each label exists in the repository first, with {@link GithubLabelWrites.ensure}.
+   */
+  addLabels(
+    id: string,
+    args: GithubIssueLabelsOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueLabelsResult>;
+  /**
+   * Remove labels from an issue, check-then-act: read its labels and send one `DELETE` for each
+   * given label it has, compared without case; an issue that has none of them returns
+   * `acted: false` with no write. A label someone else removed since the read (a 404) is success,
+   * and is not in `labels`. An issue that does not exist, or is a pull request, throws.
+   */
+  removeLabels(
+    id: string,
+    args: GithubIssueLabelsOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubIssueLabelsResult>;
+}
+
+/** Repository label writes. */
+export interface GithubLabelWrites {
+  /**
+   * Make sure the repository has a label: read it, and create it only when GitHub answers 404. A
+   * label that exists is returned with `created: false` and keeps its colour and description. When
+   * someone else creates it between the read and the `POST`, GitHub refuses with a 422 and the
+   * attempt fails; pass a retry, whose read finds the label.
+   */
+  ensure(
+    id: string,
+    args: GithubLabelEnsureOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubLabelEnsureResult>;
 }
 
 /** Review thread writes. */
@@ -472,6 +567,18 @@ export interface GithubPullRequestWrites {
     args: GithubPrEditOptions,
     policy?: GithubWritePolicy,
   ): Promise<GithubPrEditResult>;
+  /**
+   * Close an open pull request without merging it, check-then-act like
+   * {@link GithubIssueWrites.close}: a closed or merged one returns `acted: false` and its `state`
+   * with no write. `comment`, reconciled by its marker, is posted before the close. A pull request
+   * merged between the read and the `PATCH` returns `state: 'merged'` and `acted: false`. The head
+   * is not checked.
+   */
+  close(
+    id: string,
+    args: GithubPrCloseOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubPrCloseResult>;
   /**
    * Merge at exactly head `sha` with `PUT repos/O/R/pulls/N/merge` and its `sha` parameter, which
    * GitHub checks atomically; never `gh pr merge`, auto-merge or a merge queue. It reads the pull
@@ -569,6 +676,20 @@ export interface GithubEpicReads {
     args: { readonly number: number; readonly headRefPrefix?: string },
     policy?: GithubReadPolicy,
   ): Promise<GithubEpicSnapshot>;
+  /**
+   * Issues of the repository as epic items, 1 to 100 numbers in one `gh api graphql`: the ones an
+   * epic's checklist names without making them sub-issues, which {@link checklistOnly} lists and
+   * {@link withChecklistItems} puts into the snapshot. They hold what a snapshot's sub-issues hold,
+   * whatever their parent. A number that names a pull request or nothing readable is reported in
+   * `pullRequests` or `missing`, never dropped; any other GitHub error rejects, and a truncated
+   * connection throws `IncompleteCollectionError`. Pass the snapshot's `headRefPrefix` here too, so
+   * these items get their branch-linked pull requests.
+   */
+  items(
+    id: string,
+    args: { readonly numbers: readonly number[]; readonly headRefPrefix?: string },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubEpicItems>;
 }
 
 /** Code-scanning reads. */
@@ -677,6 +798,8 @@ export interface GithubClient {
   readonly codeScanning: GithubCodeScanningReads;
   /** Epic reads. */
   readonly epic: GithubEpicReads;
+  /** Repository label writes. */
+  readonly label: GithubLabelWrites;
   /** Review thread writes. */
   readonly thread: GithubThreadWrites;
   /** Code-scanning alert writes. */
@@ -873,8 +996,11 @@ export function github(
     epic: {
       snapshot: async (id, args, policy) =>
         read(id, epicSnapshotRead(repo, args.number, args.headRefPrefix), policy),
+      items: async (id, args, policy) =>
+        read(id, epicItemsRead(repo, args.numbers, args.headRefPrefix), policy),
     },
     comment: writes.comment,
+    label: writes.label,
     thread: writes.thread,
     alert: writes.alert,
     checks: writes.checks,

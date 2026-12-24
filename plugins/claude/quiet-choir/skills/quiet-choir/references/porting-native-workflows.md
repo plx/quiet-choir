@@ -210,7 +210,7 @@ effects.
 | Local checks in parallel with a reviewer                                      | `Promise.all` over `ctx.exec('check', ...)` and `ctx.roster.Reviewer.object('review', ...)`                                                                                  |
 | Implementers that edit in a dedicated worktree                                | An editor roster entry (a `FixTeam`-style slot for mechanic versus surgeon) with `worktree: true`, or a shared `ctx.worktree` handle for write, test and fix                 |
 
-Ticking an epic's checklist edits the issue body, which `quiet-choir/github` does not provide
-because GitHub has no conditional body update; keep that in a step of your own, which is at least
-once. For a failure-tolerant review panel, see the
-[failure-tolerant panel](patterns.md#failure-tolerant-panel).
+Ticking an epic's checklist is `gh.issue.view`, an edit of the body in your code, and
+`gh.issue.edit` with the body you read as `expectBody`; read again when it returns
+`reason: 'body-changed'` (see [GitHub writes](github.md#writes)). For a failure-tolerant review
+panel, see the [failure-tolerant panel](patterns.md#failure-tolerant-panel).

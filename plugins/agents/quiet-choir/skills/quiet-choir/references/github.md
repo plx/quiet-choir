@@ -5,13 +5,13 @@ CLI. Each read is exactly one durable `ctx.exec.json` with an ID you choose, so 
 replays and rehearses like any other command. A read never returns a silently truncated list: when
 GitHub reports another page that the read did not fetch, it throws `IncompleteCollectionError`. Each
 [wait](#waits) for CI, reviews or a merge is exactly one `ctx.poll`, pinned to a head SHA. Each
-[write](#writes) (a comment, a thread reply, an issue created, closed or reopened, an alert
-dismissed, a pull request created, edited or merged, failed workflow runs rerun) is exactly one
-`ctx.step` that reads before it writes, so a rerun after a crash finds the earlier attempt's write
-instead of repeating it, and a merge happens only at the head SHA you name. Authentication stays in
-`gh`. The designs are ADRs 0044 to 0048 in the repository. For epics, [`epic.snapshot`](#epics)
-reads an epic's items in one command and the pure `nextTicket` picks the next ticket, saying why
-every other open one was skipped.
+[write](#writes) (a comment, a thread reply, an issue created, edited, labelled, closed or reopened,
+an alert dismissed, a pull request created, edited, closed or merged, failed workflow runs rerun) is
+exactly one `ctx.step` that reads before it writes, so a rerun after a crash finds the earlier
+attempt's write instead of repeating it, and a merge happens only at the head SHA you name.
+Authentication stays in `gh`. The designs are ADRs 0044 to 0048 in the repository. For epics,
+[`epic.snapshot`](#epics) reads an epic's items in one command and the pure `nextTicket` picks the
+next ticket, saying why every other open one was skipped.
 
 This is the condensed operational reference. The extension summary in
 [Embedding and extensions](extensions.md#service-helper-pattern) says how the helper fits the
@@ -62,6 +62,7 @@ output hides nested page information, so the reads never use it.
 | `issue.view(id, { number, comments? })`         | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                         |
 | `codeScanning.alerts(id, { ref, state? })`      | `{ status: 'ok', alerts }`, or `{ status: 'unavailable', reason, alerts: [] }`                                                                                                       |
 | `epic.snapshot(id, { number, headRefPrefix? })` | The epic and its items in checklist order, from one unpaginated command; see [epics](#epics)                                                                                         |
+| `epic.items(id, { numbers, headRefPrefix? })`   | Up to 100 issues as epic items, for tickets only the checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)        |
 
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
@@ -105,10 +106,12 @@ A read is a memoized snapshot, not a live view:
   is kind `process` on every read; an incomplete collection only arises at exit 0 with valid JSON
   and is kind `schema`, so that policy retries the network failure and never the incomplete
   collection. A code-scanning error body that is JSON stays kind `schema`; code scanning has no
-  completeness check, so its retry may add `'schema'`.
+  completeness check, so its retry may add `'schema'`. `epic.items` accepts exit 1 as well, so a
+  GraphQL error it rejects is kind `schema` too, and its retry may also add `'schema'`, which
+  repeats an incomplete collection as well.
 - **Output caps.** A read keeps up to `maxOutputBytes` of stdout (1 MiB by default, 8 MiB for
-  `epic.snapshot`). Larger output rejects the read instead of shrinking it, so raise the cap for
-  pull requests with many or long review comments, for example
+  `epic.snapshot` and `epic.items`). Larger output rejects the read instead of shrinking it, so
+  raise the cap for pull requests with many or long review comments, for example
   `{ maxOutputBytes: 16 * 1024 * 1024 }`.
 
 The third argument accepts only `timeoutMs`, `maxOutputBytes` and `retry`. They are policy, never
@@ -197,6 +200,40 @@ end in a digit; anything else throws before `gh` runs.
 - One page of 100 open pull requests: `hasNextPage` throws `IncompleteCollectionError` with
   `connection: 'repository.pullRequests'`.
 
+#### Checklist tickets that are not sub-issues
+
+An epic can list more tickets than it has sub-issues: GitHub allows an issue one parent and a parent
+100 sub-issues. The snapshot knows only the checkbox of such a ticket, so on its own it never offers
+one. Read them with `epic.items` and put them in:
+
+<!-- skills-check: fragment; reason: statements inside a workflow body; gh and round come from it -->
+
+```ts
+const snapshot = await gh.epic.snapshot(ctx.id('epic', round), { number: 594 });
+const numbers = checklistOnly(snapshot);
+const whole = numbers.length
+  ? withChecklistItems(snapshot, await gh.epic.items(ctx.id('items', round), { numbers }))
+  : snapshot;
+const { pick } = nextTicket(whole);
+```
+
+`checklistOnly(snapshot)` lists the numbers the checklist names that are not sub-issues, in its
+order. `gh.epic.items(id, { numbers, headRefPrefix? })` reads 1 to 100 of them in one
+`gh api graphql`, with everything the snapshot reads of a sub-issue and whatever their parent.
+`withChecklistItems(snapshot, ...reads)` returns a snapshot whose `items` are every checklist line
+that names an issue, in checklist order, then the other sub-issues in GitHub's order. Each item's
+`origin` says where it comes from, and `source` stays as it was. For an epic with no sub-issues, the
+items get the real state, labels, dependencies and pull requests of their issues instead of a
+checkbox.
+
+- For more than 100 numbers, make several reads and pass them all. `withChecklistItems` throws when
+  a number was not read.
+- A number that names a pull request, or nothing `gh`'s account can read, is in `pullRequests` or
+  `missing`. Its line stays in `checklist` with `isItem: false`, and `nextTicket` reports it while
+  it is unchecked. Every other GitHub error rejects the read.
+- Pass the snapshot's `headRefPrefix` to `epic.items` too, so these items get their branch-linked
+  pull requests.
+
 ### Text rules
 
 Issue bodies and comments are read as Markdown with these rules:
@@ -211,8 +248,8 @@ Issue bodies and comments are read as Markdown with these rules:
   indentation (nested items count); only fenced code is skipped, so put an example checklist in a
   fenced block. Each line counts for its first reference to the repository, `#N` or `OWNER/REPO#N`
   (case-insensitive); lines naming only other repositories, anchors such as `page#12`, and the epic
-  itself are skipped, and the first line wins when a number is listed twice. `#0` and numbers beyond
-  JavaScript's safe-integer range name no issue.
+  itself are skipped, and the first line wins when a number is listed twice. `#0` and numbers above
+  2147483647, the largest GitHub's GraphQL API takes, name no issue.
 - **Dependencies** (`dependsOn`), from an item's body and all its comments, by any author: the
   phrases "depends on", "blocked by" and "requires" followed by a list such as `#4, #5 and #6`, and
   the marker `<!-- epic:depends-on 3,4 -->`. Only issues of the item's own repository count, and
@@ -225,8 +262,8 @@ Issue bodies and comments are read as Markdown with these rules:
 
 ### Picking the next ticket
 
-`nextTicket(snapshot, { order?, holdLabels?, outside? })` gives each open item a status, in this
-precedence:
+`nextTicket(snapshot, { order?, holdLabels?, outside?, prefer? })` gives each open item a status, in
+this precedence:
 
 | Status        | When                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------ |
@@ -261,6 +298,19 @@ the first `ready`, in `order`: `listing` (default) or `number`. It returns
 Open items with no pick (all waiting, held or split) are a stall, not done. Assignees are recorded
 but not used: claims are out of scope.
 
+**A ticket you have already chosen.** Pass its number as `prefer`, and the pick is that ticket or
+nothing, never another one. The result then also has `preferred`:
+
+| `preferred` | The named ticket is                                                                                                                             | `pick`                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `open`      | An open item                                                                                                                                    | The ticket with its own status, which can be `held`, `waiting` or `split`; also with `openSlices` and `waitingOn` |
+| `closed`    | A closed item                                                                                                                                   | null                                                                                                              |
+| `absent`    | Not in the epic, another repository's sub-issue, or only a checklist line (see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)) | null                                                                                                              |
+
+`skipped` still lists every other open item, the usual pick included. `prefer` has a policy and a
+result type of its own, so a call without it keeps its narrower type. When the number may be
+missing, branch on it: `prefer: undefined` through a variable does not type-check.
+
 A dependency or slice resolves from a snapshot item of the same repository, then from
 `policy.outside`; one that neither knows counts as open, since it is not known to be done.
 `outsideReferences(snapshot)` returns those numbers, sorted, so a workflow can read their states
@@ -287,7 +337,8 @@ with `issue.view` and pass the results, which already have `number` and `state`,
 
 `examples/patterns/next-ticket.workflow.ts` in the runtime checkout reads the repository, the epic
 snapshot keyed by round, the outside references and the picked ticket with its comments, and returns
-the pick and every skip reason:
+the pick and every skip reason. It uses the snapshot alone; for an epic whose checklist names more
+than its sub-issues, add the [read of those tickets](#checklist-tickets-that-are-not-sub-issues):
 
 ```sh
 node "$QC_CHECKOUT/bin/run.js" workflow execute \
@@ -449,12 +500,17 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `comment(id, { number, body })`                             | `{ id, url, created }`                                                                                     |
 | `thread.reply(id, { threadId, body, resolve? })`            | `{ comment: { id, url }, created, resolved }`                                                              |
-| `issue.create(id, { title, body, labels?, parent? })`       | `{ number, url, nodeId, created, parent }`                                                                 |
+| `issue.create(id, { title, body, labels?, parent?, key? })` | `{ number, url, nodeId, created, parent }`; with `key`, also `parentConflict`                              |
 | `issue.close(id, { number, comment?, reason?, ifState? })`  | `{ number, state, stateReason, acted, comment }`                                                           |
 | `issue.reopen(id, { number, comment?, ifState? })`          | `{ number, state, stateReason, acted, comment }`                                                           |
+| `issue.edit(id, { number, title?, body?, expectBody? })`    | `{ number, edited, reason, changed }`                                                                      |
+| `issue.addLabels(id, { number, labels })`                   | `{ number, labels, acted }`                                                                                |
+| `issue.removeLabels(id, { number, labels })`                | `{ number, labels, acted }`                                                                                |
+| `label.ensure(id, { name, color?, description? })`          | `{ name, created }`                                                                                        |
 | `alert.dismiss(id, { number, comment, reason? })`           | `{ number, state, reason, dismissed }`                                                                     |
 | `pr.create(id, { head, base, title, body, draft? })`        | `{ number, url, nodeId, state, created }`                                                                  |
 | `pr.edit(id, { number, expectHead, title?, body?, base? })` | `{ number, edited, reason, head, changed }`                                                                |
+| `pr.close(id, { number, comment? })`                        | `{ number, state, acted, comment }`                                                                        |
 | `pr.merge(id, { number, sha, method?, base? })`             | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
 | `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | `{ rerun, skipped, confirmed }`                                                                            |
 
@@ -498,6 +554,41 @@ crashed after GitHub committed the write and before its checkpoint.
 - The body with its marker must fit GitHub's 65536-character limit; a longer body throws a plain
   Error before any write.
 
+#### Keys: finding an issue from another run
+
+The marker holds the run ID, so a run started again under a new ID does not find what the earlier
+run filed. Give `issue.create` a `key` to find it: a name you choose for the issue, the same in
+every run, that enters the body in a second hidden comment.
+
+<!-- skills-check: fragment; reason: one statement inside a workflow body; gh is its client -->
+
+```ts
+const filed = await gh.issue.create('file', {
+  title: 'Write the 1.4 release notes',
+  body: 'Summarize the merged pull requests.',
+  key: 'release-notes/1.4',
+});
+```
+
+```text
+<!-- quiet-choir-key:release-notes/1.4 -->
+<!-- quiet-choir:RUN_ID/STEP_ID -->
+```
+
+The step still looks for its own marker first, in any state. Otherwise an open issue with the exact
+key is returned with `created: false`. A closed one is passed over, so work can be filed again after
+it is closed. When the found issue already has another parent than `parent`, the result has
+`parent: null` and `parentConflict: { number, repository }`; without a `key` that throws. A key is 1
+to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a letter or digit.
+
+- Derive the key from what the issue is, such as the ticket and the exact title, not from its
+  position in a list that an agent may write differently next time.
+- Only issues opened by the same `gh` account count, and an issue filed without the key, by hand or
+  by an earlier version of your workflow, is not found.
+- A key marker edited out of the body defeats it.
+- A found issue is returned as it is: its title, body and labels are not updated.
+- Two runs that file the same key at the same moment can both miss and file it twice.
+
 ### Guarantees
 
 Reconciled means the op finds its own earlier write, by its marker or by the state it left.
@@ -516,13 +607,27 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
 - `issue.create`: reconciled by the marker over the viewer's issues in the repository (the REST
   list, not search, whose index lags). The wanted `parent` is read first, so a missing parent or a
   pull request throws before any write; a found issue's parent is read: none links it, the same
-  `parent` is a no-op, another parent throws. Not covered: the list is assumed to show an issue
+  `parent` is a no-op, another parent throws (with a `key`, it comes back as `parentConflict`). A
+  `key` also finds an open issue that another run or step filed with it; see
+  [keys](#keys-finding-an-issue-from-another-run). Not covered: the list is assumed to show an issue
   right after it is created; reconciliation assumes the same `gh` account across attempts and
   resumes, and a switch of account can create a duplicate; an issue is never moved to another
   parent, and cross-repository parents are not supported.
 - `issue.close`, `issue.reopen`: check-then-act; act only when the state matches `ifState`,
   otherwise `acted: false` with no write. The optional comment is reconciled and posted before the
   state change. Not covered: a state change by someone else between the read and the `PATCH`.
+- `issue.edit`: check-then-act; one `PATCH` with the fields that differ, only while the body is
+  still `expectBody` (or already `body`), otherwise `reason: 'body-changed'` with no write; after a
+  committed edit nothing differs, so a retry sends nothing. Not covered: an edit by someone else
+  between the read and the `PATCH` is overwritten, and so is a concurrent title change.
+- `issue.addLabels`, `issue.removeLabels`: check-then-act; read the labels, then add only the given
+  ones the issue lacks, or send one `DELETE` for each it has; with nothing to change, `acted: false`
+  with no write. A label someone else removed since the read (a 404) is success; a missing issue
+  throws. Not covered: a label someone else changes between the read and the write.
+- `label.ensure`: check-then-act; creates the repository label only when GitHub answers 404, and
+  never changes an existing one's colour or description. Not covered: one created by someone else in
+  between makes GitHub answer 422 and fails the attempt. Writes have no default retry, so pass one:
+  its read finds the label.
 - `alert.dismiss`: check-then-act; dismisses only an alert that is neither `dismissed` nor `fixed`,
   otherwise `dismissed: false`. Not covered: a dismissal or reopening by someone else in between is
   overwritten.
@@ -536,6 +641,9 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   open and its head is `expectHead`; after a committed edit nothing differs, so a retry sends
   nothing. Not covered: a push or an edit by someone else in between; a concurrent change to the
   same field is overwritten.
+- `pr.close`: check-then-act; closes only an open pull request, otherwise `acted: false` with its
+  state (`closed` or `merged`) and no write. The optional comment is reconciled and posted first.
+  Not covered: the head is not checked, so commits pushed since you looked do not stop the close.
 - `pr.merge`: atomic; the `PUT` carries `sha` and GitHub merges only while the head is that SHA;
   also reconciled by its read. A stacked pull request is merged only as the lowest open one of its
   stack, pinned the same way. Not covered: readiness (base branch, review threads, alerts, checks)
@@ -548,9 +656,8 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   HTTP error, which fails the attempt, and the retry skips the run. Only conclusion `failure` is
   rerun, not `cancelled` or `timed_out`. Confirmation is best effort.
 
-Reactions, comment edits and deletions, and issue body edits are not provided: without `If-Match` an
-edit cannot be made conditional, and run through `ctx.exec` or a step of your own they stay at least
-once.
+Reactions, and comment edits and deletions, are not provided; run through `ctx.exec` or a step of
+your own they stay at least once.
 
 `acted`, `created`, `dismissed`, `edited` and `rerun` describe the attempt that returned, not the
 step: after a crash past the state change, the retry finds the issue already closed and returns
@@ -561,6 +668,32 @@ the state fields (`state`, `stateReason`, `resolved`) for the outcome.
 a crashed attempt just created is on the first page. A create that finds nothing reads every page:
 an account that has opened thousands of issues in the repository pays one command per hundred. Raise
 `maxOutputBytes` when those issues have long bodies.
+
+`issue.edit` needs `title`, `body` or both. A new `body` replaces the whole body, so it comes with
+`expectBody`, the body it was made from (`''` for an issue without one): when the issue's body is
+neither of the two, someone else edited it, and the op changes nothing and returns
+`reason: 'body-changed'`. Read the body again under a new ID and redo the edit. A title-only edit
+takes no `expectBody`. This is how to append a line once:
+
+<!-- skills-check: fragment; reason: statements inside a workflow body; gh, epic, filed and title come from it -->
+
+```ts
+const line = `- [ ] #${String(filed)} ${title}`;
+for (let round = 1; round <= 3; round++) {
+  const { body } = await gh.issue.view(ctx.id('epic', round), { number: epic });
+  if (body.split(/\r?\n/).includes(line)) break;
+  const next = { number: epic, body: `${body}\n${line}`, expectBody: body };
+  if ((await gh.issue.edit(ctx.id('list', round), next)).reason === null) break;
+}
+```
+
+When someone else edits the body in all three rounds, the loop ends and the line is not added. Check
+for that if the line matters.
+
+`issue.addLabels` and `issue.removeLabels` compare names without case, as GitHub does, and their
+result lists the labels this attempt changed. Make sure a label exists before adding it:
+`label.ensure` creates a missing one with `color` (six hexadecimal digits without `#`) and
+`description` (at most 100 characters).
 
 `alert.dismiss` sends GitHub's reason: an explicit `reason` (`false positive`, `used in tests` or
 `won't fix`) wins; otherwise it is `used in tests` when the alert's most recent instance is in a
@@ -583,6 +716,9 @@ sends one `PATCH` with only the fields that differ and lists them in `changed`; 
 sends nothing (`edited: false`, `reason: null`). A body is sent as given, without a marker, so
 replacing the body of a pull request `pr.create` opened drops its marker; that is harmless once the
 create step has completed.
+
+`pr.close(id, { number, comment? })` closes an open pull request without merging it. A closed or
+merged one returns `acted: false` and its `state` with no write.
 
 ### Merging
 
@@ -691,14 +827,15 @@ are safe to repeat, so pass one, such as `{ retry: { maxAttempts: 3 } }`. A reru
 policy: an unfinished write runs again and reconciles.
 
 A write's identity is a version constant (`github.comment/1`, `github.thread.reply/1`,
-`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.alert.dismiss/1`,
-`github.pr.create/1`, `github.pr.edit/1`, `github.pr.merge/2` and `github.checks.rerunFailed/2`),
-its input (the repository and the normalized arguments, bodies included) and its result schema,
-never the callback's source text or the policy. Changing a body or title under the ID of a completed
-write refuses the resume like any changed step input; use a new ID. A later quiet-choir version that
-changes an op's behaviour bumps its version. Each step records
-`meta: { integration: 'github', op }`, so `workflow inspect` shows `github.comment`,
-`github.issue.close` and so on.
+`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.issue.edit/1`,
+`github.issue.addLabels/1`, `github.issue.removeLabels/1`, `github.label.ensure/1`,
+`github.alert.dismiss/1`, `github.pr.create/1`, `github.pr.edit/1`, `github.pr.close/1`,
+`github.pr.merge/2` and `github.checks.rerunFailed/2`), its input (the repository and the normalized
+arguments, bodies included) and its result schema, never the callback's source text or the policy.
+Changing a body or title under the ID of a completed write refuses the resume like any changed step
+input; use a new ID. A later quiet-choir version that changes an op's behaviour bumps its version.
+Each step records `meta: { integration: 'github', op }`, so `workflow inspect` shows
+`github.comment`, `github.issue.close` and so on.
 
 ### Writes under rehearsal
 
@@ -706,14 +843,17 @@ Under `--dry-run` the step callbacks run and their gh commands are synthesized, 
 the report's `commands` lists each write's reads and writes under its step ID, with the write's argv
 but not its body. Synthesis takes the write path: a synthesized issue is open, a thread unresolved,
 an alert open and an issue without a parent, and synthesized bodies never carry the marker. A
-rehearsed `comment`, `thread.reply`, `issue.create`, `issue.close` and `alert.dismiss` therefore
-list their writes; a rehearsed `issue.reopen` sees an open issue and lists only its read, and a
-rehearsed reply resolves only with `resolve: true`. A synthesized pull request list holds one closed
-pull request without the marker, so a rehearsed `pr.create` lists its `POST`; a synthesized head is
-never a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and returns
-`head-moved`; and a synthesized workflow run is not a completed failure, so a rehearsed
-`checks.rerunFailed` lists only its list read and reruns nothing. Answer the reads with
-[exec fixture rules](rehearsal.md#command-fixtures) to rehearse another path, such as the merge
+rehearsed `comment`, `thread.reply`, `issue.create`, `issue.close`, `issue.addLabels`,
+`label.ensure` and `alert.dismiss` therefore list their writes; a rehearsed `issue.removeLabels`
+finds none of the given labels and lists only its read; a rehearsed `issue.reopen` sees an open
+issue and lists only its read, a rehearsed `issue.edit` with a literal `expectBody` lists only its
+read and returns `body-changed`, and a rehearsed reply resolves only with `resolve: true`. A
+synthesized pull request list holds one closed pull request without the marker, so a rehearsed
+`pr.create` lists its `POST`; a synthesized pull request is open, so a rehearsed `pr.close` lists
+its `PATCH`; a synthesized head is never a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists
+only its read and returns `head-moved`; and a synthesized workflow run is not a completed failure,
+so a rehearsed `checks.rerunFailed` lists only its list read and reruns nothing. Answer the reads
+with [exec fixture rules](rehearsal.md#command-fixtures) to rehearse another path, such as the merge
 `PUT`. Under `--harness fixture` a command that no rule matches runs for real, writes included,
 unless the fixture file sets `"commands": "fixture"`.
 

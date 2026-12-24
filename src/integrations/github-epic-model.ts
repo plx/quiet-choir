@@ -1,7 +1,7 @@
 /**
  * Pure parts of the `quiet-choir/github` epic snapshot and next-ticket selector
- * ([ADR 0048](../../docs/decisions/0048-epic-snapshot-and-next-ticket-selector.md)): the query, its
- * response schema with the completeness checks, the text parsers (checklist, dependencies, split
+ * ([ADR 0048](../../docs/decisions/0048-epic-snapshot-and-next-ticket-selector.md)): the queries, their
+ * response schemas with the completeness checks, the text parsers (checklist, dependencies, split
  * markers), the mapper to a compact snapshot, and the selector `nextTicket`. No I/O, clock or
  * process access; an ESLint block enforces it.
  *
@@ -28,18 +28,8 @@ import {
 // ---------------------------------------------------------------------------------------------
 // Query
 
-/** The snapshot query; `openPullRequests` is a selection added to the `repository` object. */
-const epicSnapshotQuery = (openPullRequests: string): string =>
-  compact(`
-query($owner: String!, $name: String!, $number: Int!) {
-  viewer { login }
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
-      number title state url body
-      subIssuesSummary { total completed }
-      subIssues(first: 100) {
-        pageInfo { hasNextPage }
-        nodes {
+/** What the snapshot and `epic.items` read of one item, on a GraphQL `Issue`. */
+const itemFields = `
           number title state stateReason url body
           repository { nameWithOwner }
           labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
@@ -52,12 +42,31 @@ query($owner: String!, $name: String!, $number: Int!) {
             pageInfo { hasNextPage }
             nodes { number state isDraft url headRefName }
           }
-          comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } }
+          comments(first: 100) { pageInfo { hasNextPage } nodes { author { login } body } }`;
+
+/** The snapshot query; `openPullRequests` is a selection added to the `repository` object. */
+const epicSnapshotQuery = (openPullRequests: string): string =>
+  compact(`
+query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      number title state url body
+      subIssuesSummary { total completed }
+      subIssues(first: 100) {
+        pageInfo { hasNextPage }
+        nodes {${itemFields}
         }
       }
     }${openPullRequests}
   }
 }`);
+
+/** The repository's first 100 open pull requests, read for their head branch and origin. */
+const openPullRequestFields = `pullRequests(states: OPEN, first: 100) {
+    pageInfo { hasNextPage }
+    nodes { number state isDraft url headRefName isCrossRepository }
+  }`;
 
 /**
  * One epic with up to 100 sub-issues and, for each, up to 100 labels, assignees, blocked-by
@@ -72,10 +81,27 @@ export const EPIC_SNAPSHOT_QUERY: string = epicSnapshotQuery('');
  * fails the read when it reports more. @internal
  */
 export const EPIC_SNAPSHOT_BRANCHES_QUERY: string = epicSnapshotQuery(`
-  pullRequests(states: OPEN, first: 100) {
-    pageInfo { hasNextPage }
-    nodes { number state isDraft url headRefName isCrossRepository }
-  }`);
+  ${openPullRequestFields}`);
+
+/** The alias of issue `number` in the `epic.items` query. */
+const itemAlias = (number: number): string => `i${String(number)}`;
+
+/**
+ * The `epic.items` query: one alias for each number, in the order given. `issueOrPullRequest`
+ * resolves a pull request's number too, so only a number that names nothing makes GitHub answer with
+ * an error beside the data. With `branches`, it also reads the open pull requests, as the snapshot's
+ * variant does. @internal
+ */
+export function epicItemsQuery(numbers: readonly number[], branches: boolean): string {
+  return compact(`
+query($owner: String!, $name: String!) {
+  viewer { login }
+  items: repository(owner: $owner, name: $name) {
+    ${numbers.map((n) => `${itemAlias(n)}: issueOrPullRequest(number: ${String(n)}) { ...item }`).join(' ')}
+  }${branches ? ` repository(owner: $owner, name: $name) { ${openPullRequestFields} }` : ''}
+}
+fragment item on IssueOrPullRequest { __typename ... on Issue {${itemFields} } }`);
+}
 
 /**
  * Retained stdout bytes of the snapshot read unless the caller's policy says otherwise: 8 MiB.
@@ -209,6 +235,45 @@ export interface RawEpicSnapshotResponse {
   };
 }
 
+/** `epic.items` response. */
+export interface RawEpicItemsResponse {
+  /** GraphQL data. */
+  readonly data: {
+    /** The authenticated user. */
+    readonly viewer: {
+      /** The authenticated login. */
+      readonly login: string;
+    };
+    /** Each number's issue under its alias (`i12` for #12), or null for a number that names nothing. */
+    readonly items: Readonly<
+      Record<
+        string,
+        | (RawEpicSubIssue & {
+            /** An issue. */
+            readonly __typename: 'Issue';
+          })
+        | {
+            /** A pull request, which is never an item. */
+            readonly __typename: 'PullRequest';
+          }
+        | null
+      >
+    >;
+    /** The repository; read only with `headRefPrefix`. */
+    readonly repository?: {
+      /** Its open pull requests. */
+      readonly pullRequests: RawConnection<RawEpicOpenPullRequest>;
+    };
+  };
+  /** GitHub's `NOT_FOUND` errors for the null items; any other error fails the read. */
+  readonly errors?: readonly {
+    /** The error type. */
+    readonly type: 'NOT_FOUND';
+    /** Where the null is: `items` and the alias. */
+    readonly path: readonly (string | number)[];
+  }[];
+}
+
 // ---------------------------------------------------------------------------------------------
 // Schema
 
@@ -259,19 +324,44 @@ const epicIssue = z.object({
   subIssues: connection(subIssue),
 });
 
+/** Fail the read when one of an item's nested connections reports another page. */
+function checkItem(
+  node: RawEpicSubIssue,
+  ctx: z.RefinementCtx,
+  name: string,
+  at: readonly (string | number)[],
+): void {
+  for (const field of nestedConnections)
+    if (node[field].pageInfo.hasNextPage) incomplete(ctx, `${name}.${field}`, [...at, field]);
+}
+
+/** The repository's open pull request page. */
+const openPullRequests = connection(
+  z.object({
+    number: issueNumber,
+    state: z.string(),
+    isDraft: z.boolean(),
+    url: z.string(),
+    headRefName: z.string(),
+    isCrossRepository: z.boolean(),
+  }),
+);
+
+/** Fail the read when the repository has more open pull requests than one page. */
+function checkOpenPullRequests(
+  page: RawConnection<RawEpicOpenPullRequest>,
+  ctx: z.RefinementCtx,
+): void {
+  if (page.pageInfo.hasNextPage)
+    incomplete(ctx, 'repository.pullRequests', ['data', 'repository', 'pullRequests']);
+}
+
 /** The completeness checks of the epic issue, shared by both snapshot schemas. */
 function checkEpicIssue(epic: z.infer<typeof epicIssue>, ctx: z.RefinementCtx): void {
   const at = ['data', 'repository', 'issue', 'subIssues'];
   if (epic.subIssues.pageInfo.hasNextPage) incomplete(ctx, 'epic.subIssues', at);
   epic.subIssues.nodes.forEach((node, index) => {
-    for (const name of nestedConnections)
-      if (node[name].pageInfo.hasNextPage)
-        incomplete(ctx, `epic.subIssues[${String(node.number)}].${name}`, [
-          ...at,
-          'nodes',
-          index,
-          name,
-        ]);
+    checkItem(node, ctx, `epic.subIssues[${String(node.number)}]`, [...at, 'nodes', index]);
   });
   // Only a shortfall can hide an item. A dry run synthesizes one node with a total of 0, which
   // must pass.
@@ -315,24 +405,68 @@ export const epicSnapshotWithBranchesResponseSchema: z.ZodType<RawEpicSnapshotRe
       viewer: z.object({ login: z.string() }),
       repository: z.object({
         issue: epicIssue,
-        pullRequests: connection(
-          z.object({
-            number: issueNumber,
-            state: z.string(),
-            isDraft: z.boolean(),
-            url: z.string(),
-            headRefName: z.string(),
-            isCrossRepository: z.boolean(),
-          }),
-        ),
+        pullRequests: openPullRequests,
       }),
     }),
   })
   .superRefine((response, ctx) => {
     checkEpicIssue(response.data.repository.issue, ctx);
-    if (response.data.repository.pullRequests.pageInfo.hasNextPage)
-      incomplete(ctx, 'repository.pullRequests', ['data', 'repository', 'pullRequests']);
+    checkOpenPullRequests(response.data.repository.pullRequests, ctx);
   });
+
+/** The GraphQL error beside a number that names nothing. */
+const notFound = z.object({
+  type: z.literal('NOT_FOUND'),
+  path: z.array(z.union([z.string(), z.int()])),
+});
+
+/**
+ * Schema of the `epic.items` response for `numbers`: every alias must be there, an issue with all of
+ * its nested connections complete, a pull request, or null. The read accepts gh's exit code 1,
+ * because GitHub answers a number that names nothing with null and a `NOT_FOUND` error; the schema
+ * accepts no other error. @internal
+ */
+export function epicItemsResponseSchema(
+  numbers: readonly number[],
+  branches: boolean,
+): z.ZodType<RawEpicItemsResponse> {
+  const item = z
+    .discriminatedUnion('__typename', [
+      subIssue.extend({ __typename: z.literal('Issue') }),
+      z.object({ __typename: z.literal('PullRequest') }),
+    ])
+    .nullable();
+  const aliases = numbers.map(itemAlias);
+  const data = z.object({
+    viewer: z.object({ login: z.string() }),
+    items: z.object(Object.fromEntries(aliases.map((alias) => [alias, item]))),
+    ...(branches ? { repository: z.object({ pullRequests: openPullRequests }) } : {}),
+  });
+  return z
+    .object({
+      data,
+      // The default is only the sample a dry run uses: no error.
+      errors: z.array(notFound).meta({ default: [] }).optional(),
+    })
+    .superRefine((response, ctx) => {
+      const read = response.data as RawEpicItemsResponse['data'];
+      for (const alias of aliases) {
+        const node = read.items[alias];
+        if (node?.__typename === 'Issue')
+          checkItem(node, ctx, `epic.items[${alias.slice(1)}]`, ['data', 'items', alias]);
+      }
+      if (read.repository) checkOpenPullRequests(read.repository.pullRequests, ctx);
+      response.errors?.forEach(({ path }, index) => {
+        const [field, alias] = path;
+        if (path.length !== 2 || field !== 'items' || read.items[String(alias)] !== null)
+          ctx.addIssue({
+            code: 'custom',
+            message: `GitHub found nothing at ${path.join('.')}, which is not one of the numbers asked for.`,
+            path: ['errors', index],
+          });
+      });
+    }) as unknown as z.ZodType<RawEpicItemsResponse>;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Text parsers
@@ -355,9 +489,14 @@ const NUMBER_LIST = String.raw`(\d+(?:\s*,\s*\d+)*)`;
 const DEP_MARKER = new RegExp(String.raw`<!--\s*epic:depends-on\s+${NUMBER_LIST}\s*-->`, 'giu');
 const SPLIT_MARKER = new RegExp(String.raw`<!--\s*epic:split\s+${NUMBER_LIST}\s*-->`, 'giu');
 
-/** Whether `number` can be an issue number: a positive safe integer, as GitHub reads require. */
-const isIssueNumber = (number: number): boolean => Number.isSafeInteger(number) && number > 0;
-/** The issue numbers in a marker's list; `0` and numbers beyond the safe range are dropped. */
+/**
+ * The largest number a GraphQL `Int` holds. GitHub's queries take issue numbers as `Int`, so one
+ * larger number in the text would fail the whole read that asks for it.
+ */
+const MAX_ISSUE_NUMBER = 2 ** 31 - 1;
+/** Whether `number`, an integer read from text, can be an issue number. */
+const isIssueNumber = (number: number): boolean => number > 0 && number <= MAX_ISSUE_NUMBER;
+/** The issue numbers in a marker's list; `0` and numbers that are too large are dropped. */
 const numbersIn = (text: string): number[] =>
   (text.match(/\d+/gu) ?? []).map(Number).filter(isIssueNumber);
 const sameRepository = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -365,7 +504,7 @@ const lines = (text: string): string[] => text.split(/\r?\n/u);
 
 /**
  * `repo`'s issue numbers referenced in `text`, in order; other repositories are skipped, and so are
- * `#0` and numbers beyond the safe range, which name no issue.
+ * `#0` and numbers above {@link MAX_ISSUE_NUMBER}, which name no issue.
  */
 function ownRefs(text: string, repo: string): number[] {
   const found: number[] = [];
@@ -1099,7 +1238,10 @@ export type GithubEpicSource = 'sub-issues' | 'task-list';
 
 /** One checklist line of the epic body, as the snapshot records it. */
 export interface GithubEpicChecklistEntry extends GithubEpicChecklistLine {
-  /** Whether the line's issue is one of the snapshot's items (always true for `task-list`). */
+  /**
+   * Whether the line's issue is one of the snapshot's items: always true for a `task-list` snapshot
+   * as it was read, and after {@link withChecklistItems} for every line that names an issue.
+   */
   readonly isItem: boolean;
 }
 
@@ -1145,6 +1287,11 @@ export interface GithubEpicItem {
   readonly url: string | null;
   /** The item's `OWNER/REPO`. */
   readonly repository: string;
+  /**
+   * Where the item comes from: a native `sub-issue` of the epic, or its body's `checklist` alone
+   * (the items of a `task-list` snapshot, and those {@link withChecklistItems} adds).
+   */
+  readonly origin: 'sub-issue' | 'checklist';
   /** Label names. */
   readonly labels: readonly string[];
   /** Assignee logins; recorded, not used by the selector. */
@@ -1190,13 +1337,17 @@ export interface GithubEpicSnapshot {
   };
   /** `sub-issues` when the epic has native sub-issues, else `task-list` (its body's checklist). */
   readonly source: GithubEpicSource;
-  /** Items the epic has: `subIssuesSummary.total`, or the checklist length for `task-list`. */
+  /**
+   * Items the epic has: `subIssuesSummary.total`, or the checklist length for `task-list`; after
+   * {@link withChecklistItems}, the items it added are counted too.
+   */
   readonly total: number;
   /** The body's checklist lines that name an issue of the repository, in body order. */
   readonly checklist: readonly GithubEpicChecklistEntry[];
   /**
-   * The items in listing order: sub-issues the checklist names in checklist order, then the other
-   * sub-issues in GitHub's order; or the checklist entries for `task-list`.
+   * The items in listing order: the ones the checklist names in checklist order, then the other
+   * sub-issues in GitHub's order. As read, a `sub-issues` snapshot holds only sub-issues, and a
+   * `task-list` one the checklist entries.
    */
   readonly items: readonly GithubEpicItem[];
 }
@@ -1240,7 +1391,7 @@ export function headRefPrefixOf(prefix: unknown, label: string): string {
 
 /**
  * The issue number a head branch names under `prefix`: `prefix` + N, or `prefix` + N + `-` and
- * anything, with N a decimal number without a leading zero and within the safe range; else null.
+ * anything, with N an issue number without a leading zero; else null.
  * `epic-172/357-slug` names 357 under `epic-172/`; `epic-172/3570x`, `epic-172/0357` and
  * `epic-171/357` name nothing. @internal
  */
@@ -1256,14 +1407,12 @@ export function headRefIssueNumber(headRefName: string, prefix: string): number 
  * number and in ascending pull request number. Fork branches are skipped: any account can name one.
  */
 function branchLinks(
-  raw: RawEpicSnapshotResponse,
+  pullRequests: RawConnection<RawEpicOpenPullRequest> | undefined,
   prefix: string | undefined,
 ): Map<number, GithubEpicPullRequest[]> {
   const links = new Map<number, GithubEpicPullRequest[]>();
   if (prefix === undefined) return links;
-  const open = [...(raw.data.repository.pullRequests?.nodes ?? [])].sort(
-    (a, b) => a.number - b.number,
-  );
+  const open = [...(pullRequests?.nodes ?? [])].sort((a, b) => a.number - b.number);
   for (const pr of open) {
     if (pr.isCrossRepository || pr.state !== 'OPEN') continue;
     const number = headRefIssueNumber(pr.headRefName, prefix);
@@ -1276,6 +1425,7 @@ function branchLinks(
 function mapSubIssue(
   node: RawEpicSubIssue,
   viewer: string,
+  origin: GithubEpicItem['origin'],
   checked: boolean | null,
   branchLinked: (number: number) => readonly GithubEpicPullRequest[],
 ): GithubEpicItem {
@@ -1287,6 +1437,7 @@ function mapSubIssue(
     stateReason: node.stateReason,
     url: node.url,
     repository: node.repository.nameWithOwner,
+    origin,
     labels: node.labels.nodes.map((label) => label.name),
     assignees: node.assignees.nodes.map((assignee) => assignee.login),
     checked,
@@ -1326,7 +1477,7 @@ export function mapEpicSnapshot(
   const epic = raw.data.repository.issue;
   const own = repo.nameWithOwner;
   const checklist = parseEpicChecklist(epic.body, own, epic.number);
-  const links = branchLinks(raw, headRefPrefix);
+  const links = branchLinks(raw.data.repository.pullRequests, headRefPrefix);
   const branchLinked = (number: number): readonly GithubEpicPullRequest[] =>
     links.get(number) ?? [];
   const nodes = epic.subIssues.nodes;
@@ -1348,6 +1499,7 @@ export function mapEpicSnapshot(
         stateReason: null,
         url: null,
         repository: own,
+        origin: 'checklist',
         labels: [],
         assignees: [],
         checked: line.checked,
@@ -1378,6 +1530,7 @@ export function mapEpicSnapshot(
       mapSubIssue(
         node,
         viewer,
+        'sub-issue',
         checked,
         // A sub-issue of another repository has none of this repository's pull requests.
         isOwnNode(node) ? branchLinked : () => [],
@@ -1419,6 +1572,143 @@ export function epicSnapshotRead(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Checklist items
+
+/** What `gh.epic.items` read: every requested number is in exactly one of the three lists. */
+export interface GithubEpicItems {
+  /** The issues, in the order requested, with `origin: 'checklist'` and `checked: null`. */
+  readonly items: readonly GithubEpicItem[];
+  /** Numbers that name a pull request, which is never an item. */
+  readonly pullRequests: readonly number[];
+  /** Numbers that name nothing the authenticated account can read. */
+  readonly missing: readonly number[];
+}
+
+/** Map a validated response; the aliases, not the nodes, say which number each item is. */
+function mapEpicItems(
+  raw: RawEpicItemsResponse,
+  numbers: readonly number[],
+  headRefPrefix: string | undefined,
+): GithubEpicItems {
+  const links = branchLinks(raw.data.repository?.pullRequests, headRefPrefix);
+  const items: GithubEpicItem[] = [];
+  const pullRequests: number[] = [];
+  const missing: number[] = [];
+  for (const number of numbers) {
+    const node = raw.data.items[itemAlias(number)] ?? null;
+    if (node === null) missing.push(number);
+    else if (node.__typename === 'PullRequest') pullRequests.push(number);
+    else
+      items.push(
+        mapSubIssue(
+          { ...node, number },
+          raw.data.viewer.login,
+          'checklist',
+          null,
+          (item) => links.get(item) ?? [],
+        ),
+      );
+  }
+  return { items, pullRequests, missing };
+}
+
+/** Most numbers one `epic.items` read takes, as many as a snapshot lists sub-issues. */
+const EPIC_ITEMS_LIMIT = 100;
+
+/**
+ * The `epic.items` read: one `gh api graphql` with an alias for each of `numbers`, in the order
+ * given, and the snapshot's output cap. `headRefPrefix` works as in {@link epicSnapshotRead}.
+ * @internal
+ */
+export function epicItemsRead(
+  repo: GithubRepo,
+  numbers: unknown,
+  headRefPrefix?: unknown,
+): GithubReadSpec<RawEpicItemsResponse, GithubEpicItems> {
+  if (!Array.isArray(numbers) || !numbers.length || numbers.length > EPIC_ITEMS_LIMIT)
+    throw new Error(
+      `epic.items numbers must be an array of 1 to ${String(EPIC_ITEMS_LIMIT)} issue numbers.`,
+    );
+  const wanted = numbers.map((number) => positiveInteger(number, 'epic.items number'));
+  if (new Set(wanted).size < wanted.length) throw new Error('epic.items numbers must not repeat.');
+  const prefix =
+    headRefPrefix === undefined
+      ? undefined
+      : headRefPrefixOf(headRefPrefix, 'epic.items headRefPrefix');
+  return {
+    op: 'epic.items',
+    argv: graphqlArgv(repo, epicItemsQuery(wanted, prefix !== undefined), false, {}, {}),
+    schema: epicItemsResponseSchema(wanted, prefix !== undefined),
+    // gh exits 1 when the response carries errors, and still prints it; the schema decides.
+    okExitCodes: [0, 1],
+    maxOutputBytes: EPIC_SNAPSHOT_MAX_OUTPUT_BYTES,
+    map: (raw) => mapEpicItems(raw, wanted, prefix),
+  };
+}
+
+/**
+ * The issues the epic's checklist names that are not its sub-issues, in checklist order: every line
+ * for an epic without sub-issues, none when the two lists agree. Read them with `gh.epic.items`, at
+ * most 100 a call, and combine the result with {@link withChecklistItems}.
+ */
+export function checklistOnly(snapshot: GithubEpicSnapshot): number[] {
+  const subIssues = new Set(
+    [...ownItems(snapshot).values()]
+      .filter((item) => item.origin === 'sub-issue')
+      .map((item) => item.number),
+  );
+  return snapshot.checklist.map((line) => line.number).filter((number) => !subIssues.has(number));
+}
+
+/**
+ * The snapshot with the issues only its checklist names as items too, from one or more `gh.epic.items`
+ * results for {@link checklistOnly}: every line that names an issue, in checklist order, then the
+ * sub-issues the checklist does not name, in GitHub's order. An issue counts whatever its parent.
+ * The items of a `task-list` snapshot, which know only their checkbox, are replaced by the issues.
+ * A line that names a pull request or nothing readable stays in `checklist` with `isItem: false`, so
+ * {@link nextTicket} still reports it when it is unchecked. `source` stays as it was; an item's
+ * `origin` says where it comes from. Throws when a number was not read, rather than leaving a ticket
+ * out.
+ */
+export function withChecklistItems(
+  snapshot: GithubEpicSnapshot,
+  ...reads: readonly GithubEpicItems[]
+): GithubEpicSnapshot {
+  const wanted = checklistOnly(snapshot);
+  const added = new Map(
+    reads.flatMap((read) => read.items).map((item) => [item.number, item] as const),
+  );
+  const unreadable = new Set(reads.flatMap((read) => [...read.pullRequests, ...read.missing]));
+  const unread = wanted.filter((number) => !added.has(number) && !unreadable.has(number));
+  if (unread.length)
+    throw new Error(
+      `The checklist of epic #${String(snapshot.epic.number)} names ${unread.map((n) => `#${String(n)}`).join(', ')}, which the epic.items results do not cover; read every number checklistOnly returns.`,
+    );
+  const own = ownItems(snapshot);
+  const only = new Set(wanted);
+  const listed = snapshot.checklist.flatMap((line) => {
+    const item = only.has(line.number) ? added.get(line.number) : own.get(line.number);
+    return item === undefined ? [] : [{ ...item, checked: line.checked }];
+  });
+  const numbers = new Set(listed.map((item) => item.number));
+  const rest = snapshot.items.filter(
+    (item) =>
+      item.origin === 'sub-issue' &&
+      !(sameRepository(item.repository, snapshot.repository) && numbers.has(item.number)),
+  );
+  const items = [...listed, ...rest];
+  return {
+    ...snapshot,
+    // A sub-issue the snapshot itself is missing must stay missed, so nextTicket still refuses it.
+    total:
+      items.length +
+      (snapshot.source === 'sub-issues' ? snapshot.total - snapshot.items.length : 0),
+    checklist: snapshot.checklist.map((line) => ({ ...line, isItem: numbers.has(line.number) })),
+    items,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Selector
 
 /**
@@ -1434,7 +1724,8 @@ export type GithubEpicItemStatus =
  * Why `nextTicket` did not pick an open item: its status (`in-flight`, `close-split` and `ready`
  * when it ranks after the pick), `other-repository` for a sub-issue of another repository (the
  * client reads one repository, so it is never picked), or `not-a-sub-issue` for an unchecked
- * checklist line naming an issue that is not a sub-issue.
+ * checklist line whose number is not one of the snapshot's items: not a sub-issue or, after
+ * {@link withChecklistItems}, not a readable issue.
  */
 export type NextTicketSkipReason =
   | 'in-flight'
@@ -1466,6 +1757,14 @@ export interface NextTicketPolicy {
    * knows counts as open.
    */
   readonly outside?: readonly NextTicketOutsideIssue[];
+  /** See {@link PreferredTicketPolicy}, which gives `prefer`. */
+  readonly prefer?: undefined;
+}
+
+/** Options of {@link nextTicket} for a ticket the caller has already chosen. */
+export interface PreferredTicketPolicy extends Omit<NextTicketPolicy, 'prefer'> {
+  /** The number of the ticket to pick, an item of the snapshot's own repository. */
+  readonly prefer: number;
 }
 
 /** The item `nextTicket` picked. */
@@ -1510,6 +1809,31 @@ export interface NextTicketResult {
   readonly done: boolean;
 }
 
+/** The item a {@link PreferredTicketPolicy} names, whatever its status. */
+export interface PreferredTicketPick extends Omit<NextTicketPick, 'status' | 'openSlices'> {
+  /** Its own status, such as `held` or `waiting`: naming a ticket does not make it ready. */
+  readonly status: Exclude<GithubEpicItemStatus, 'done'>;
+  /** Its open or unknown slices (for `split`). */
+  readonly openSlices: readonly number[];
+  /** Its open or unknown dependencies (for `waiting`). */
+  readonly waitingOn: readonly number[];
+}
+
+/** What {@link nextTicket} decided about a named ticket. */
+export interface PreferredTicketResult {
+  /** The named item when `preferred` is `open`, else null: another item is never picked instead. */
+  readonly pick: PreferredTicketPick | null;
+  /**
+   * Whether the named ticket is an `open` item of the epic, a `closed` one, or `absent`: not an item,
+   * another repository's sub-issue, or only a checklist line.
+   */
+  readonly preferred: 'open' | 'closed' | 'absent';
+  /** Every other open item, as in {@link NextTicketResult}, the default choice included. */
+  readonly skipped: readonly NextTicketSkip[];
+  /** True when every item is closed. */
+  readonly done: boolean;
+}
+
 const DEFAULT_HOLD_LABELS = ['blocked', 'needs-decision', 'on-hold'] as const;
 const isClosedState = (state: string): boolean => state.toUpperCase() === 'CLOSED';
 
@@ -1521,7 +1845,8 @@ interface Assessed {
   readonly pullRequests: readonly number[];
 }
 
-function validPolicy(policy: NextTicketPolicy): {
+function validPolicy(policy: NextTicketPolicy | PreferredTicketPolicy): {
+  readonly prefer: number | null;
   readonly order: 'listing' | 'number';
   readonly hold: ReadonlySet<string>;
   readonly outside: readonly NextTicketOutsideIssue[];
@@ -1545,6 +1870,8 @@ function validPolicy(policy: NextTicketPolicy): {
   )
     throw new Error('nextTicket outside must be an array of { number, state }.');
   return {
+    prefer:
+      policy.prefer === undefined ? null : positiveInteger(policy.prefer, 'nextTicket prefer'),
     order,
     hold: new Set(holdLabels.map((label: string) => label.toLowerCase())),
     outside: outside as NextTicketOutsideIssue[],
@@ -1568,16 +1895,28 @@ function ownItems(snapshot: GithubEpicSnapshot): Map<number, GithubEpicItem> {
  * snapshot's items, then from `policy.outside`; an unknown one counts as open. Assignees are
  * ignored. Throws when the snapshot holds fewer items than its `total`, rather than reporting an
  * incomplete epic as done.
+ *
+ * With `policy.prefer`, the pick is the named ticket when it is an open item, with its own status,
+ * and null otherwise, with `preferred` saying whether it is closed or absent.
  */
 export function nextTicket(
   snapshot: GithubEpicSnapshot,
-  policy: NextTicketPolicy = {},
-): NextTicketResult {
+  policy: PreferredTicketPolicy,
+): PreferredTicketResult;
+/** Pick the next item in the selector's own order. */
+export function nextTicket(
+  snapshot: GithubEpicSnapshot,
+  policy?: NextTicketPolicy,
+): NextTicketResult;
+export function nextTicket(
+  snapshot: GithubEpicSnapshot,
+  policy: NextTicketPolicy | PreferredTicketPolicy = {},
+): NextTicketResult | PreferredTicketResult {
   if (snapshot.items.length < snapshot.total)
     throw new Error(
       `The epic snapshot of #${String(snapshot.epic.number)} holds ${String(snapshot.items.length)} items but counts ${String(snapshot.total)}; it is incomplete, so no ticket is picked.`,
     );
-  const { order, hold, outside } = validPolicy(policy);
+  const { prefer, order, hold, outside } = validPolicy(policy);
   const own = ownItems(snapshot);
   const outsideStates = new Map(outside.map((issue) => [issue.number, issue.state]));
   const isOpen = (number: number): boolean => {
@@ -1618,10 +1957,13 @@ export function nextTicket(
                 : 'ready';
       return { item, status, waitingOn, openSlices, pullRequests };
     });
+  const named = prefer === null ? undefined : own.get(prefer);
   const chosen =
-    assessed.find((entry) => entry.status === 'in-flight') ??
-    assessed.find((entry) => entry.status === 'close-split') ??
-    assessed.find((entry) => entry.status === 'ready');
+    prefer !== null
+      ? assessed.find((entry) => entry.item === named)
+      : (assessed.find((entry) => entry.status === 'in-flight') ??
+        assessed.find((entry) => entry.status === 'close-split') ??
+        assessed.find((entry) => entry.status === 'ready'));
   const skipped: NextTicketSkip[] = assessed
     .filter((entry) => entry !== chosen)
     .map(({ item, status, waitingOn, openSlices, pullRequests }) => ({
@@ -1632,22 +1974,35 @@ export function nextTicket(
       ...(status === 'split' ? { openSlices } : {}),
       ...(status === 'in-flight' ? { pullRequests } : {}),
     }));
-  if (snapshot.source === 'sub-issues')
-    for (const line of snapshot.checklist)
-      if (!line.isItem && !line.checked)
-        skipped.push({ number: line.number, title: line.title, reason: 'not-a-sub-issue' });
-  const pick: NextTicketPick | null =
-    chosen === undefined
-      ? null
-      : {
-          number: chosen.item.number,
-          title: chosen.item.title,
-          url: chosen.item.url,
-          status: chosen.status as NextTicketPick['status'],
-          pullRequests: chosen.pullRequests,
-          openSlices: chosen.openSlices,
-        };
-  return { pick, skipped, done: pick === null && skipped.length === 0 };
+  for (const line of snapshot.checklist)
+    if (!line.isItem && !line.checked)
+      skipped.push({ number: line.number, title: line.title, reason: 'not-a-sub-issue' });
+  const done = chosen === undefined && skipped.length === 0;
+  const pick = chosen && {
+    number: chosen.item.number,
+    title: chosen.item.title,
+    url: chosen.item.url,
+    pullRequests: chosen.pullRequests,
+    openSlices: chosen.openSlices,
+  };
+  if (prefer === null)
+    return {
+      pick: pick ? { ...pick, status: chosen.status as NextTicketPick['status'] } : null,
+      skipped,
+      done,
+    };
+  return {
+    pick: pick
+      ? {
+          ...pick,
+          status: chosen.status as PreferredTicketPick['status'],
+          waitingOn: chosen.status === 'waiting' ? chosen.waitingOn : [],
+        }
+      : null,
+    preferred: named === undefined ? 'absent' : pick ? 'open' : 'closed',
+    skipped,
+    done,
+  };
 }
 
 /**

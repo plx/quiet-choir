@@ -2,15 +2,24 @@
 // Nothing here imports quiet-choir or touches I/O, so test/execute-epic-ticket-package.test.ts
 // checks it directly. The types below are the structural parts of quiet-choir/github's epic
 // snapshot and nextTicket result that these rules read.
+import { createHash } from 'node:crypto';
+import { insertAfter, REF, tickBody } from '../../merge-down.quiet-choir/lib/checklist.js';
 import { plain } from '../../merge-down.quiet-choir/lib/policy.js';
 
-export { plain };
+export { insertAfter, plain, tickBody };
 
 /** Labels that hold a ticket back, as natively. */
 export const HOLD_LABELS = ['blocked', 'needs-decision', 'on-hold'] as const;
 
 /** The label a needs-decision question gets, and a decision removes. */
 export const DECISION_LABEL = 'needs-decision';
+
+/** The decision label as the workflow creates it in a repository that lacks it. */
+export const DECISION_LABEL_DEFINITION = {
+  name: DECISION_LABEL,
+  color: 'BFD4F2',
+  description: 'Set by the execute-epic-ticket workflow',
+} as const;
 
 /**
  * The labels that hold a ticket: input `holdLabels` (#739), else the defaults. The decision label
@@ -42,8 +51,8 @@ export interface EpicItem {
 
 /**
  * The items that are issues of `repository` (the snapshot's `OWNER/REPO`, compared without case):
- * a sub-issue of another repository can share a number with a ticket here, and `candidates`,
- * `pickFor` and the linked-pull-request lookup find an item by number alone.
+ * a sub-issue of another repository can share a number with a ticket here, and `candidates` and the
+ * linked-pull-request lookup find an item by number alone.
  */
 export function homeItems<T extends Pick<EpicItem, 'repository'>>(
   items: readonly T[],
@@ -77,13 +86,14 @@ export function linkedPull<P extends EpicItem['pullRequests'][number]>(
   return open.find((p) => p.url !== undefined && isRepoPull(p.url, repo)) ?? open[0];
 }
 
-/** The pick of `nextTicket`. */
+/** The pick of `nextTicket`; only a ticket the run names can be held, waiting or split. */
 export interface TicketPick {
   readonly number: number;
   readonly title: string;
-  readonly status: 'in-flight' | 'close-split' | 'ready';
+  readonly status: Exclude<CandidateStatus, 'closed'>;
   readonly pullRequests: readonly number[];
   readonly openSlices: readonly number[];
+  readonly waitingOn?: readonly number[];
 }
 
 /** An open item `nextTicket` skipped. */
@@ -96,9 +106,10 @@ export interface Skip {
   readonly pullRequests?: readonly number[];
 }
 
-/** What `nextTicket` decided. */
+/** What `nextTicket` decided; `preferred` is there when the run names a ticket. */
 export interface Selection {
   readonly pick: TicketPick | null;
+  readonly preferred?: 'open' | 'closed' | 'absent';
   readonly skipped: readonly Skip[];
   readonly done: boolean;
 }
@@ -123,70 +134,29 @@ export interface Candidate {
   readonly pr: number | null;
 }
 
-/** Statuses a skip reason can carry for a ticket of this repository. */
-const SKIP_STATUSES = new Set<string>([
-  'in-flight',
-  'close-split',
-  'split',
-  'held',
-  'waiting',
-  'ready',
-]);
-
 function candidate(
-  entry: TicketPick | Skip,
+  entry: Pick<Skip, 'number' | 'title' | 'waitingOn' | 'openSlices' | 'pullRequests'>,
   status: CandidateStatus,
   items: readonly EpicItem[],
 ): Candidate {
   const item = items.find((i) => i.number === entry.number);
-  const prs = entry.pullRequests ?? [];
   return {
     number: entry.number,
     title: entry.title,
     status,
     labels: item?.labels ?? [],
-    waitingOn: 'waitingOn' in entry ? (entry.waitingOn ?? []) : [],
+    waitingOn: entry.waitingOn ?? [],
     openSlices: entry.openSlices ?? [],
     split: item?.split ?? [],
-    pr: prs[0] ?? null,
+    pr: entry.pullRequests?.[0] ?? null,
   };
 }
 
 /**
- * The ticket a run works on first: the selector's pick, or with `ticket` (the native `--prefer`)
- * that ticket, whatever its status. A named ticket that is a closed item of the epic is `closed`;
- * one the epic does not hold (or holds only as another repository's issue or a checklist line that
- * is not a sub-issue) is null, which the workflow blocks at survey.
- */
-export function pickFor(
-  selection: Selection,
-  items: readonly EpicItem[],
-  ticket: number | null,
-): Candidate | null {
-  const { pick } = selection;
-  if (ticket === null) return pick ? candidate(pick, pick.status, items) : null;
-  if (pick?.number === ticket) return candidate(pick, pick.status, items);
-  const skip = selection.skipped.find((s) => s.number === ticket && SKIP_STATUSES.has(s.reason));
-  if (skip) return candidate(skip, skip.reason as CandidateStatus, items);
-  const closed = items.find((i) => i.number === ticket && i.state !== 'OPEN');
-  if (closed)
-    return {
-      number: closed.number,
-      title: closed.title,
-      status: 'closed',
-      labels: closed.labels,
-      waitingOn: [],
-      openSlices: [],
-      split: closed.split ?? [],
-      pr: null,
-    };
-  return null;
-}
-
-/**
- * The candidates for this run: the first ticket, then later ready tickets in epic order (tried
+ * The candidates for this run: the selector's pick, then later ready tickets in epic order (tried
  * only when an earlier one turns out to be blocked by a dependency nobody had declared), at most
- * `maxCandidates`; only the named ticket when `ticket` is given.
+ * `maxCandidates`. When the run names `ticket`, only that one, with its own status or `closed`; none
+ * when the epic does not have it, which the workflow blocks at survey.
  */
 export function candidates(
   selection: Selection,
@@ -194,11 +164,16 @@ export function candidates(
   ticket: number | null,
   maxCandidates: number,
 ): Candidate[] {
-  const first = pickFor(selection, items, ticket);
-  if (first === null) return [];
-  if (ticket !== null) return [first];
+  const { pick, preferred } = selection;
+  if (preferred === 'closed')
+    return items
+      .filter((i) => i.number === ticket)
+      .map(({ number, title }) => candidate({ number, title }, 'closed', items));
+  if (pick === null) return [];
+  const first = candidate(pick, pick.status, items);
+  if (preferred !== undefined) return [first];
   const ready = selection.skipped
-    .filter((s) => s.reason === 'ready' && s.number !== first.number)
+    .filter((s) => s.reason === 'ready')
     .map((s) => candidate(s, 'ready', items));
   return [first, ...ready].slice(0, Math.max(1, maxCandidates));
 }
@@ -402,6 +377,23 @@ export function prBody(body: string, issue: number, epic: number, repo: string):
   return mentions ? closing : `${closing.trimEnd()}\n\nPart of #${String(epic)}.\n`;
 }
 
+/**
+ * The `issue.create` key of what a run files, so that a run started again under a new run ID finds
+ * it: a slice of or follow-up to a ticket by the ticket and its exact title, and the follow-up epic,
+ * which the runs of several epics share, by its title alone. Not by position: a rerun's scribe can
+ * write other slices, or the same ones in another order.
+ */
+export function filingKey(
+  item:
+    | { readonly kind: 'slice' | 'followup'; readonly epic: number; readonly ticket: number }
+    | { readonly kind: 'followup-epic' },
+  title: string,
+): string {
+  const of = 'ticket' in item ? `/${String(item.epic)}/${String(item.ticket)}` : '';
+  const hash = createHash('sha256').update(title).digest('hex').slice(0, 16);
+  return `execute-epic-ticket/${item.kind}${of}/${hash}`;
+}
+
 /** A slice body that depends on the slice filed before it, as the native helper wrote it. */
 export function withDependency(body: string, previous: number | undefined): string {
   return previous === undefined ? body : `${body.trim()}\n\nDepends on #${String(previous)}.`;
@@ -420,135 +412,6 @@ export function closeReason(kind: string): 'completed' | 'not_planned' {
 /** The first sentence of a rationale, for a headline. */
 export function firstSentence(text: string): string {
   return (text.split('. ')[0] ?? '').trim().replace(/\.$/, '');
-}
-
-// ── Epic body edits ──────────────────────────────────────────────────────────────────────────
-
-const CHECKLIST = /^(\s*[-*+]\s+)\[( |x|X)\](\s+)(.*)$/;
-// An issue reference: bare (#12) or repository-qualified (owner/name#12). The lookbehind keeps
-// "owner/name#12" from also matching as a bare "#12", and skips anchors such as "page#12".
-const REF = /(?<![\w./-])(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/g;
-
-/**
- * For each line of a body, whether it belongs to fenced code: quiet-choir/github's
- * `epicFencedLines`, which the caller passes so the edits skip exactly the lines the snapshot's
- * checklist parser skips (fences in block quotes and list items included), while this module stays
- * free of quiet-choir imports. Examples in fences are never checklist items.
- */
-export type FenceMask = (lines: readonly string[]) => readonly boolean[];
-
-/** The first issue of `repo` a checklist line's text names, ignoring inline code. */
-function firstOwnRef(text: string, repo: string): number | null {
-  const code = text.replace(/(`+)[^\n]*?\1/g, '');
-  for (const m of code.matchAll(REF))
-    if (m[1] === undefined || m[1].toLowerCase() === repo.toLowerCase()) return Number(m[2]);
-  return null;
-}
-
-interface ChecklistLine {
-  readonly index: number;
-  readonly bullet: string;
-  readonly checked: boolean;
-  readonly ref: number | null;
-  readonly indent: number;
-}
-
-function checklistLines(
-  lines: readonly string[],
-  repo: string,
-  fenceMask: FenceMask,
-): ChecklistLine[] {
-  const fenced = fenceMask(lines);
-  return lines.flatMap((line, index) => {
-    if (fenced[index]) return [];
-    const m = CHECKLIST.exec(line);
-    if (!m) return [];
-    return [
-      {
-        index,
-        bullet: m[1] ?? '- ',
-        checked: m[2] !== ' ',
-        ref: firstOwnRef(m[4] ?? '', repo),
-        indent: (/^\s*/.exec(line)?.[0] ?? '').length,
-      },
-    ];
-  });
-}
-
-const eolOf = (text: string): string => (text.includes('\r\n') ? '\r\n' : '\n');
-
-/**
- * The epic body with the first unchecked checklist line (outside fenced code) whose first own
- * reference is `#number` ticked; null when there is nothing to change (already ticked, or not
- * listed), so a retry or resume never edits the body again.
- */
-export function tickBody(
-  body: string,
-  number: number,
-  repo: string,
-  fenceMask: FenceMask,
-): string | null {
-  const lines = body.split(/\r?\n/);
-  const line = checklistLines(lines, repo, fenceMask).find((l) => l.ref === number);
-  if (line === undefined || line.checked) return null;
-  lines[line.index] = (lines[line.index] ?? '').replace(/\[ \]/, '[x]');
-  return lines.join(eolOf(body));
-}
-
-/** The last line of the list item at `at`: its nested items and continuation lines are deeper. */
-function endOfItem(lines: readonly string[], at: number, indent: number): number {
-  let end = at;
-  for (let k = at + 1; k < lines.length; k++) {
-    const line = lines[k] ?? '';
-    if (!line.trim()) continue;
-    if ((/^\s*/.exec(line)?.[0] ?? '').length <= indent) break;
-    end = k;
-  }
-  return end;
-}
-
-/**
- * The epic body with `- [ ] #n title` lines for `entries`, in order, right after the checklist
- * item for `#parent` (and its nested items); else after the last outermost item; else under the
- * `## Items` heading, or a new one. Entries already listed are skipped, so a retry is a no-op;
- * null when nothing changes.
- */
-export function insertAfter(
-  body: string,
-  parent: number,
-  entries: readonly { readonly number: number; readonly title: string }[],
-  repo: string,
-  fenceMask: FenceMask,
-): string | null {
-  const eol = eolOf(body);
-  const lines = body.split(/\r?\n/);
-  const parsed = checklistLines(lines, repo, fenceMask);
-  const listed = new Set(parsed.map((l) => l.ref));
-  const fresh = entries.filter((e) => !listed.has(e.number));
-  if (!fresh.length) return null;
-  const text = (e: { number: number; title: string }): string =>
-    `[ ] #${String(e.number)} ${e.title.replace(/\s*\r?\n\s*/g, ' ').trim()}`;
-  // After the last slice already listed, so a partial earlier insert keeps the order.
-  const anchors = [parent, ...entries.map((e) => e.number)].filter((n) => listed.has(n));
-  const anchorNumber = anchors.at(-1);
-  let at = parsed.find((l) => l.ref === anchorNumber);
-  if (at === undefined && parsed.length) {
-    const outer = Math.min(...parsed.map((l) => l.indent));
-    at = parsed.filter((l) => l.indent === outer).at(-1);
-  }
-  if (at === undefined) {
-    const heading = lines.findIndex((l) => /^##\s+Items\s*$/i.test(l));
-    const added = fresh.map((e) => `- ${text(e)}`);
-    if (heading >= 0) {
-      lines.splice(heading + 1, 0, '', ...added);
-      return lines.join(eol);
-    }
-    const base = body.replace(/\s+$/, '');
-    return `${base}${base ? eol + eol : ''}## Items${eol}${eol}${added.join(eol)}${eol}`;
-  }
-  const bullet = at.bullet;
-  lines.splice(endOfItem(lines, at.index, at.indent) + 1, 0, ...fresh.map((e) => bullet + text(e)));
-  return lines.join(eol);
 }
 
 // ── Landing ──────────────────────────────────────────────────────────────────────────────────

@@ -642,6 +642,9 @@ describe('quiet-choir/github read identity', () => {
     'epic.snapshot': (gh) => gh.epic.snapshot('read', { number: 7 }),
     'epic.snapshot headRefPrefix': (gh) =>
       gh.epic.snapshot('read', { number: 7, headRefPrefix: 'epic-7/' }),
+    'epic.items': (gh) => gh.epic.items('read', { numbers: [7, 9] }),
+    'epic.items headRefPrefix': (gh) =>
+      gh.epic.items('read', { numbers: [7, 9], headRefPrefix: 'epic-7/' }),
   };
   async function identityOfRead(
     name: string,
@@ -720,6 +723,17 @@ describe('quiet-choir/github read identity', () => {
     'epic.snapshot headRefPrefix': {
       command: '7a14f501783f701183d652c79b9188d49c05633b7c6b6473ae9637861af57fa5',
       schema: 'e20c6ea8d47bbf724b8587a28db2696b64138e30a25c49d8f56fb7555cbc70fd',
+    },
+    // Captured on #688. [0, 1]: gh exits 1 when a number names nothing, and the schema decides.
+    'epic.items': {
+      command: '704a46dc543fe6374d2d2b3e8aa0956ce1825a6b8fcf74006dc271e29297a55f',
+      schema: '3ebaa4d4d32a5b0f09b4670d8043cf559478c5a285c9765f29332cf8732b1d76',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
+    },
+    'epic.items headRefPrefix': {
+      command: '918773a62cf4d477027c715749487735954ac0b0a52e9dbab50ffbad2abab992',
+      schema: '294662152ba7588ae047a15326c463b497b4c36eca3fdfd1e314b723ba684ded',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
     },
   };
 
@@ -911,9 +925,21 @@ describe('quiet-choir/github write identity', () => {
         { title: 'golden', body: 'golden', labels: ['bug'], parent: 5 },
         policy,
       ),
+    // The key enters the input, and the result schema has parentConflict; the version stays /1,
+    // because the create without a key above keeps its digest.
+    'issue.create keyed': (gh, policy) =>
+      gh.issue.create('write', { title: 'golden', body: 'golden', key: 'golden/1' }, policy),
     'issue.close': (gh, policy) =>
       gh.issue.close('write', { number: 7, comment: 'golden', reason: 'not_planned' }, policy),
     'issue.reopen': (gh, policy) => gh.issue.reopen('write', { number: 7 }, policy),
+    'issue.edit': (gh, policy) =>
+      gh.issue.edit('write', { number: 7, body: 'golden', expectBody: 'old' }, policy),
+    'issue.addLabels': (gh, policy) =>
+      gh.issue.addLabels('write', { number: 7, labels: ['golden'] }, policy),
+    'issue.removeLabels': (gh, policy) =>
+      gh.issue.removeLabels('write', { number: 7, labels: ['golden'] }, policy),
+    'label.ensure': (gh, policy) =>
+      gh.label.ensure('write', { name: 'golden', color: 'BFD4F2' }, policy),
     'alert.dismiss': (gh, policy) =>
       gh.alert.dismiss('write', { number: 3, comment: 'golden' }, policy),
     'pr.create': (gh, policy) =>
@@ -924,6 +950,7 @@ describe('quiet-choir/github write identity', () => {
       ),
     'pr.edit': (gh, policy) =>
       gh.pr.edit('write', { number: 9, expectHead: 'a'.repeat(40), title: 'golden' }, policy),
+    'pr.close': (gh, policy) => gh.pr.close('write', { number: 9, comment: 'golden' }, policy),
     'pr.merge': (gh, policy) =>
       gh.pr.merge('write', { number: 9, sha: 'a'.repeat(40), method: 'rebase' }, policy),
     'checks.rerunFailed': (gh, policy) =>
@@ -946,14 +973,27 @@ describe('quiet-choir/github write identity', () => {
     // Captured on #162 (ADR 0047).
     'pr.create': '61f095f57bb63648a36a8c6cc90a5a75e34efa360786cc7d418e1e190c58a193',
     'pr.edit': 'de1056d379fe5c7a7a41809716c30b17e3bd5568179eed0859d9ed99a02e2602',
+    // Captured on #668.
+    'issue.edit': 'c6567528cbdfeccf5c41f87782d7cf8359929d3eb8a41886325ffd4f588ac109',
+    'pr.close': 'cdf151491789db197cea61fd2ad90a2813b297efcefecb16718a0eeb979f34ec',
+    // Captured on #682.
+    'issue.addLabels': '87edd3b240c4acbaa602b36f52c7a56c44ca6d9796e9681144dfd9397deb8f42',
+    'issue.removeLabels': 'cdffd461b2081684561d03e3f2fc27381ab5535eb1b72dff90699b6170f1e0fb',
+    'label.ensure': 'cc2d58738d15a0f796149dda1e9622ccc228ed8cb75ad503a637d86c80451ac7',
+    // Captured on #683.
+    'issue.create keyed': '0d98f9c352f5c2841e42b3bac968645ff486ae82fb1ebe9f61d713243a8c1dd2',
     // Recaptured on #589 (github.pr.merge/2: the base-changed refusal).
     'pr.merge': '8fb130b7dba3f9b79f64e78e4d7cf6b0e1489f341d1f0460ffcefa0c47417075',
     // Recaptured on #356 (github.checks.rerunFailed/2).
     'checks.rerunFailed': 'dd4d4c5fa9ff65da339c3165d55c730a090b7cff22b5d0fb48d375efd08458f3',
   };
+  // The case key names the op first, then any option it adds.
+  const opOf = (name: string): string => name.split(' ')[0] ?? name;
   // Every op is at /1 except those a later change bumped.
   const versionOf = (name: string): string =>
-    name === 'checks.rerunFailed' || name === 'pr.merge' ? `github.${name}/2` : `github.${name}/1`;
+    name === 'checks.rerunFailed' || name === 'pr.merge'
+      ? `github.${name}/2`
+      : `github.${opOf(name)}/1`;
 
   async function identityOfWrite(
     runId: string,
@@ -993,7 +1033,7 @@ describe('quiet-choir/github write identity', () => {
       );
       expect(withPolicy).toEqual(step);
       const run = await readRun({ stateDir, runId });
-      expect(run.steps['write']?.meta).toEqual({ integration: 'github', op: name });
+      expect(run.steps['write']?.meta).toEqual({ integration: 'github', op: opOf(name) });
     },
   );
 });

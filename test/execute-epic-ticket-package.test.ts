@@ -6,6 +6,7 @@ import {
   candidates,
   closeReason,
   counts,
+  filingKey,
   firstSentence,
   holdLabels,
   homeItems,
@@ -16,7 +17,6 @@ import {
   landingNotes,
   ledgerLine,
   linkedPull,
-  pickFor,
   prBody,
   SETTLED,
   shaCommits,
@@ -29,6 +29,7 @@ import {
   withFollowups,
   type EpicItem,
   type Selection,
+  type TicketPick,
 } from '../packages/execute-epic-ticket.quiet-choir/lib/policy.js';
 import { epicFencedLines } from '../src/integrations/github.js';
 
@@ -121,43 +122,12 @@ describe('holdLabels', () => {
   });
 });
 
-describe('pickFor', () => {
-  it("takes the selector's pick without a preferred ticket", () => {
-    expect(pickFor(selection, items, null)).toMatchObject({
-      number: 2,
-      status: 'in-flight',
-      pr: 20,
-    });
-  });
-
-  it('takes a preferred ready ticket that the selector skipped', () => {
-    expect(pickFor(selection, items, 6)).toMatchObject({ number: 6, status: 'ready', pr: null });
-  });
-
-  it('keeps a preferred held ticket held, with its labels for the decision rule', () => {
-    const held = pickFor(selection, items, 3);
-    expect(held).toMatchObject({ number: 3, status: 'held', labels: ['needs-decision'] });
-    expect(held && stillHeld(held, null)).toBe(true);
-    expect(held && stillHeld(held, 'Use the system palette.')).toBe(false);
-    expect(stillHeld({ status: 'held', labels: ['on-hold'] }, 'An answer.')).toBe(true);
-    expect(stillHeld({ status: 'ready', labels: [] }, null)).toBe(false);
-  });
-
-  it('reports a preferred in-flight, waiting or split ticket with what its dispatch reads', () => {
-    expect(pickFor(selection, items, 2)).toMatchObject({ status: 'in-flight', pr: 20 });
-    expect(pickFor(selection, items, 4)).toMatchObject({ status: 'waiting', waitingOn: [9] });
-    expect(pickFor(selection, items, 7)).toMatchObject({
-      status: 'split',
-      openSlices: [71],
-      split: [70, 71],
-    });
-  });
-
-  it('marks a preferred closed item closed, and returns null for a ticket the epic lacks', () => {
-    expect(pickFor(selection, items, 1)).toMatchObject({ number: 1, status: 'closed' });
-    expect(pickFor(selection, items, 99)).toBeNull();
-    expect(pickFor(selection, items, 8)).toBeNull();
-  });
+/** What `nextTicket` answers when the run names an open ticket, with `selection`'s others skipped. */
+const named = (pick: Pick<TicketPick, 'number' | 'status'> & Partial<TicketPick>): Selection => ({
+  pick: { title: `Ticket ${String(pick.number)}`, pullRequests: [], openSlices: [], ...pick },
+  preferred: 'open',
+  skipped: selection.skipped.filter((skip) => skip.number !== pick.number),
+  done: false,
 });
 
 describe('homeItems', () => {
@@ -170,25 +140,13 @@ describe('homeItems', () => {
     });
     const local = item(9, { repository: 'Acme/Widgets', labels: ['needs-decision'], split: [91] });
     const mixed = [foreign, local];
-    const sel: Selection = {
-      pick: null,
-      skipped: [{ number: 9, title: 'Ticket 9', reason: 'held' }],
-      done: false,
-    };
+    const sel = named({ number: 9, status: 'held' });
     expect(homeItems(mixed, repo)).toEqual([local]);
-    expect(candidates(sel, homeItems(mixed, repo), null, 3)).toEqual([]);
-    expect(pickFor(sel, homeItems(mixed, repo), 9)).toMatchObject({
-      number: 9,
-      status: 'held',
-      labels: ['needs-decision'],
-      split: [91],
-    });
+    expect(candidates(sel, homeItems(mixed, repo), 9, 3)).toMatchObject([
+      { number: 9, status: 'held', labels: ['needs-decision'], split: [91] },
+    ]);
     // Unfiltered, the foreign item answers first, which is the defect this guards against.
-    expect(pickFor(sel, mixed, 9)).toMatchObject({ labels: ['blocked'], split: [90] });
-    // With only the foreign item left, a named ticket 9 is not an item of the epic.
-    expect(pickFor({ pick: null, skipped: [], done: false }, homeItems([foreign], repo), 9)).toBe(
-      null,
-    );
+    expect(candidates(sel, mixed, 9, 3)).toMatchObject([{ labels: ['blocked'], split: [90] }]);
   });
 });
 
@@ -234,9 +192,40 @@ describe('candidates', () => {
     expect(candidates(selection, items, null, 1).map((c) => c.number)).toEqual([2]);
   });
 
-  it('is only the named ticket when one is given, and empty without a pick', () => {
-    expect(candidates(selection, items, 5, 3).map((c) => c.number)).toEqual([5]);
+  it('is empty without a pick', () => {
     expect(candidates({ pick: null, skipped: [], done: true }, items, null, 3)).toEqual([]);
+  });
+
+  it('is only the named ticket, with its own status and what its dispatch reads', () => {
+    const only = (pick: Parameters<typeof named>[0]) =>
+      candidates(named(pick), items, pick.number, 3);
+    expect(only({ number: 6, status: 'ready' })).toMatchObject([{ status: 'ready', pr: null }]);
+    expect(only({ number: 2, status: 'in-flight', pullRequests: [20] })).toMatchObject([
+      { number: 2, status: 'in-flight', pr: 20 },
+    ]);
+    expect(only({ number: 4, status: 'waiting', waitingOn: [9] })).toMatchObject([
+      { number: 4, status: 'waiting', waitingOn: [9] },
+    ]);
+    expect(only({ number: 7, status: 'split', openSlices: [71] })).toMatchObject([
+      { number: 7, status: 'split', openSlices: [71], split: [70, 71] },
+    ]);
+  });
+
+  it('is the named ticket as closed when it is, and nothing for one the epic lacks', () => {
+    const none = { pick: null, skipped: selection.skipped, done: false };
+    expect(candidates({ ...none, preferred: 'closed' }, items, 1, 3)).toMatchObject([
+      { number: 1, title: 'Ticket 1', status: 'closed', pr: null },
+    ]);
+    expect(candidates({ ...none, preferred: 'absent' }, items, 99, 3)).toEqual([]);
+  });
+
+  it('keeps a named held ticket held, with its labels for the decision rule', () => {
+    const [held] = candidates(named({ number: 3, status: 'held' }), items, 3, 3);
+    expect(held).toMatchObject({ number: 3, status: 'held', labels: ['needs-decision'] });
+    expect(held && stillHeld(held, null)).toBe(true);
+    expect(held && stillHeld(held, 'Use the system palette.')).toBe(false);
+    expect(stillHeld({ status: 'held', labels: ['on-hold'] }, 'An answer.')).toBe(true);
+    expect(stillHeld({ status: 'ready', labels: [] }, null)).toBe(false);
   });
 });
 
@@ -251,6 +240,12 @@ describe('counts and headlines', () => {
       waiting: 1,
       held: 1,
       split: 1,
+    });
+    // A named held ticket is the pick, and still counts as held.
+    expect(counts(items, named({ number: 3, status: 'held' }))).toMatchObject({
+      held: 1,
+      ready: 2,
+      waiting: 1,
     });
   });
 
@@ -430,6 +425,21 @@ describe('PR and issue bodies', () => {
     expect(prBody('Fixes: https://github.com/acme/widgets/issues/9\n\nBody.', 9, 7, repo)).toBe(
       'Fixes: https://github.com/acme/widgets/issues/9\n\nBody.\n\nPart of #7.\n',
     );
+  });
+
+  it('keys what a run files by the ticket and exact title, and the follow-up epic by title', () => {
+    const slice = { kind: 'slice', epic: 7, ticket: 9 } as const;
+    const key = filingKey(slice, 'Registry');
+    expect(key).toMatch(/^execute-epic-ticket\/slice\/7\/9\/[0-9a-f]{16}$/);
+    expect(filingKey(slice, 'Registry')).toBe(key);
+    const others = [
+      filingKey(slice, 'registry'),
+      filingKey({ ...slice, ticket: 10 }, 'Registry'),
+      filingKey({ ...slice, kind: 'followup' }, 'Registry'),
+      filingKey({ kind: 'followup-epic' }, 'Registry'),
+    ];
+    expect(new Set([key, ...others]).size).toBe(5);
+    expect(others[3]).toMatch(/^execute-epic-ticket\/followup-epic\/[0-9a-f]{16}$/);
   });
 
   it('adds the dependency line to a slice that depends on the previous one', () => {

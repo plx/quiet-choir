@@ -27,6 +27,7 @@ merge-down.quiet-choir/
   lib/policy.ts            pure decision rules (unit-tested in test/merge-down-package.test.ts)
   lib/prepare.ts           GitHub reads and the state files
   lib/git.ts, checks.ts, codex.ts   git, check-suite and local-review mechanics as durable steps
+  lib/checklist.ts, epic.ts         epic checklist edits, pure and as durable steps
   lib/teams.ts             FixTeam and ResolveTeam slots
   tsconfig.json            maps quiet-choir, quiet-choir/github and quiet-choir/std to src/
 ```
@@ -210,7 +211,7 @@ when they apply. `agents.clerkRuns` is gone with the relay.
 | Status     | When                                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------------------ |
 | `merged`   | Merged at the gated head with `mergeMethod`.                                                                       |
-| `closed`   | A Dependabot PR closed with an `@dependabot ignore` comment.                                                       |
+| `closed`   | A Dependabot PR closed after an `@dependabot ignore` comment.                                                      |
 | `deferred` | A Dependabot PR that needs a real migration.                                                                       |
 | `blocked`  | `blocked: { stage, reason }`; the PR is left open.                                                                 |
 | `stopped`  | `until` stopped the run: `prepared`; `review`, `check`, `plannedWork`; `review`, `plannedReplies`; `plannedClose`. |
@@ -230,10 +231,12 @@ invalid input fails before the run starts.
   `issue.create` under the follow-up epic (or a comment on the duplicate); the report scribe returns
   the comment and the workflow posts it.
 - **Dependency PRs** are recognized by a `dependabot/` head branch, because `pr.view` returns no
-  author. A Dependabot PR that does not close itself within 90 s of its closing comment is `blocked`
-  at `close` (there is no `pr.close` write), as is one merged instead of closed meanwhile (its merge
-  commit in `mergeCommit`).
-- **The follow-up epic** gets sub-issues but no checklist line (there is no `issue.edit` write).
+  author. A Dependabot PR that does not close itself within 90 s of its closing comment is closed
+  with `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at
+  `close` (its merge commit in `mergeCommit` when the wait saw it).
+- **The follow-up epic** gets each new follow-up as a sub-issue, then one `- [ ] #N title` line each
+  at the end of its checklist, as natively. A body that someone else keeps editing is left alone
+  after five reads, and `notes` names the lines it lacks.
 - **Closing links** are confirmed by a bounded poll; the native script's re-save of the body after a
   retarget is not repeated. A missing link is a note, and land closes the issue explicitly.
 - **A retarget with nothing to push** leaves CI as it ran against the old base, since only the push
@@ -272,24 +275,26 @@ any multi-line literal in `workflows/`, and rehearses the cases in
 [`packages/rehearsals/merge-down/`](../rehearsals/merge-down) (kept outside the package root, which
 is fingerprinted) with `execute --dry-run --harness fixture:<case>.fixtures.json`: `clean-land` (a
 stacked PR retargeted to `main` with nothing to push, noted, merged in round 1), `fix-round` (a
-stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a new
-thread that only the gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix`
-(`until: fix`, with the planned `Addressed in` reply), `dirty-fix` (the fixer leaves uncommitted
-edits, so its check fails as `dirty worktree` and the surgeon's repair is checked instead),
-`blocked-gate` (red CI, a rerun that fails again, `maxCiRepairs: 0`), `rerun-reconciled` (red CI
-whose failed jobs were already re-run: the gate still waits, records the flake and calls no fixer),
-`land-red-ci` (the gate sees green CI but the land-time wait sees red: blocked at `land`, no merge),
-`land-required-check` (a required check that the gate and the land-time wait see green is missing
-from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a
-fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt
-passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and
-blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
-repository and one of another: reviewed against its own three, of which land confirms two and leaves
-the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
-of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
-checks all failed: no CI wait or rollup read, merged with the note that CI was not consulted), and
-`toolchain` (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its
-shell rules and guidance and no npm ones). Every agent call and command is answered by its fixtures
+stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a review
+finding filed under a new follow-up epic and listed in its checklist, a new thread that only the
+gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the
+planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that stays open after its closing
+comment and is closed by the workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its
+check fails as `dirty worktree` and the surgeon's repair is checked instead), `blocked-gate` (red
+CI, a rerun that fails again, `maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were
+already re-run: the gate still waits, records the flake and calls no fixer), `land-red-ci` (the gate
+sees green CI but the land-time wait sees red: blocked at `land`, no merge), `land-required-check`
+(a required check that the gate and the land-time wait see green is missing from the land guards'
+rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at
+`prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards
+but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land`
+without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of
+another: reviewed against its own three, of which land confirms two and leaves the one whose closing
+reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished:
+blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed:
+no CI wait or rollup read, merged with the note that CI was not consulted), and `toolchain`
+(`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
+guidance and no npm ones). Every agent call and command is answered by its fixtures
 (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
 lists in `failures`, and a case's `order` lists steps that must start in that order (the retarget
 before the push). It runs in `npm run check` and in the Package rehearsals CI job.
@@ -335,7 +340,6 @@ follow-up epic #594:
 | `summarizeChecks` counts cancelled duplicate runs and superseded attempts of a check      | 0045      | #665  |
 | Waits accept only an ancestor as a stale head, not the head a rebase push leased against  | 0045      | #666  |
 | `pr.view` returns no author, so a Dependabot PR is recognized by its branch               | 0044      | #667  |
-| No `issue.edit` (follow-up epic checklist) and no `pr.close` (Dependabot close fallback)  | 0046/0047 | #668  |
 | No timeline read, and `issue.view` cannot tell an issue from a pull request number        | 0044      | #669  |
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |

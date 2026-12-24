@@ -6,15 +6,19 @@
 import { join } from 'node:path';
 import { defineWorkflow } from 'quiet-choir';
 import {
+  checklistOnly,
   codexReviewer,
   github,
   nextTicket,
   outsideReferences,
   parseGithubRepo,
+  withChecklistItems,
+  type GithubEpicItems,
   type GithubIssue,
   type GithubIssueWithComments,
 } from 'quiet-choir/github';
 import { MergeDownInput } from '../../merge-down.quiet-choir/contracts.js';
+import { insertChecklist, tick } from '../../merge-down.quiet-choir/lib/epic.js';
 import { toolchainNote } from '../../merge-down.quiet-choir/lib/policy.js';
 import { resolveRepo } from '../../merge-down.quiet-choir/lib/prepare.js';
 import mergeDownPr from '../../merge-down.quiet-choir/workflows/merge-down-pr.js';
@@ -34,25 +38,14 @@ import {
 } from '../contracts.js';
 import { runCheck, type CheckResult } from '../lib/checks.js';
 import { publish, resolvePaths, snapshot, start, ticketDir, verify } from '../lib/git.js';
-import {
-  addLabel,
-  appendLedger,
-  ensureLabel,
-  findOpenIssueByTitle,
-  type FoundIssue,
-  insertChecklist,
-  issueState,
-  linkSubIssue,
-  openSubIssues,
-  type IssueState,
-  removeLabel,
-  tick,
-} from '../lib/github.js';
+import { appendLedger, issueState, type IssueState } from '../lib/github.js';
 import {
   candidates,
   closeReason,
   counts,
   DECISION_LABEL,
+  DECISION_LABEL_DEFINITION,
+  filingKey,
   firstSentence,
   followupFooter,
   holdLabels,
@@ -158,16 +151,34 @@ export default defineWorkflow({
     const DEF = info.defaultBranch;
     if (DEF === null) return blocked('survey', `${repo} has no default branch`);
     const paths = await resolvePaths(ctx, A.root, E);
+    const tickLine = async (id: string, ticket: number): Promise<void> => {
+      if ((await tick(ctx, id, { repo, epic: E, ticket })) === 'contended')
+        record.notes.push(
+          `the checklist of #${String(E)} kept changing; the line of #${String(ticket)} is not ticked`,
+        );
+    };
     // The snapshot is frozen within a run, which pins the candidate; a new run reads it again.
-    const survey = async (...key: string[]) => {
-      const snap = await gh.epic.snapshot(
+    const survey = async (prefer: number | null, ...key: string[]) => {
+      const headRefPrefix = ticketPrefix(E, A.branchPrefix);
+      const snapshot = await gh.epic.snapshot(
         ctx.id(...key, 'epic', E),
-        { number: E, headRefPrefix: ticketPrefix(E, A.branchPrefix) },
+        { number: E, headRefPrefix },
         read,
       );
-      // A task-list item carries only its checkbox: no labels, dependencies, split or real state,
-      // so selecting from it would bypass every held, waiting and closed check.
-      if (snap.source === 'task-list') return { snap, selection: null, outside: [] };
+      // The snapshot knows only the checkbox of a ticket that is not a sub-issue, so read those
+      // tickets too: their state, labels, dependencies and pull requests decide like any other's.
+      const unread = checklistOnly(snapshot);
+      const items: GithubEpicItems[] = [];
+      while (unread.length)
+        items.push(
+          await gh.epic.items(
+            ctx.id(...key, 'items', items.length + 1),
+            { numbers: unread.splice(0, 100), headRefPrefix },
+            // This read accepts gh's exit code 1, so GitHub's passing errors are kind `schema`.
+            { retry: { ...read.retry, on: [...read.retry.on, 'schema'] } },
+          ),
+        );
+      const snap = withChecklistItems(snapshot, ...items);
       const outside: IssueState[] = [];
       for (const number of outsideReferences(snap)) {
         const seen = await issueState(ctx, ctx.id(...key, 'outside', number), { repo, number });
@@ -180,19 +191,15 @@ export default defineWorkflow({
           record.notes.push(note);
         }
       }
-      return {
-        snap,
-        selection: nextTicket(snap, { outside, holdLabels: holdLabels(A.holdLabels) }),
-        outside,
-      };
+      const policy = { outside, holdLabels: holdLabels(A.holdLabels) };
+      const selection =
+        prefer === null ? nextTicket(snap, policy) : nextTicket(snap, { ...policy, prefer });
+      return { snap, selection, outside };
     };
-    const { snap, selection, outside } = await survey('survey');
+    const { snap, selection, outside } = await survey(A.ticket ?? null, 'survey');
     record.epicTitle = snap.epic.title;
-    if (selection === null)
-      return blocked(
-        'survey',
-        `epic #${String(E)} has no sub-issues; execute-epic-ticket.quiet-choir surveys sub-issue epics only (attach the tickets as sub-issues)`,
-      );
+    if (!snap.items.length && !snap.checklist.length)
+      return blocked('survey', `#${String(E)} has no sub-issues and no checklist; is it an epic?`);
     const surveyCounts = counts(snap.items, selection);
     record.remaining = surveyCounts;
     ctx.log(
@@ -206,8 +213,13 @@ export default defineWorkflow({
     const own = homeItems(snap.items, snap.repository);
     const list = candidates(selection, own, A.ticket ?? null, A.maxCandidates);
     const first = list[0];
-    if (first === undefined && A.ticket !== undefined)
-      return blocked('survey', `#${String(A.ticket)} is not an open ticket of epic #${String(E)}`);
+    if (first === undefined && A.ticket !== undefined) {
+      const listed = snap.checklist.some((line) => line.number === A.ticket);
+      return blocked(
+        'survey',
+        `#${String(A.ticket)} is not a ticket of epic #${String(E)}${listed ? ': its checklist names it, but it is a pull request or cannot be read' : ''}`,
+      );
+    }
     if (first === undefined) return finish('stalled', { headline: waitingHeadline(E, selection) });
     if (A.until === 'survey')
       return finish('stopped', {
@@ -224,29 +236,22 @@ export default defineWorkflow({
         ctx.now(ctx.id('survey', 'at')),
       ]).then(([issue, at]) => ({ issue, at: new Date(at).toISOString() })));
 
-    // The follow-up epic, found by title or created on first need; the result carries it on.
+    // The follow-up epic, found by its key or created on first need; the result carries it on.
     let followupEpicNumber: Promise<number> | null = null;
     const ensureFollowupEpic = (): Promise<number> => {
       if (record.followupEpic !== null) return Promise.resolve(record.followupEpic);
       followupEpicNumber ??= (async () => {
         const title = A.followupEpicTitle;
-        const found = await findOpenIssueByTitle(ctx, ctx.id('followup-epic', 'find'), {
-          repo,
-          title,
-        });
-        const number =
-          found?.number ??
-          (
-            await gh.issue.create(
-              ctx.id('followup-epic', 'create'),
-              {
-                title,
-                body: prompts.FollowupEpicBody({ epic: E, epicTitle: snap.epic.title }).text,
-              },
-              write,
-            )
-          ).number;
-        if (found === null) ctx.log(`Created follow-up epic #${String(number)}`);
+        const { number, created } = await gh.issue.create(
+          ctx.id('followup-epic', 'create'),
+          {
+            title,
+            body: prompts.FollowupEpicBody({ epic: E, epicTitle: snap.epic.title }).text,
+            key: filingKey({ kind: 'followup-epic' }, title),
+          },
+          write,
+        );
+        ctx.log(`${created ? 'Created' : 'Found'} follow-up epic #${String(number)}`);
         record.followupEpic = number;
         return number;
       })();
@@ -287,7 +292,7 @@ export default defineWorkflow({
           },
           write,
         );
-        await tick(ctx, id('tick'), { repo, epic: E, ticket: n });
+        await tickLine(id('tick'), n);
         return finish('closed-split', {
           headline: `Closed #${String(n)}: all of its slices have landed.`,
         });
@@ -304,7 +309,8 @@ export default defineWorkflow({
           { number: n, body: prompts.DecisionComment({ decision: A.decision }).text },
           write,
         );
-        await removeLabel(ctx, id('decision', 'label'), { repo, number: n, label: DECISION_LABEL });
+        const label = { number: n, labels: [DECISION_LABEL] };
+        await gh.issue.removeLabels(id('decision', 'label'), label, write);
       }
 
       if (c.status === 'in-flight') {
@@ -442,7 +448,7 @@ export default defineWorkflow({
             },
             write,
           );
-          if (reason === 'completed') await tick(ctx, id('tick'), { repo, epic: E, ticket: n });
+          if (reason === 'completed') await tickLine(id('tick'), n);
           return finish('closed-obsolete', {
             headline: `Closed #${String(n)} "${c.title}" as ${verdict.obsoleteKind}: ${firstSentence(verdict.rationale)}.`,
           });
@@ -472,8 +478,9 @@ export default defineWorkflow({
           { number: n, body: verdict.issueComment.trim() || question.question },
           write,
         );
-        await ensureLabel(ctx, id('ask', 'ensure-label'), { repo, label: DECISION_LABEL });
-        await addLabel(ctx, id('ask', 'add-label'), { repo, number: n, label: DECISION_LABEL });
+        await gh.label.ensure(id('ask', 'ensure-label'), DECISION_LABEL_DEFINITION, write);
+        const label = { number: n, labels: [DECISION_LABEL] };
+        await gh.issue.addLabels(id('ask', 'add-label'), label, write);
         return finish('needs-decision', {
           headline: `#${String(n)} "${c.title}" needs a decision: ${question.question}`,
           notes: [...record.notes, `question posted: ${posted.url}`],
@@ -516,49 +523,36 @@ export default defineWorkflow({
         if (!keys.length || writeups.some((w) => w === undefined))
           return blocked('split', 'slice write-ups missing or incomplete');
         const filed: { number: number; title: string }[] = [];
-        // The epic's open sub-issues from the survey: an earlier run's linked slice is among them
-        // even while the search index lags.
-        const subIssues = own
-          .filter((s) => s.state === 'OPEN')
-          .map((s) => ({ number: s.number, title: s.title, url: s.url ?? '' }));
         for (const [i, w] of writeups.entries()) {
           if (w === undefined) continue;
           const body = withDependency(
             w.body,
             slices[i]?.dependsOnPrevious ? filed.at(-1)?.number : undefined,
           );
-          const found = await findOpenIssueByTitle(ctx, id('slice', i + 1, 'find'), {
-            repo,
-            title: w.title,
-            subIssues,
-            exclude: [n, E],
-          });
-          if (found !== null) {
-            // An earlier run's slice, perhaps filed before its parent link: only a sub-issue of
-            // the epic is selectable, so link it before the split is recorded.
-            const linked = await linkSubIssue(ctx, id('slice', i + 1, 'link'), {
-              repo,
+          const slice = await gh.issue.create(
+            id('slice', i + 1, 'file'),
+            {
+              title: w.title,
+              body,
+              labels: [w.label],
               parent: E,
-              number: found.number,
-            });
-            if (linked.conflict !== null)
-              return blocked(
-                'split',
-                `#${String(found.number)} matches slice title but already belongs to ${linked.conflict}`,
-              );
-          }
-          const number =
-            found?.number ??
-            (
-              await gh.issue.create(
-                id('slice', i + 1, 'file'),
-                { title: w.title, body, labels: [w.label], parent: E },
-                write,
-              )
-            ).number;
-          filed.push({ number, title: w.title });
+              key: filingKey({ kind: 'slice', epic: E, ticket: n }, w.title),
+            },
+            write,
+          );
+          const elsewhere = slice.parentConflict;
+          if (elsewhere !== null)
+            return blocked(
+              'split',
+              `#${String(slice.number)} was filed as this slice but now belongs to ${elsewhere.repository}#${String(elsewhere.number)}`,
+            );
+          filed.push({ number: slice.number, title: w.title });
         }
-        await insertChecklist(ctx, id('checklist'), { repo, epic: E, parent: n, entries: filed });
+        const entries = { repo, epic: E, parent: n, entries: filed };
+        if ((await insertChecklist(ctx, id('checklist'), entries)) === 'contended')
+          record.notes.push(
+            `the checklist of #${String(E)} kept changing; it does not list ${refs(filed.map((f) => f.number))}`,
+          );
         await gh.comment(
           id('split-marker'),
           {
@@ -807,8 +801,6 @@ export default defineWorkflow({
           schema: Writeups([firstKey, ...otherKeys]),
         });
         const filed: Filed[] = [];
-        // The follow-up epic's open sub-issues, read once when a draft first needs a lookup.
-        let subIssues: Promise<FoundIssue[]> | null = null;
         for (const item of items) {
           const key = item.key;
           const draft = drafted.ok ? drafted.value.issues.find((w) => w.key === key) : undefined;
@@ -855,50 +847,28 @@ export default defineWorkflow({
             );
             continue;
           }
-          const found = await findOpenIssueByTitle(ctx, id('followups', key, 'find'), {
-            repo,
-            title: draft.title,
-            exclude: [n, E],
-            subIssues: await (subIssues ??= openSubIssues(ctx, id('followups', 'sub-issues'), {
-              repo,
-              parent,
-            })),
-          });
-          if (found !== null) {
-            // A follow-up only has to exist: one under another parent stays where it is.
-            const linked = await linkSubIssue(ctx, id('followups', key, 'link'), {
-              repo,
-              parent,
-              number: found.number,
-            });
-            if (linked.conflict !== null)
-              ctx.log(
-                `Follow-up #${String(found.number)} stays under ${linked.conflict}, not #${String(parent)}`,
-              );
-            filed.push({
-              key,
-              number: found.number,
-              title: found.title,
-              action: 'existing',
-              error: null,
-            });
-            continue;
-          }
-          const created = await gh.issue.create(
+          const issue = await gh.issue.create(
             id('followups', key, 'file'),
             {
               title: draft.title,
               body: `${draft.body.trimEnd()}${followupFooter(parent, n)}`,
               labels: [draft.label],
               parent,
+              key: filingKey({ kind: 'followup', epic: E, ticket: n }, draft.title),
             },
             write,
           );
+          // A follow-up only has to exist: one under another parent stays where it is.
+          const elsewhere = issue.parentConflict;
+          if (elsewhere !== null)
+            ctx.log(
+              `Follow-up #${String(issue.number)} stays under ${elsewhere.repository}#${String(elsewhere.number)}, not #${String(parent)}`,
+            );
           filed.push({
             key,
-            number: created.number,
+            number: issue.number,
             title: draft.title,
-            action: 'created',
+            action: issue.created ? 'created' : 'existing',
             error: null,
           });
         }
@@ -911,7 +881,7 @@ export default defineWorkflow({
       if (unfiled.length)
         return blocked(
           'publish',
-          `follow-up(s) ${unfiled.map((f) => `${f.key} (${String(f.error)})`).join(', ')} not filed; re-running is safe, since filing matches open issues by title`,
+          `follow-up(s) ${unfiled.map((f) => `${f.key} (${String(f.error)})`).join(', ')} not filed; re-running is safe, since filing finds the open issues an earlier run filed`,
         );
       const section = filed.length
         ? prompts.FollowupsSection({
@@ -1024,7 +994,7 @@ export default defineWorkflow({
 
     // ── Report ──────────────────────────────────────────────────────────────────────────────
     ctx.phase('Report');
-    await tick(ctx, ctx.id('report', 'tick'), { repo, epic: E, ticket: T.number });
+    await tickLine(ctx.id('report', 'tick'), T.number);
     const at = new Date(await ctx.now(ctx.id('report', 'at'))).toISOString();
     await appendLedger(ctx, ctx.id('report', 'ledger'), {
       file: join(paths.epicDir, 'ledger.jsonl'),
@@ -1042,12 +1012,11 @@ export default defineWorkflow({
         at,
       }),
     });
-    const after = await survey('report', 'survey');
-    if (after.selection !== null) {
-      record.remaining = counts(after.snap.items, after.selection);
-      const next = after.selection.pick;
-      record.next = next ? { number: next.number, title: next.title, status: next.status } : null;
-    }
+    // Without the named ticket: `next` is the epic's own next one.
+    const after = await survey(null, 'report', 'survey');
+    record.remaining = counts(after.snap.items, after.selection);
+    const next = after.selection.pick;
+    record.next = next ? { number: next.number, title: next.title, status: next.status } : null;
     return finish('landed', {
       headline:
         `#${String(T.number)} "${T.title}" landed as PR #${String(target.pr)} (${String(landed.mergeCommit).slice(0, 7)}). ${plain(landed.headline ?? '')}`.trim(),

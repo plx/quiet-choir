@@ -1,6 +1,7 @@
 # 0047: Pull request writes and a head-pinned merge
 
-- Status: accepted; amended by #747 (stacked pull requests, see the amendment below)
+- Status: accepted; amended by #747 (stacked pull requests) and #668 (`pr.close`), see the
+  amendments below
 - Issue: #162 (slice C2 of #21)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (GitHub reads),
   [0045](0045-head-pinned-github-waits.md) (head pinning, versioned helper identity) and
@@ -131,3 +132,11 @@ above. The synchronous endpoint stays the default.
 
 `merge-down`'s land step has the same fallback in its own versioned step. It needs no stack read:
 its base guard already requires the default branch.
+
+## Amendment: closing a pull request (#668)
+
+`pr.close` (`github.pr.close/1`) closes an open pull request the way `issue.close` closes an issue:
+check-then-act on its state, with an optional comment that is reconciled and posted first. A closed
+or merged one returns `acted: false` with its state. The state comes from the answer to the `PATCH`,
+so a pull request merged after the read is reported as `merged`. It takes no `expectHead`: closing
+publishes nothing, and a closed pull request can be reopened.

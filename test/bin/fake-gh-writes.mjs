@@ -1,6 +1,6 @@
 // A stateful fake `gh` for the reconciled GitHub writes (test/github-writes.test.ts and
 // test/github-pr-writes.test.ts). It answers only `gh api` and never reaches the network. Its state
-// lives in the JSON file named by FAKE_GH_STATE: comments per issue, review threads, issues,
+// lives in the JSON file named by FAKE_GH_STATE: comments per issue, review threads, issues, labels,
 // code-scanning alerts, pull requests and workflow runs, plus a call log of { argv, stdin }. A write
 // whose route key equals `crashAfterCommit` is committed to the state file, the flag is cleared, and
 // the process exits 1 with no stdout: a write GitHub committed whose response the step never saw.
@@ -10,7 +10,8 @@
 // a pull request with `mergeable: false` answers 405, and `mergeLag` makes that many reads after a
 // merge still report the pull request unmerged. HTTP errors print GitHub's body on stdout and exit
 // 1, as gh does. A seeded `rerunConclusion` makes a rerun POST leave the run completed at the next
-// attempt with that conclusion (a rerun that failed again at once) instead of queued. A pull request
+// attempt with that conclusion (a rerun that failed again at once) instead of queued.
+// `mergeBeforeClose` merges a pull request when the PATCH that closes it arrives. A pull request
 // with `stacked: true` is in a native stack (#747) onto `stackBase` (default main; null reports no
 // stack): the synchronous merge PUT answers GitHub's 403, the asynchronous PUT answers pending with a
 // request ID, and the first poll of that request merges (or fails when the head moved since the
@@ -193,6 +194,49 @@ function main() {
         data: { repository: { wanted: { id: wanted.node_id, number: wanted.number } } },
       });
     }
+    // gh.issue.view without comments. `editsAfterView` is how many more of these reads someone
+    // else's edit of the body follows.
+    if (query.includes('author { login __typename } labels(')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const view = {
+        number: issue.number,
+        title: issue.title,
+        state: issue.state.toUpperCase(),
+        body: issue.body ?? '',
+        url: `${host}/${repo}/issues/${issue.number}`,
+        author: { login: issue.creator, __typename: 'User' },
+        labels: {
+          pageInfo: { hasNextPage: false },
+          nodes: (issue.labels ?? []).map((name) => ({ name })),
+        },
+      };
+      if (state.editsAfterView > 0) {
+        issue.body += `\n- [ ] #${900 + state.editsAfterView} Someone else's`;
+        state.editsAfterView -= 1;
+        save();
+      }
+      reply({ data: { repository: { issue: view } } });
+    }
+    if (query.includes('number labels(')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const nodes = (issue.labels ?? []).map((name) => ({ name }));
+      const labels = { pageInfo: { hasNextPage: false }, nodes };
+      // Someone else removes this label right after the read.
+      if (state.unlabelAfterRead) {
+        issue.labels = issue.labels.filter((name) => name !== state.unlabelAfterRead);
+        state.unlabelAfterRead = null;
+        save();
+      }
+      reply({ data: { repository: { issue: { number: issue.number, labels } } } });
+    }
+    if (query.includes('number title body')) {
+      const issue = state.issues?.[variables.number];
+      if (!issue || issue.pull_request) fail('Could not resolve to an Issue');
+      const { number, title, body } = issue;
+      reply({ data: { repository: { issue: { number, title, body: body ?? '' } } } });
+    }
     if (query.includes('stateReason')) {
       const issue = state.issues?.[variables.number];
       if (!issue) fail('Could not resolve to an Issue');
@@ -241,19 +285,55 @@ function main() {
       committed(`POST issues/${number}/comments`, comment);
     }
   }
+  // Labels, compared without case as GitHub does.
+  const sameLabel = (name) => (label) => label.toLowerCase() === name.toLowerCase();
+  if (path === 'labels' && method === 'POST') {
+    state.labels ??= [];
+    if (state.labels.some((label) => sameLabel(body.name)(label.name)))
+      httpError(422, 'Validation Failed');
+    state.labels.push(body);
+    committed('POST labels', { id: nextId(), ...body });
+  }
+  if ((match = /^labels\/([^/]+)$/.exec(path)) && method === 'GET') {
+    if (state.labelError) httpError(state.labelError.status, state.labelError.message);
+    const name = decodeURIComponent(match[1]);
+    const label = (state.labels ?? []).find((known) => sameLabel(name)(known.name));
+    if (!label) httpError(404, 'Not Found');
+    reply({ id: 1, ...label });
+  }
+  if ((match = /^issues\/(\d+)\/labels$/.exec(path)) && method === 'POST') {
+    const issue = state.issues[match[1]];
+    issue.labels = [...(issue.labels ?? []), ...body.labels];
+    committed(
+      `POST issues/${match[1]}/labels`,
+      issue.labels.map((name) => ({ name })),
+    );
+  }
+  if ((match = /^issues\/(\d+)\/labels\/([^/]+)$/.exec(path)) && method === 'DELETE') {
+    const issue = state.issues[match[1]];
+    const name = decodeURIComponent(match[2]);
+    if (state.labelError) httpError(state.labelError.status, state.labelError.message);
+    if (!issue.labels?.some(sameLabel(name))) httpError(404, 'Label does not exist');
+    issue.labels = issue.labels.filter((label) => !sameLabel(name)(label));
+    committed(
+      `DELETE issues/${match[1]}/labels/${match[2]}`,
+      issue.labels.map((label) => ({ name: label })),
+    );
+  }
   if (path === 'issues') {
     state.issues ??= {};
     if (method === 'GET') {
       const perPage = Number(params.get('per_page') ?? 30);
       const page = Number(params.get('page') ?? 1);
       const rows = Object.values(state.issues)
-        .filter((issue) => issue.creator === params.get('creator'))
+        .filter((issue) => !params.has('creator') || issue.creator === params.get('creator'))
         .sort((left, right) => right.number - left.number)
         .slice((page - 1) * perPage, page * perPage)
         .map((issue) => ({
           number: issue.number,
           html_url: `${host}/${repo}/issues/${issue.number}`,
           node_id: issue.node_id,
+          state: issue.state,
           body: issue.body,
           ...(issue.pull_request ? { pull_request: { url: 'x' } } : {}),
         }));
@@ -284,8 +364,11 @@ function main() {
     const issue = state.issues?.[match[1]];
     if (!issue) fail('Not Found (HTTP 404)');
     if (method === 'GET') reply({ number: issue.number, state: issue.state });
-    issue.state = body.state;
-    issue.state_reason = body.state === 'open' ? 'reopened' : (body.state_reason ?? 'completed');
+    for (const key of ['title', 'body']) if (key in body) issue[key] = body[key];
+    if ('state' in body) {
+      issue.state = body.state;
+      issue.state_reason = body.state === 'open' ? 'reopened' : (body.state_reason ?? 'completed');
+    }
     committed(`PATCH issues/${match[1]}`, {
       number: issue.number,
       state: issue.state,
@@ -397,6 +480,12 @@ function main() {
     }
     if (method === 'PATCH') {
       for (const key of ['title', 'body', 'base']) if (key in body) pull[key] = body[key];
+      if (state.mergeBeforeClose) {
+        // Merged between the read and the close: GitHub keeps it merged.
+        Object.assign(pull, { merged: true, state: 'closed' });
+        state.mergeBeforeClose = false;
+      }
+      if ('state' in body && !pull.merged) pull.state = body.state;
       committed(`PATCH pulls/${match[1]}`, pullView(pull));
     }
   }

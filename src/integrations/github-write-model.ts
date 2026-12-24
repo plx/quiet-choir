@@ -12,7 +12,9 @@
 import { z } from '../index.js';
 import {
   apiArgv,
+  connection,
   graphqlArgv,
+  incomplete,
   INCOMPLETE_COLLECTION_PARAM,
   type GithubRepo,
 } from './github-model.js';
@@ -52,6 +54,21 @@ export interface GithubIssueCreateOptions {
   readonly labels?: readonly string[];
   /** An issue number in the same repository to make the new issue a sub-issue of. */
   readonly parent?: number;
+  /** See {@link GithubKeyedIssueCreateOptions}, which gives `key`. */
+  readonly key?: undefined;
+}
+
+/**
+ * Arguments of `issue.create` with a `key`: a name for the issue that stays the same across runs,
+ * so a run started again under a new run ID finds the open issue an earlier run filed.
+ */
+export interface GithubKeyedIssueCreateOptions extends Omit<GithubIssueCreateOptions, 'key'> {
+  /**
+   * What the issue is, chosen by the caller and unique in the repository, such as
+   * `release-notes/1.4`: 1 to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a
+   * letter or digit. It enters the body in a second hidden comment.
+   */
+  readonly key: string;
 }
 
 /** How `issue.close` closes an issue. */
@@ -77,6 +94,63 @@ export interface GithubIssueReopenOptions {
   readonly comment?: string;
   /** The precondition: act only when the issue is closed. The only allowed value, and the default. */
   readonly ifState?: 'closed';
+}
+
+/** Arguments of `issue.edit`; at least one of `title` and `body` is required. */
+export interface GithubIssueEditOptions {
+  /** Issue number. */
+  readonly number: number;
+  /** New title, nonempty and without NUL. */
+  readonly title?: string;
+  /** New body, nonempty and without NUL; sent as given, without a marker. Needs `expectBody`. */
+  readonly body?: string;
+  /**
+   * The body `body` was made from, as `issue.view` returned it (it may be empty): when the issue's
+   * body is neither this nor `body`, nothing changes. Required with `body`, refused without it.
+   */
+  readonly expectBody?: string;
+}
+
+/** A field `issue.edit` changes. */
+export type GithubIssueEditField = 'title' | 'body';
+
+/** Arguments of `issue.addLabels` and `issue.removeLabels`. */
+export interface GithubIssueLabelsOptions {
+  /** Issue number. */
+  readonly number: number;
+  /** Label names, at least one, each nonempty; compared without case, as GitHub does. */
+  readonly labels: readonly string[];
+}
+
+/** Result of `issue.addLabels` and `issue.removeLabels`. */
+export interface GithubIssueLabelsResult {
+  /** Issue number. */
+  readonly number: number;
+  /** The labels this attempt added or removed, a subset of the given ones. */
+  readonly labels: readonly string[];
+  /**
+   * Whether this attempt changed the issue. After a crash it can be false although an earlier
+   * attempt of the same step changed it.
+   */
+  readonly acted: boolean;
+}
+
+/** Arguments of `label.ensure`. */
+export interface GithubLabelEnsureOptions {
+  /** Label name, nonempty. */
+  readonly name: string;
+  /** Colour of a new label: six hexadecimal digits without `#`. GitHub picks one by default. */
+  readonly color?: string;
+  /** Description of a new label, nonempty, at most 100 characters. */
+  readonly description?: string;
+}
+
+/** Result of `label.ensure`. */
+export interface GithubLabelEnsureResult {
+  /** The label's name as GitHub spells it. */
+  readonly name: string;
+  /** Whether this attempt created it; false when the repository already had it. */
+  readonly created: boolean;
 }
 
 /** A code-scanning dismissal reason, as GitHub spells it. */
@@ -134,6 +208,22 @@ export interface GithubIssueCreateResult {
   readonly parent: number | null;
 }
 
+/** Result of `issue.create` with a `key`. */
+export interface GithubKeyedIssueCreateResult extends Omit<GithubIssueCreateResult, 'parent'> {
+  /** The requested parent, now linked; null when none was requested or `parentConflict` is set. */
+  readonly parent: number | null;
+  /**
+   * The other parent of an issue that was found and is already a sub-issue elsewhere, which is
+   * never moved; otherwise null.
+   */
+  readonly parentConflict: {
+    /** The other parent's issue number. */
+    readonly number: number;
+    /** Its `OWNER/REPO`. */
+    readonly repository: string;
+  } | null;
+}
+
 /** Result of `issue.close` and `issue.reopen`. */
 export interface GithubIssueStateResult {
   /** Issue number. */
@@ -149,6 +239,22 @@ export interface GithubIssueStateResult {
   readonly acted: boolean;
   /** The comment, when one was requested and the op acted; otherwise null. */
   readonly comment: GithubCommentResult | null;
+}
+
+/** Result of `issue.edit`. */
+export interface GithubIssueEditResult {
+  /** Issue number. */
+  readonly number: number;
+  /** Whether this attempt sent the edit. */
+  readonly edited: boolean;
+  /**
+   * Why nothing was sent: `body-changed` (someone else edited the body, so it is neither
+   * `expectBody` nor `body`: read it and make the edit again); null when the edit was sent or
+   * nothing differed.
+   */
+  readonly reason: 'body-changed' | null;
+  /** The fields this attempt changed, in `title`, `body` order. */
+  readonly changed: readonly GithubIssueEditField[];
 }
 
 /** Result of `alert.dismiss`. */
@@ -179,14 +285,22 @@ export const threadReplyResultSchema: z.ZodType<GithubThreadReplyResult> = z.obj
   resolved: z.boolean(),
 });
 
-/** Step schema of `issue.create`. @internal */
-export const issueCreateResultSchema: z.ZodType<GithubIssueCreateResult> = z.object({
+const issueCreateResult = z.object({
   number: z.int().positive(),
   url: z.string(),
   nodeId: z.string(),
   created: z.boolean(),
   parent: z.int().positive().nullable(),
 });
+
+/** Step schema of `issue.create`. @internal */
+export const issueCreateResultSchema: z.ZodType<GithubIssueCreateResult> = issueCreateResult;
+
+/** Step schema of `issue.create` with a `key`. @internal */
+export const keyedIssueCreateResultSchema: z.ZodType<GithubKeyedIssueCreateResult> =
+  issueCreateResult.extend({
+    parentConflict: z.object({ number: z.int().positive(), repository: z.string() }).nullable(),
+  });
 
 /** Step schema of `issue.close` and `issue.reopen`. @internal */
 export const issueStateResultSchema: z.ZodType<GithubIssueStateResult> = z.object({
@@ -195,6 +309,27 @@ export const issueStateResultSchema: z.ZodType<GithubIssueStateResult> = z.objec
   stateReason: z.string().nullable(),
   acted: z.boolean(),
   comment: commentResult.nullable(),
+});
+
+/** Step schema of `issue.edit`. @internal */
+export const issueEditResultSchema: z.ZodType<GithubIssueEditResult> = z.object({
+  number: z.int().positive(),
+  edited: z.boolean(),
+  reason: z.enum(['body-changed']).nullable(),
+  changed: z.array(z.enum(['title', 'body'])),
+});
+
+/** Step schema of `issue.addLabels` and `issue.removeLabels`. @internal */
+export const issueLabelsResultSchema: z.ZodType<GithubIssueLabelsResult> = z.object({
+  number: z.int().positive(),
+  labels: z.array(z.string()),
+  acted: z.boolean(),
+});
+
+/** Step schema of `label.ensure`. @internal */
+export const labelEnsureResultSchema: z.ZodType<GithubLabelEnsureResult> = z.object({
+  name: z.string(),
+  created: z.boolean(),
 });
 
 /** Step schema of `alert.dismiss`. @internal */
@@ -225,6 +360,18 @@ export function githubMarker(idempotencyKey: string): string {
   return `<!-- quiet-choir:${idempotencyKey} -->`;
 }
 
+/**
+ * The hidden comment that carries an `issue.create` `key`: `<!-- quiet-choir-key:KEY -->`. Its
+ * prefix is not the step marker's, so neither can be read as the other. @internal
+ */
+export function githubKeyMarker(key: string): string {
+  if (!keyPattern.test(key) || key.length > 200)
+    throw new Error(
+      `github issue.create key ${JSON.stringify(key)} must be 1 to 200 letters, digits, ".", "_", ":", "/" and "-", starting with a letter or digit.`,
+    );
+  return `<!-- quiet-choir-key:${key} -->`;
+}
+
 /** Whether `body` carries the exact, full marker of `idempotencyKey`. @internal */
 export function hasMarker(body: string | null | undefined, idempotencyKey: string): boolean {
   return typeof body === 'string' && body.includes(githubMarker(idempotencyKey));
@@ -250,11 +397,12 @@ export function checkBodyLength(body: string, label: string): void {
 }
 
 /**
- * `body`, a blank line and the marker. Throws a plain Error, before any write, when the result
- * exceeds GitHub's 65536-character limit. @internal
+ * `body`, a blank line, the marker of `key` when given, and the step's marker. Throws a plain Error,
+ * before any write, when the result exceeds GitHub's 65536-character limit. @internal
  */
-export function withMarker(body: string, idempotencyKey: string): string {
-  const marked = `${body}\n\n${githubMarker(idempotencyKey)}`;
+export function withMarker(body: string, idempotencyKey: string, key?: string | null): string {
+  const keyed = key == null ? '' : `${githubKeyMarker(key)}\n`;
+  const marked = `${body}\n\n${keyed}${githubMarker(idempotencyKey)}`;
   const length = characters(marked);
   if (length > GITHUB_BODY_LIMIT)
     throw new Error(
@@ -277,6 +425,26 @@ export function shouldResolve(
   return resolve ?? firstAuthor?.__typename === 'Bot';
 }
 
+/**
+ * The issue `issue.create` returns instead of filing one, from one page of the viewer's issues: one
+ * this step filed, in any state; else, with a `key`, an open one that carries the key. A closed
+ * issue with the key is passed over, so finished work can be filed again. Pull requests, which the
+ * REST list includes, never match. @internal
+ */
+export function findFiled<
+  T extends {
+    readonly body?: string | null | undefined;
+    readonly state?: string | undefined;
+    readonly pull_request?: unknown;
+  },
+>(rows: readonly T[], idempotencyKey: string, key: string | null): T | undefined {
+  const issues = rows.filter((row) => row.pull_request === undefined || row.pull_request === null);
+  const own = findMarked(issues, idempotencyKey);
+  if (own !== undefined || key === null) return own;
+  const marker = githubKeyMarker(key);
+  return issues.find((row) => row.state === 'open' && row.body?.includes(marker) === true);
+}
+
 /** What `issue.create` does about `parent`. @internal */
 export type ParentDecision = 'same' | 'link' | 'different';
 
@@ -295,6 +463,63 @@ export function parentDecision(
 /** Whether a GraphQL issue state matches the precondition. @internal */
 export function stateMatches(state: string, ifState: 'open' | 'closed'): boolean {
   return state === ifState.toUpperCase();
+}
+
+/**
+ * What `issue.edit` sends: the fields that differ, as the PATCH body and the changed names, or null
+ * when the body is to change but is no longer `expectBody` (someone else edited it). A body that
+ * already is the wanted one does not differ, which is what a retry after a committed PATCH reads.
+ * @internal
+ */
+export function issueEdit(
+  issue: { readonly title: string; readonly body: string },
+  wanted: { readonly title: string | null; readonly body: string | null },
+  expectBody: string | null,
+): { readonly changed: GithubIssueEditField[]; readonly patch: Record<string, string> } | null {
+  const { changed, patch } = differing(['title', 'body'], issue, wanted);
+  return changed.includes('body') && issue.body !== expectBody ? null : { changed, patch };
+}
+
+/** The `fields` whose wanted value is given and differs from the current one, in order. */
+function differing<F extends string>(
+  fields: readonly F[],
+  current: Readonly<Record<F, string>>,
+  wanted: Readonly<Record<F, string | null>>,
+): { readonly changed: F[]; readonly patch: Record<string, string> } {
+  const changed: F[] = [];
+  const patch: Record<string, string> = {};
+  for (const field of fields) {
+    const value = wanted[field];
+    if (value === null || value === current[field]) continue;
+    changed.push(field);
+    patch[field] = value;
+  }
+  return { changed, patch };
+}
+
+/** `labels` without repeats, comparing without case as GitHub does; the first spelling wins. @internal */
+export function uniqueLabels(labels: readonly string[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const label of labels)
+    if (!byKey.has(label.toLowerCase())) byKey.set(label.toLowerCase(), label);
+  return [...byKey.values()];
+}
+
+/** The `labels` that the issue has (`present`), or that it lacks. @internal */
+export function labelsWhere(
+  labels: readonly string[],
+  current: readonly string[],
+  present: boolean,
+): string[] {
+  const has = new Set(current.map((label) => label.toLowerCase()));
+  return labels.filter((label) => has.has(label.toLowerCase()) === present);
+}
+
+/** Whether GitHub answered 404; a GitHub Enterprise Server body may carry no status. @internal */
+export function isMissing(error: GithubErrorBody): boolean {
+  return error.status === undefined
+    ? /not found|does not exist/iu.test(error.message)
+    : String(error.status) === '404';
 }
 
 /** Whether an alert needs no dismissal: it is already dismissed or fixed. @internal */
@@ -441,6 +666,22 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }`);
 
+/** An issue's title and body, from the source `issue.view` reads. @internal */
+export const ISSUE_TEXT_QUERY: string = compact(`
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { number title body }
+  }
+}`);
+
+/** An issue's label names; GitHub allows an issue 100. @internal */
+export const ISSUE_LABELS_QUERY: string = compact(`
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) { number labels(first: 100) { pageInfo { hasNextPage } nodes { name } } }
+  }
+}`);
+
 /** The thread read argv; the thread ID goes in as a raw `-f` string. @internal */
 export function threadReadArgv(repo: GithubRepo, threadId: string): [string, ...string[]] {
   return apiArgv(
@@ -483,6 +724,35 @@ export function parentReadArgv(repo: GithubRepo, child: number): [string, ...str
 /** The issue state read argv. @internal */
 export function issueStateArgv(repo: GithubRepo, number: number): [string, ...string[]] {
   return graphqlArgv(repo, ISSUE_STATE_QUERY, false, {}, { number });
+}
+
+/** The issue title and body read argv. @internal */
+export function issueTextArgv(repo: GithubRepo, number: number): [string, ...string[]] {
+  return graphqlArgv(repo, ISSUE_TEXT_QUERY, false, {}, { number });
+}
+
+/** The issue labels read argv. @internal */
+export function issueLabelsArgv(repo: GithubRepo, number: number): [string, ...string[]] {
+  return graphqlArgv(repo, ISSUE_LABELS_QUERY, false, {}, { number });
+}
+
+/** `DELETE repos/O/R/issues/N/labels/NAME`. @internal */
+export function labelRemoveArgv(
+  repo: GithubRepo,
+  number: number,
+  label: string,
+): [string, ...string[]] {
+  return apiArgv(
+    repo,
+    '-X',
+    'DELETE',
+    `repos/${repo.owner}/${repo.name}/issues/${String(number)}/labels/${encodeURIComponent(label)}`,
+  );
+}
+
+/** `GET repos/O/R/labels/NAME`. @internal */
+export function labelReadArgv(repo: GithubRepo, name: string): [string, ...string[]] {
+  return apiArgv(repo, `repos/${repo.owner}/${repo.name}/labels/${encodeURIComponent(name)}`);
 }
 
 /** The alert read argv. @internal */
@@ -564,6 +834,7 @@ export const issueListPageSchema = z.array(
     number: issueNumber,
     html_url: z.string(),
     node_id: z.string(),
+    state: z.string().optional(),
     body: z.string().nullish(),
     pull_request: z.unknown().optional(),
   }),
@@ -628,6 +899,63 @@ export const issueStateResponseSchema = z.object({
     }),
   }),
 });
+
+/** The issue title and body read. @internal */
+export const issueTextResponseSchema = z.object({
+  data: z.object({
+    repository: z.object({
+      issue: z.object({ number: issueNumber, title: z.string(), body: z.string() }),
+    }),
+  }),
+});
+
+/** The issue labels read. @internal */
+export const issueLabelsResponseSchema = z
+  .object({
+    data: z.object({
+      repository: z.object({
+        issue: z.object({
+          number: issueNumber,
+          labels: connection(z.object({ name: z.string() })),
+        }),
+      }),
+    }),
+  })
+  .superRefine((response, ctx) => {
+    if (response.data.repository.issue.labels.pageInfo.hasNextPage)
+      incomplete(ctx, 'issue.labels', ['data', 'repository', 'issue', 'labels']);
+  });
+
+/** GitHub's error body, printed on stdout when gh exits 1. */
+const errorBody = z.object({
+  message: z.string(),
+  status: z.union([z.string(), z.int()]).optional(),
+});
+
+/** GitHub's error body. @internal */
+export type GithubErrorBody = z.infer<typeof errorBody>;
+
+/** The labels of the issue after a label is added or removed. */
+const labelNames = z.array(z.object({ name: z.string() }));
+
+/** `POST repos/O/R/issues/N/labels` response. @internal */
+export const labelsPostResponseSchema = labelNames;
+
+/** `DELETE repos/O/R/issues/N/labels/NAME` under `okExitCodes: [0, 1]`. @internal */
+export const labelRemoveResponseSchema = z.union([labelNames, errorBody]);
+
+/**
+ * `GET repos/O/R/labels/NAME` under `okExitCodes: [0, 1]`. The 404 comes first, so a rehearsed
+ * `label.ensure` takes the write path. @internal
+ */
+export const labelReadResponseSchema = z.union([
+  z.object({ message: z.string(), status: z.literal('404') }),
+  z.object({ name: z.string() }),
+  errorBody,
+]);
+
+/** `POST repos/O/R/labels` response. @internal */
+export const labelPostResponseSchema = z.object({ name: z.string() });
 
 /** `PATCH repos/O/R/issues/N` response. @internal */
 export const issuePatchResponseSchema = z.object({ number: issueNumber });
@@ -718,6 +1046,29 @@ export interface GithubPrEditResult {
   readonly head: string;
   /** The fields this attempt changed, in `title`, `body`, `base` order. */
   readonly changed: readonly GithubPrEditField[];
+}
+
+/** Arguments of `pr.close`. */
+export interface GithubPrCloseOptions {
+  /** Pull request number. */
+  readonly number: number;
+  /** A comment posted, reconciled by its marker, just before the pull request is closed. */
+  readonly comment?: string;
+}
+
+/** Result of `pr.close`. */
+export interface GithubPrCloseResult {
+  /** Pull request number. */
+  readonly number: number;
+  /** Its state after the op: `merged` when it was merged instead, before or meanwhile. */
+  readonly state: 'closed' | 'merged';
+  /**
+   * Whether this attempt closed it. After a crash it can be false although an earlier attempt of
+   * the same step closed it: the retry finds it no longer open.
+   */
+  readonly acted: boolean;
+  /** The comment, when one was requested and the op found the pull request open; otherwise null. */
+  readonly comment: GithubCommentResult | null;
 }
 
 /** How `pr.merge` merges. */
@@ -847,6 +1198,14 @@ export const prEditResultSchema: z.ZodType<GithubPrEditResult> = z.object({
   reason: z.enum(['closed', 'head-moved']).nullable(),
   head: z.string(),
   changed: z.array(z.enum(['title', 'body', 'base'])),
+});
+
+/** Step schema of `pr.close`. @internal */
+export const prCloseResultSchema: z.ZodType<GithubPrCloseResult> = z.object({
+  number: issueNumber,
+  state: z.enum(['closed', 'merged']),
+  acted: z.boolean(),
+  comment: commentResult.nullable(),
 });
 
 /** Step schema of `pr.merge`. @internal */
@@ -1094,13 +1453,23 @@ export const pullPostResponseSchema = z.object({
 export const pullPatchResponseSchema = z.object({ number: issueNumber });
 
 /**
+ * `PATCH repos/O/R/pulls/N` response to a close. `closed` comes first, so a rehearsed close ends
+ * closed. @internal
+ */
+export const pullCloseResponseSchema = z.object({
+  number: issueNumber,
+  state: z.enum(['closed', 'open']),
+  merged: z.boolean(),
+});
+
+/**
  * The merge PUT's stdout under `okExitCodes: [0, 1]`: GitHub's success body first, then the error
  * body gh prints on an HTTP error. Newer bodies carry `status` (`"405"`, `"409"`); older ones may
  * not. @internal
  */
 export const mergeResponseSchema = z.union([
   z.object({ merged: z.literal(true), sha: z.string(), message: z.string().optional() }),
-  z.object({ message: z.string(), status: z.union([z.string(), z.int()]).optional() }),
+  errorBody,
 ]);
 
 /** A validated merge response. @internal */
@@ -1199,20 +1568,11 @@ export function editChanges(
   pull: Pick<PullResponse, 'title' | 'body' | 'base'>,
   wanted: PrEditWanted,
 ): { readonly changed: GithubPrEditField[]; readonly patch: Record<string, string> } {
-  const current: Record<GithubPrEditField, string> = {
-    title: pull.title,
-    body: pull.body ?? '',
-    base: pull.base.ref,
-  };
-  const changed: GithubPrEditField[] = [];
-  const patch: Record<string, string> = {};
-  for (const field of ['title', 'body', 'base'] as const) {
-    const value = wanted[field];
-    if (value === null || value === current[field]) continue;
-    changed.push(field);
-    patch[field] = value;
-  }
-  return { changed, patch };
+  return differing(
+    ['title', 'body', 'base'],
+    { title: pull.title, body: pull.body ?? '', base: pull.base.ref },
+    { title: wanted.title, body: wanted.body, base: wanted.base },
+  );
 }
 
 /** What `pr.merge` does after reading the pull request. @internal */

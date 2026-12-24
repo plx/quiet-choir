@@ -352,25 +352,46 @@
       "step": "ticket/9/ask/ensure-label",
       "argvPrefix": ["gh", "api", "repos/acme/widgets/labels/needs-decision"],
       "code": 1,
-      "stdout": "",
-      "stderr": "gh: Not Found (HTTP 404)\n"
+      "json": {
+        "message": "Not Found",
+        "documentation_url": "https://docs.github.com/rest/issues/labels#get-a-label",
+        "status": "404"
+      }
     },
     {
       "step": "ticket/9/ask/ensure-label",
       "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/labels"],
-      "stdout": ""
+      "json": {
+        "name": "needs-decision"
+      }
     },
     {
       "step": "ticket/9/ask/add-label",
-      "argvPrefix": ["gh", "api", "repos/acme/widgets/issues/9"],
+      "argvPrefix": ["gh", "api", "graphql"],
       "json": {
-        "labels": []
+        "data": {
+          "repository": {
+            "issue": {
+              "number": 9,
+              "labels": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
       }
     },
     {
       "step": "ticket/9/ask/add-label",
       "argvPrefix": ["gh", "api", "-X", "POST", "repos/acme/widgets/issues/9/labels"],
-      "stdout": ""
+      "json": [
+        {
+          "name": "needs-decision"
+        }
+      ]
     }
   ],
   "unmatched": "error",

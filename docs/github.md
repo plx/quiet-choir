@@ -5,11 +5,11 @@ CLI. Each read is exactly one durable `ctx.exec.json` with an ID you choose, so 
 replays and rehearses like any other command. A read never returns a silently truncated list: when
 GitHub reports another page that the read did not fetch, it throws `IncompleteCollectionError`. Each
 [wait](#waits) for CI, reviews or a merge is exactly one `ctx.poll`, pinned to a head SHA. Each
-[write](#writes) (a comment, a thread reply, an issue created, closed or reopened, an alert
-dismissed, a pull request created, edited or merged, failed workflow runs rerun) is exactly one
-`ctx.step` that reads before it writes, so a rerun after a crash finds the earlier attempt's write
-instead of repeating it, and a merge happens only at the head SHA you name. The designs are recorded
-in [ADR 0044](decisions/0044-gh-backed-github-reads.md),
+[write](#writes) (a comment, a thread reply, an issue created, edited, labelled, closed or reopened,
+an alert dismissed, a pull request created, edited, closed or merged, failed workflow runs rerun) is
+exactly one `ctx.step` that reads before it writes, so a rerun after a crash finds the earlier
+attempt's write instead of repeating it, and a merge happens only at the head SHA you name. The
+designs are recorded in [ADR 0044](decisions/0044-gh-backed-github-reads.md),
 [ADR 0045](decisions/0045-head-pinned-github-waits.md),
 [ADR 0046](decisions/0046-reconciled-github-writes.md) and
 [ADR 0047](decisions/0047-pull-request-writes-and-head-pinned-merge.md).
@@ -70,6 +70,7 @@ output for `pr view` or `pr list` hides nested page information, so the reads ne
 | `issue.view(id, { number, comments? })`         | `gh api graphql`, paginated over comments with `comments: true` | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                                                  |
 | `codeScanning.alerts(id, { ref, state? })`      | `gh api --paginate repos/O/R/code-scanning/alerts?...`          | `{ status: 'ok', alerts }` with number, rule, severity, path, line, message, state and URL; or `{ status: 'unavailable', reason, alerts: [] }`                                                                |
 | `epic.snapshot(id, { number, headRefPrefix? })` | `gh api graphql` (no pagination)                                | The epic and its items: sub-issues with state, labels, assignees, blocked-by relations, linked pull requests, declared dependencies and split markers, in checklist order; see [epics](#epics)                |
+| `epic.items(id, { numbers, headRefPrefix? })`   | `gh api graphql` (no pagination)                                | Up to 100 issues as epic items, for the tickets only the epic's checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)                      |
 
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
@@ -130,10 +131,11 @@ A read is a memoized snapshot, not a live view:
   at exit 0 with valid JSON and is kind `schema`, so that policy retries the network failure and
   never the incomplete collection. A code-scanning error body that is JSON (such as a single-page
   5xx) stays kind `schema`; code scanning has no completeness check, so its retry may add
-  `'schema'`.
+  `'schema'`. `epic.items` accepts exit 1 as well, so a GraphQL error it rejects is kind `schema`
+  too, and its retry may also add `'schema'`, which repeats an incomplete collection as well.
 - **Output caps.** A read keeps up to `maxOutputBytes` of stdout (1 MiB by default, 8 MiB for
-  `epic.snapshot`). Larger output rejects the read instead of shrinking it, so raise the cap for
-  pull requests with many or long review comments, for example
+  `epic.snapshot` and `epic.items`). Larger output rejects the read instead of shrinking it, so
+  raise the cap for pull requests with many or long review comments, for example
   `{ maxOutputBytes: 16 * 1024 * 1024 }`.
 
 The third argument accepts only `timeoutMs`, `maxOutputBytes` and `retry`. They are policy, never
@@ -185,18 +187,19 @@ the plain exec defaults, like every other read.
 The checkpoint keeps the raw response; the mapper parses it into a compact result with no bodies or
 comments:
 
-| Field        | Meaning                                                                                                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repository` | The client's `OWNER/REPO`                                                                                                                                                                                                         |
-| `viewer`     | The authenticated login; only its split markers count                                                                                                                                                                             |
-| `epic`       | `{ number, title, state, url }`                                                                                                                                                                                                   |
-| `source`     | `sub-issues` when the epic has native sub-issues, else `task-list`                                                                                                                                                                |
-| `total`      | `subIssuesSummary.total`, or the checklist length for `task-list`                                                                                                                                                                 |
-| `checklist`  | The body's checklist lines that name an issue of the repository: `{ number, checked, title, isItem }`                                                                                                                             |
-| `items`      | `{ number, title, state, stateReason, url, repository, labels, assignees, checked, dependsOn, blockedBy, pullRequests, split }` in listing order: sub-issues the checklist names, in its order, then the others in GitHub's order |
+| Field        | Meaning                                                                                                                                                                                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repository` | The client's `OWNER/REPO`                                                                                                                                                                                                                                                                                               |
+| `viewer`     | The authenticated login; only its split markers count                                                                                                                                                                                                                                                                   |
+| `epic`       | `{ number, title, state, url }`                                                                                                                                                                                                                                                                                         |
+| `source`     | `sub-issues` when the epic has native sub-issues, else `task-list`                                                                                                                                                                                                                                                      |
+| `total`      | `subIssuesSummary.total`, or the checklist length for `task-list`                                                                                                                                                                                                                                                       |
+| `checklist`  | The body's checklist lines that name an issue of the repository: `{ number, checked, title, isItem }`                                                                                                                                                                                                                   |
+| `items`      | `{ number, title, state, stateReason, url, repository, origin, labels, assignees, checked, dependsOn, blockedBy, pullRequests, split }` in listing order: sub-issues the checklist names, in its order, then the others in GitHub's order. `origin` is `sub-issue`, or `checklist` for an item only the checklist names |
 
 With sub-issues, the items are exactly the sub-issues; a checklist line naming an issue that is not
-one stays in `checklist` with `isItem: false`. An epic with no sub-issues falls back to its
+one stays in `checklist` with `isItem: false`, until you
+[add it](#checklist-tickets-that-are-not-sub-issues). An epic with no sub-issues falls back to its
 checklist (`source: 'task-list'`): each line is an item whose title is the line's text, whose state
 is `CLOSED` when checked and `OPEN` otherwise, and which has no URL, labels, dependencies, linked
 pull requests or split. That fallback sees only checkboxes, so it cannot tell a ticket under way or
@@ -241,6 +244,38 @@ number would be ambiguous); anything else throws before `gh` runs.
   with `connection: 'repository.pullRequests'`, so a repository with more open pull requests cannot
   use the option.
 
+#### Checklist tickets that are not sub-issues
+
+An epic can list more tickets than it has sub-issues: GitHub allows an issue one parent and a parent
+100 sub-issues. The snapshot knows only the checkbox of such a ticket, so on its own it never offers
+one. Read them with `epic.items` and put them in:
+
+```ts
+const snapshot = await gh.epic.snapshot(ctx.id('epic', round), { number: 594 });
+const numbers = checklistOnly(snapshot);
+const whole = numbers.length
+  ? withChecklistItems(snapshot, await gh.epic.items(ctx.id('items', round), { numbers }))
+  : snapshot;
+const { pick } = nextTicket(whole);
+```
+
+`checklistOnly(snapshot)` lists the numbers the checklist names that are not sub-issues, in its
+order. `gh.epic.items(id, { numbers, headRefPrefix? })` reads 1 to 100 of them in one
+`gh api graphql`, with everything the snapshot reads of a sub-issue and whatever their parent.
+`withChecklistItems(snapshot, ...reads)` returns a snapshot whose `items` are every checklist line
+that names an issue, in checklist order, then the other sub-issues in GitHub's order. Each item's
+`origin` says where it comes from, and `source` stays as it was. For an epic with no sub-issues, the
+items get the real state, labels, dependencies and pull requests of their issues instead of a
+checkbox.
+
+- For more than 100 numbers, make several reads and pass them all. `withChecklistItems` throws when
+  a number was not read.
+- A number that names a pull request, or nothing `gh`'s account can read, is in `pullRequests` or
+  `missing`. Its line stays in `checklist` with `isItem: false`, and `nextTicket` reports it while
+  it is unchecked. Every other GitHub error rejects the read.
+- Pass the snapshot's `headRefPrefix` to `epic.items` too, so these items get their branch-linked
+  pull requests.
+
 ### Text rules
 
 - **Code.** Text in code is never read. A fenced block is three or more backticks or tildes, closes
@@ -276,8 +311,8 @@ number would be ambiguous); anything else throws before `gh` runs.
   removed from a line before it is read. Each line counts for its first reference to the repository,
   `#N` or `OWNER/REPO#N` (compared case-insensitively); lines naming only other repositories,
   anchors such as `page#12`, and the epic itself are skipped, and the first line wins when a number
-  is listed twice. Everywhere, `#0` and numbers beyond JavaScript's safe-integer range name no issue
-  and are skipped, in references and in markers alike.
+  is listed twice. Everywhere, `#0` and numbers above 2147483647, the largest GitHub's GraphQL API
+  takes, name no issue and are skipped, in references and in markers alike.
 - **Dependencies** (`dependsOn`), from an item's body and all its comments, by any author, with code
   removed: the phrases "depends on", "blocked by" and "requires" followed by a list such as
   `#4, #5 and #6`, and the marker `<!-- epic:depends-on 3,4 -->`. Only issues of the item's own
@@ -298,8 +333,8 @@ number would be ambiguous); anything else throws before `gh` runs.
 
 ### Picking the next ticket
 
-`nextTicket(snapshot, { order?, holdLabels?, outside? })` gives each open item a status, in this
-precedence:
+`nextTicket(snapshot, { order?, holdLabels?, outside?, prefer? })` gives each open item a status, in
+this precedence:
 
 | Status        | When                                                                                       |
 | ------------- | ------------------------------------------------------------------------------------------ |
@@ -321,18 +356,31 @@ the first `ready`, in `order`: `listing` (default) or `number`. It returns
 `{ number, title, url, status, pullRequests, openSlices }` or null. Every other open item is in
 `skipped` as `{ number, title, reason }`:
 
-| Reason                                | Meaning                                                                                    | Detail                |
-| ------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------- |
-| `in-flight`, `close-split` or `ready` | Ranked after the pick                                                                      | `pullRequests` (open) |
-| `split`                               | A slice is still open                                                                      | `openSlices`          |
-| `held`                                | A hold label                                                                               |                       |
-| `waiting`                             | An open or unknown dependency                                                              | `waitingOn`           |
-| `other-repository`                    | A sub-issue of another repository: the client reads one repository, so it is never picked  |                       |
-| `not-a-sub-issue`                     | An unchecked checklist line naming an issue that is not a sub-issue (with sub-issues only) |                       |
+| Reason                                | Meaning                                                                                                                                              | Detail                |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| `in-flight`, `close-split` or `ready` | Ranked after the pick                                                                                                                                | `pullRequests` (open) |
+| `split`                               | A slice is still open                                                                                                                                | `openSlices`          |
+| `held`                                | A hold label                                                                                                                                         |                       |
+| `waiting`                             | An open or unknown dependency                                                                                                                        | `waitingOn`           |
+| `other-repository`                    | A sub-issue of another repository: the client reads one repository, so it is never picked                                                            |                       |
+| `not-a-sub-issue`                     | An unchecked checklist line whose number is not one of the items: not a sub-issue or, after `withChecklistItems`, a pull request or nothing readable |                       |
 
 `done` is true only when there is no pick and nothing is skipped, that is, every item is closed.
 Open items with no pick (all waiting, held or split) are a stall, not done. Assignees are recorded
 but not used: claims are out of scope.
+
+**A ticket you have already chosen.** Pass its number as `prefer`, and the pick is that ticket or
+nothing, never another one. The result then also has `preferred`:
+
+| `preferred` | The named ticket is                                                                                                                             | `pick`                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `open`      | An open item                                                                                                                                    | The ticket with its own status, which can be `held`, `waiting` or `split`; also with `openSlices` and `waitingOn` |
+| `closed`    | A closed item                                                                                                                                   | null                                                                                                              |
+| `absent`    | Not in the epic, another repository's sub-issue, or only a checklist line (see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)) | null                                                                                                              |
+
+`skipped` still lists every other open item, the usual pick included. `prefer` has a policy and a
+result type of its own, so a call without it keeps its narrower type. When the number may be
+missing, branch on it: `prefer: undefined` through a variable does not type-check.
 
 A dependency or slice resolves from a snapshot item of the same repository, then from
 `policy.outside`; one that neither knows counts as open, since it is not known to be done.
@@ -344,13 +392,14 @@ keeps the snapshot one command and the selector pure.
 
 - **Complete or throw.** The read throws `IncompleteCollectionError` when the sub-issue page or any
   sub-issue's labels, assignees, blocked-by relations, linked pull requests or comments report
-  another page (`connection` names it, such as `epic.subIssues[163].comments`), and when fewer
-  sub-issues are listed than `subIssuesSummary.total` (`epic.subIssues`), and, with `headRefPrefix`,
-  when the repository has more than 100 open pull requests (`repository.pullRequests`). The count
-  rule is "fewer listed than counted" rather than "not equal": only a shortfall can hide an item,
-  and a `--dry-run` synthesizes one sub-issue with a total of 0, which equality would reject.
-  `nextTicket` also throws for a snapshot holding fewer items than its `total`, so an edited or
-  hand-built snapshot cannot report an incomplete epic as done.
+  another page (`connection` names it, such as `epic.subIssues[163].comments`, or
+  `epic.items[577].comments` for `epic.items`), and when fewer sub-issues are listed than
+  `subIssuesSummary.total` (`epic.subIssues`), and, with `headRefPrefix`, when the repository has
+  more than 100 open pull requests (`repository.pullRequests`). The count rule is "fewer listed than
+  counted" rather than "not equal": only a shortfall can hide an item, and a `--dry-run` synthesizes
+  one sub-issue with a total of 0, which equality would reject. `nextTicket` also throws for a
+  snapshot holding fewer items than its `total`, so an edited or hand-built snapshot cannot report
+  an incomplete epic as done.
 - **Size.** `maxOutputBytes` defaults to 8 MiB for this read; epic #99 measured 687 KB with 80
   sub-issues and their comments. An oversized response throws and never shrinks; raise the cap with
   the policy argument.
@@ -363,7 +412,9 @@ keeps the snapshot one command and the selector pure.
 
 [`examples/patterns/next-ticket.workflow.ts`](../examples/patterns/next-ticket.workflow.ts) reads
 the repository, the epic snapshot keyed by round, the outside references and the picked ticket with
-its comments, and returns the pick and every skip reason:
+its comments, and returns the pick and every skip reason. It uses the snapshot alone; for an epic
+whose checklist names more than its sub-issues, add the
+[read of those tickets](#checklist-tickets-that-are-not-sub-issues):
 
 ```sh
 node bin/run.js workflow execute examples/patterns/next-ticket.workflow.ts \
@@ -537,18 +588,23 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 
 ## Writes
 
-| Write                                                       | gh calls: reads, then writes                                                                                                                                                                                           | Result                                                                                                     |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `comment(id, { number, body })`                             | Every comment (`gh api --paginate .../issues/N/comments`); `POST repos/O/R/issues/N/comments`                                                                                                                          | `{ id, url, created }`                                                                                     |
-| `thread.reply(id, { threadId, body, resolve? })`            | The thread with every comment (`gh api graphql --paginate --slurp`); `addPullRequestReviewThreadReply`; `resolveReviewThread`                                                                                          | `{ comment: { id, url }, created, resolved }`                                                              |
-| `issue.create(id, { title, body, labels?, parent? })`       | With `parent`, the parent's node ID first; the viewer; the viewer's issues, newest first, page by page; `POST repos/O/R/issues`; with `parent`, `addSubIssue` (an issue found by its marker has its parent read first) | `{ number, url, nodeId, created, parent }`                                                                 |
-| `issue.close(id, { number, comment?, reason?, ifState? })`  | The issue's state; with `comment`, every comment and `POST .../comments`; `PATCH repos/O/R/issues/N` with `state: 'closed'` and `state_reason`                                                                         | `{ number, state, stateReason, acted, comment }`                                                           |
-| `issue.reopen(id, { number, comment?, ifState? })`          | As `close`, with `state: 'open'`                                                                                                                                                                                       | `{ number, state, stateReason, acted, comment }`                                                           |
-| `alert.dismiss(id, { number, comment, reason? })`           | `GET repos/O/R/code-scanning/alerts/N`; `PATCH` of the same path                                                                                                                                                       | `{ number, state, reason, dismissed }`                                                                     |
-| `pr.create(id, { head, base, title, body, draft? })`        | Every pull request for the head, any base (`gh api --paginate .../pulls?head=OWNER:HEAD&state=all`); the marker is searched across bases, open ones narrowed to the base; `POST repos/O/R/pulls`                       | `{ number, url, nodeId, state, created }`                                                                  |
-| `pr.edit(id, { number, expectHead, title?, body?, base? })` | `GET repos/O/R/pulls/N`; `PATCH` of the same path with the fields that differ                                                                                                                                          | `{ number, edited, reason, head, changed }`                                                                |
-| `pr.merge(id, { number, sha, method?, base? })`             | `GET repos/O/R/pulls/N`; `PUT .../pulls/N/merge -f merge_method=METHOD -f sha=SHA`; after a merge, the pull request until it reports merged; after a refusal, the pull request once; [stacks](#merging) differ         | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
-| `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | Every workflow run of the commit (`gh api --paginate --slurp .../actions/runs?head_sha=SHA`); `POST .../actions/runs/ID/rerun-failed-jobs` per run; the runs until each rerun shows                                    | `{ rerun, skipped, confirmed }`                                                                            |
+| Write                                                       | gh calls: reads, then writes                                                                                                                                                                                                  | Result                                                                                                     |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `comment(id, { number, body })`                             | Every comment (`gh api --paginate .../issues/N/comments`); `POST repos/O/R/issues/N/comments`                                                                                                                                 | `{ id, url, created }`                                                                                     |
+| `thread.reply(id, { threadId, body, resolve? })`            | The thread with every comment (`gh api graphql --paginate --slurp`); `addPullRequestReviewThreadReply`; `resolveReviewThread`                                                                                                 | `{ comment: { id, url }, created, resolved }`                                                              |
+| `issue.create(id, { title, body, labels?, parent?, key? })` | With `parent`, the parent's node ID first; the viewer; the viewer's issues, newest first, page by page; `POST repos/O/R/issues`; with `parent`, `addSubIssue` (an issue found by its marker or key has its parent read first) | `{ number, url, nodeId, created, parent }`; with `key`, also `parentConflict`                              |
+| `issue.close(id, { number, comment?, reason?, ifState? })`  | The issue's state; with `comment`, every comment and `POST .../comments`; `PATCH repos/O/R/issues/N` with `state: 'closed'` and `state_reason`                                                                                | `{ number, state, stateReason, acted, comment }`                                                           |
+| `issue.reopen(id, { number, comment?, ifState? })`          | As `close`, with `state: 'open'`                                                                                                                                                                                              | `{ number, state, stateReason, acted, comment }`                                                           |
+| `issue.edit(id, { number, title?, body?, expectBody? })`    | The issue's title and body; `PATCH repos/O/R/issues/N` with the fields that differ                                                                                                                                            | `{ number, edited, reason, changed }`                                                                      |
+| `issue.addLabels(id, { number, labels })`                   | The issue's labels; one `POST repos/O/R/issues/N/labels` with the given ones it lacks                                                                                                                                         | `{ number, labels, acted }`                                                                                |
+| `issue.removeLabels(id, { number, labels })`                | The issue's labels; `DELETE repos/O/R/issues/N/labels/NAME` for each given one it has                                                                                                                                         | `{ number, labels, acted }`                                                                                |
+| `label.ensure(id, { name, color?, description? })`          | `GET repos/O/R/labels/NAME`; when GitHub answers 404, `POST repos/O/R/labels`                                                                                                                                                 | `{ name, created }`                                                                                        |
+| `alert.dismiss(id, { number, comment, reason? })`           | `GET repos/O/R/code-scanning/alerts/N`; `PATCH` of the same path                                                                                                                                                              | `{ number, state, reason, dismissed }`                                                                     |
+| `pr.create(id, { head, base, title, body, draft? })`        | Every pull request for the head, any base (`gh api --paginate .../pulls?head=OWNER:HEAD&state=all`); the marker is searched across bases, open ones narrowed to the base; `POST repos/O/R/pulls`                              | `{ number, url, nodeId, state, created }`                                                                  |
+| `pr.edit(id, { number, expectHead, title?, body?, base? })` | `GET repos/O/R/pulls/N`; `PATCH` of the same path with the fields that differ                                                                                                                                                 | `{ number, edited, reason, head, changed }`                                                                |
+| `pr.close(id, { number, comment? })`                        | `GET repos/O/R/pulls/N`; with `comment`, every comment and `POST .../issues/N/comments`; `PATCH repos/O/R/pulls/N` with `state: 'closed'`                                                                                     | `{ number, state, acted, comment }`                                                                        |
+| `pr.merge(id, { number, sha, method?, base? })`             | `GET repos/O/R/pulls/N`; `PUT .../pulls/N/merge -f merge_method=METHOD -f sha=SHA`; after a merge, the pull request until it reports merged; after a refusal, the pull request once; [stacks](#merging) differ                | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
+| `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | Every workflow run of the commit (`gh api --paginate --slurp .../actions/runs?head_sha=SHA`); `POST .../actions/runs/ID/rerun-failed-jobs` per run; the runs until each rerun shows                                           | `{ rerun, skipped, confirmed }`                                                                            |
 
 Each write is exactly one `ctx.step` under your ID, so it leaves one step record, and a completed
 write replays its result without calling gh. Its callback runs every gh command through the step's
@@ -593,6 +649,39 @@ committed the write and before its checkpoint.
 - The body with its marker must fit GitHub's 65536-character limit; a body that is too long throws a
   plain Error before any write.
 
+#### Keys: finding an issue from another run
+
+The marker holds the run ID, so a run started again under a new ID does not find what the earlier
+run filed. Give `issue.create` a `key` to find it: a name you choose for the issue, the same in
+every run, that enters the body in a second hidden comment.
+
+```ts
+const filed = await gh.issue.create('file', {
+  title: 'Write the 1.4 release notes',
+  body: 'Summarize the merged pull requests.',
+  key: 'release-notes/1.4',
+});
+```
+
+```text
+<!-- quiet-choir-key:release-notes/1.4 -->
+<!-- quiet-choir:RUN_ID/STEP_ID -->
+```
+
+The step still looks for its own marker first, in any state. Otherwise an open issue with the exact
+key is returned with `created: false`. A closed one is passed over, so work can be filed again after
+it is closed. When the found issue already has another parent than `parent`, the result has
+`parent: null` and `parentConflict: { number, repository }`; without a `key` that throws. A key is 1
+to 200 letters, digits, `.`, `_`, `:`, `/` and `-`, starting with a letter or digit.
+
+- Derive the key from what the issue is, such as the ticket and the exact title, not from its
+  position in a list that an agent may write differently next time.
+- Only issues opened by the same `gh` account count, and an issue filed without the key, by hand or
+  by an earlier version of your workflow, is not found.
+- A key marker edited out of the body defeats it.
+- A found issue is returned as it is: its title, body and labels are not updated.
+- Two runs that file the same key at the same moment can both miss and file it twice.
+
 ### Guarantees
 
 Every op names its class in the table below:
@@ -609,22 +698,27 @@ Every op names its class in the table below:
 - **At-least-once**: repeated on every attempt. No op here is; a write of your own through
   `ctx.exec` or a step of your own is, unless it reconciles.
 
-| Op                            | Guarantee                                                                                                                                                                                                                                                                                                                                                                                                | Not covered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comment`                     | Reconciled: reads every comment and posts only when none carries the marker.                                                                                                                                                                                                                                                                                                                             | A marker removed by an edit, or a deleted comment, lets a rerun post again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `thread.reply`                | Reconciled reply: the same marker search over every comment of the thread. Conditional (check-then-act) resolve: only when wanted and the thread read reported `isResolved: false`.                                                                                                                                                                                                                      | `resolveReviewThread` has no compare-and-set: someone resolving or unresolving the thread between the read and the mutation is not detected. `resolve: false` never unresolves.                                                                                                                                                                                                                                                                                                                                                                                           |
-| `issue.create`                | Reconciled by the marker over the viewer's issues in the repository (the REST list, not search, whose index lags). The wanted `parent` is read before anything else, so a `parent` that does not exist or is a pull request throws before any write. A new issue is linked at once. A found issue's parent is read: none links it, `parent` already is a no-op, another parent throws without any write. | The list is assumed to show an issue right after it is created; GitHub documents no consistency guarantee for it. A miss scans every issue the viewer created there. Reconciliation assumes the same `gh` account across attempts and resumes: a retry or resume after authentication switches to another account does not see the earlier account's marked issue and can create a duplicate. An issue is never moved to another parent, and cross-repository parents are not supported.                                                                                  |
-| `issue.close`, `issue.reopen` | Conditional (check-then-act): reads the state and acts only when it matches `ifState`; otherwise returns `acted: false` with no write. The optional comment is reconciled and posted before the state change, so a crash after the change cannot lose it.                                                                                                                                                | No `If-Match`: a state change by someone else between the read and the `PATCH` is not detected, and the `PATCH` applies anyway.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `alert.dismiss`               | Conditional (check-then-act): reads the alert and dismisses it only when it is neither `dismissed` nor `fixed`; otherwise returns `dismissed: false` with no write.                                                                                                                                                                                                                                      | No compare-and-set: a dismissal or reopening by someone else between the read and the `PATCH` is overwritten.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `pr.create`                   | Reconciled: lists every pull request for the head in any state and into any base, returns the one carrying the marker (even if retargeted), else an open one into the base (whoever opened it, unchanged), and posts only when there is neither, so a step never opens a second pull request even after its first was closed.                                                                            | GitHub allows one open pull request per head and base: one opened by someone else between the list and the `POST` makes GitHub answer 422 and fails the attempt, and the retry returns it. The list is assumed to show a new pull request at once. A marker edited out, for example by a `pr.edit` body, before the step completes defeats it. Same-repository heads only.                                                                                                                                                                                                |
-| `pr.edit`                     | Conditional (check-then-act): reads the pull request and sends one `PATCH` with the fields that differ, only when it is open and its head is `expectHead`; after a committed edit nothing differs, so a retry sends nothing.                                                                                                                                                                             | No `If-Match`: a push or an edit by someone else between the read and the `PATCH` is not detected, and a concurrent change to the same field is overwritten.                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `pr.merge`                    | Conditional (atomic): the `PUT` carries `sha`, and GitHub merges only while the head is that SHA. Reconciled by its read: merged at `sha` returns the merge commit with no second `PUT`; merged at another head throws. The asynchronous merge of a stacked pull request is pinned the same way and requested only for the lowest open one.                                                              | Readiness (base branch, review threads, alerts, checks) is the caller's; GitHub enforces only branch protection. A merge at `sha` by someone else also returns `merged: true` (with `acted: false`). A merge GitHub accepted but never reported within 20 reads throws, and the retry finds it. A change to the stack between its read and the asynchronous request is not detected.                                                                                                                                                                                      |
-| `checks.rerunFailed`          | Conditional (check-then-act) on the attempt baseline: a run in `attempts` is rerun only when it is a completed failure at exactly its baseline, any other run when it is a completed failure at or below `attempt`; a run past its baseline was rerun already (by this step before a crash, by someone else or by an earlier round) and is skipped.                                                      | A rerun of the same run started by someone else between the list and the `POST` is not detected; GitHub refuses to rerun a running workflow with an HTTP error, which fails the attempt, and the retry skips the run. A run not in `attempts` and below the scalar baseline that this step reran before a crash and that failed again before the retry is rerun again; a run in `attempts` is never rerun twice, so list every run whose attempt differs from `attempt`. Only conclusion `failure` is rerun, not `cancelled` or `timed_out`. Confirmation is best effort. |
+| Op                            | Guarantee                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Not covered                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`                     | Reconciled: reads every comment and posts only when none carries the marker.                                                                                                                                                                                                                                                                                                                                                                                                                                                         | A marker removed by an edit, or a deleted comment, lets a rerun post again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `thread.reply`                | Reconciled reply: the same marker search over every comment of the thread. Conditional (check-then-act) resolve: only when wanted and the thread read reported `isResolved: false`.                                                                                                                                                                                                                                                                                                                                                  | `resolveReviewThread` has no compare-and-set: someone resolving or unresolving the thread between the read and the mutation is not detected. `resolve: false` never unresolves.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `issue.create`                | Reconciled by the marker over the viewer's issues in the repository (the REST list, not search, whose index lags). The wanted `parent` is read before anything else, so a `parent` that does not exist or is a pull request throws before any write. A new issue is linked at once. A found issue's parent is read: none links it, `parent` already is a no-op, another parent throws without any write (with a `key`, it is returned as `parentConflict`). A `key` also finds an open issue that another run or step filed with it. | The list is assumed to show an issue right after it is created; GitHub documents no consistency guarantee for it. A miss scans every issue the viewer created there. Reconciliation assumes the same `gh` account across attempts and resumes: a retry or resume after authentication switches to another account does not see the earlier account's marked issue and can create a duplicate. So can two runs that file one `key` at the same moment. A found issue's title, body and labels are not updated. An issue is never moved to another parent, and cross-repository parents are not supported. |
+| `issue.close`, `issue.reopen` | Conditional (check-then-act): reads the state and acts only when it matches `ifState`; otherwise returns `acted: false` with no write. The optional comment is reconciled and posted before the state change, so a crash after the change cannot lose it.                                                                                                                                                                                                                                                                            | No `If-Match`: a state change by someone else between the read and the `PATCH` is not detected, and the `PATCH` applies anyway.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `issue.edit`                  | Conditional (check-then-act): reads the title and body and sends one `PATCH` with the fields that differ, only while the body is still `expectBody` (or a `body` already in place); otherwise returns `reason: 'body-changed'` with no write. After a committed edit nothing differs, so a retry sends nothing.                                                                                                                                                                                                                      | No `If-Match`: an edit by someone else between the read and the `PATCH` is not detected and is overwritten. A concurrent title change is overwritten too.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `issue.addLabels`             | Conditional (check-then-act): reads the labels and adds only the given ones the issue lacks; with all of them it returns `acted: false` with no write.                                                                                                                                                                                                                                                                                                                                                                               | A label removed by someone else after the read is not added back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `issue.removeLabels`          | Conditional (check-then-act): reads the labels and sends one `DELETE` for each given label the issue has; with none of them it returns `acted: false` with no write. A label someone else removed since the read (a 404) is success. A missing issue throws.                                                                                                                                                                                                                                                                         | A label added again by someone else between the read and the `DELETE` is removed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `label.ensure`                | Conditional (check-then-act): reads the label and creates it only when GitHub answers 404; an existing one is returned with `created: false`, its colour and description untouched.                                                                                                                                                                                                                                                                                                                                                  | One created by someone else between the read and the `POST` makes GitHub answer 422 and fails the attempt. Writes have no default retry, so pass one: its read finds the label.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `alert.dismiss`               | Conditional (check-then-act): reads the alert and dismisses it only when it is neither `dismissed` nor `fixed`; otherwise returns `dismissed: false` with no write.                                                                                                                                                                                                                                                                                                                                                                  | No compare-and-set: a dismissal or reopening by someone else between the read and the `PATCH` is overwritten.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `pr.create`                   | Reconciled: lists every pull request for the head in any state and into any base, returns the one carrying the marker (even if retargeted), else an open one into the base (whoever opened it, unchanged), and posts only when there is neither, so a step never opens a second pull request even after its first was closed.                                                                                                                                                                                                        | GitHub allows one open pull request per head and base: one opened by someone else between the list and the `POST` makes GitHub answer 422 and fails the attempt, and the retry returns it. The list is assumed to show a new pull request at once. A marker edited out, for example by a `pr.edit` body, before the step completes defeats it. Same-repository heads only.                                                                                                                                                                                                                               |
+| `pr.edit`                     | Conditional (check-then-act): reads the pull request and sends one `PATCH` with the fields that differ, only when it is open and its head is `expectHead`; after a committed edit nothing differs, so a retry sends nothing.                                                                                                                                                                                                                                                                                                         | No `If-Match`: a push or an edit by someone else between the read and the `PATCH` is not detected, and a concurrent change to the same field is overwritten.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `pr.close`                    | Conditional (check-then-act): reads the pull request and closes it only while it is open; otherwise returns `acted: false` with its state and no write. The optional comment is reconciled and posted before the close. One merged between the read and the `PATCH` is reported as `merged`.                                                                                                                                                                                                                                         | The head is not checked: commits pushed since the caller looked do not stop the close.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `pr.merge`                    | Conditional (atomic): the `PUT` carries `sha`, and GitHub merges only while the head is that SHA. Reconciled by its read: merged at `sha` returns the merge commit with no second `PUT`; merged at another head throws. The asynchronous merge of a stacked pull request is pinned the same way and requested only for the lowest open one.                                                                                                                                                                                          | Readiness (base branch, review threads, alerts, checks) is the caller's; GitHub enforces only branch protection. A merge at `sha` by someone else also returns `merged: true` (with `acted: false`). A merge GitHub accepted but never reported within 20 reads throws, and the retry finds it. A change to the stack between its read and the asynchronous request is not detected.                                                                                                                                                                                                                     |
+| `checks.rerunFailed`          | Conditional (check-then-act) on the attempt baseline: a run in `attempts` is rerun only when it is a completed failure at exactly its baseline, any other run when it is a completed failure at or below `attempt`; a run past its baseline was rerun already (by this step before a crash, by someone else or by an earlier round) and is skipped.                                                                                                                                                                                  | A rerun of the same run started by someone else between the list and the `POST` is not detected; GitHub refuses to rerun a running workflow with an HTTP error, which fails the attempt, and the retry skips the run. A run not in `attempts` and below the scalar baseline that this step reran before a crash and that failed again before the retry is rerun again; a run in `attempts` is never rerun twice, so list every run whose attempt differs from `attempt`. Only conclusion `failure` is rerun, not `cancelled` or `timed_out`. Confirmation is best effort.                                |
 
-Reactions, comment edits and deletions, and issue body edits are not provided: without `If-Match` an
-edit cannot be made conditional, and run through `ctx.exec` or a step of your own they stay at least
-once. `pr.edit` is conditional on the pull request's head and state, not on its fields: it is
-check-then-act, and its fields are set rather than appended, so repeating it is harmless.
+Reactions, and comment edits and deletions, are not provided; run through `ctx.exec` or a step of
+your own they stay at least once. `issue.edit` and `pr.edit` set their fields rather than append to
+them, so repeating one is harmless. `pr.edit` is conditional on the pull request's head and state,
+not on its fields.
 
 `acted`, `created`, `dismissed`, `edited` and `rerun` describe the attempt that returned, not the
 step: after a crash past the state change, the retry finds the issue already closed and returns
@@ -639,6 +733,30 @@ Raise `maxOutputBytes` (1 MiB per command by default) when those issues have lon
 is limited to the viewer's issues because a miss would otherwise page through every issue and pull
 request in the repository; the price is that it assumes one `gh` account across attempts and resumes
 (see the table above).
+
+`issue.edit` needs `title`, `body` or both. A new `body` replaces the whole body, so it comes with
+`expectBody`, the body it was made from: when the issue's body is neither of the two, someone else
+edited it, and the op changes nothing and returns `reason: 'body-changed'`. Read the body again
+under a new ID and redo the edit. An issue without a body reads as `''`, which `expectBody` accepts;
+a title-only edit takes no `expectBody`. This is how to append a line once:
+
+```ts
+const line = `- [ ] #${String(filed)} ${title}`;
+for (let round = 1; round <= 3; round++) {
+  const { body } = await gh.issue.view(ctx.id('epic', round), { number: epic });
+  if (body.split(/\r?\n/).includes(line)) break;
+  const next = { number: epic, body: `${body}\n${line}`, expectBody: body };
+  if ((await gh.issue.edit(ctx.id('list', round), next)).reason === null) break;
+}
+```
+
+When someone else edits the body in all three rounds, the loop ends and the line is not added. Check
+for that if the line matters.
+
+`issue.addLabels` and `issue.removeLabels` compare names without case, as GitHub does, and their
+result lists the labels this attempt changed. Make sure a label exists before adding it:
+`label.ensure` creates a missing one with `color` (six hexadecimal digits without `#`) and
+`description` (at most 100 characters), and never changes one that exists.
 
 `alert.dismiss` sends GitHub's reason: an explicit `reason` (`false positive`, `used in tests` or
 `won't fix`) wins; otherwise it is `used in tests` when the alert's most recent instance is in a
@@ -666,6 +784,9 @@ write. Otherwise it sends one `PATCH` with only the fields that differ and lists
 when none differs it sends nothing (`edited: false`, `reason: null`). A body is sent as given,
 without a marker, so replacing the body of a pull request `pr.create` opened drops its marker; that
 is harmless once the create step has completed, since a completed step replays from its checkpoint.
+
+`pr.close(id, { number, comment? })` closes an open pull request without merging it. A closed or
+merged one returns `acted: false` and its `state` (`closed` or `merged`) with no write.
 
 ### Merging
 
@@ -781,12 +902,14 @@ are safe to repeat, so pass one, such as `{ retry: { maxAttempts: 3 } }`. A reru
 policy: an unfinished write runs again and reconciles.
 
 A write's identity is a version constant (`github.comment/1`, `github.thread.reply/1`,
-`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.alert.dismiss/1`,
-`github.pr.create/1`, `github.pr.edit/1`, `github.pr.merge/2` and `github.checks.rerunFailed/2`),
-its input (the repository as `HOST/OWNER/REPO` or `OWNER/REPO` and the normalized arguments, bodies
-included) and its result schema, never the callback's source text or the policy. Changing a body or
-title under the ID of a completed write refuses the resume like any changed step input; use a new
-ID. A later quiet-choir version that changes an op's behaviour bumps its version. Each step records
+`github.issue.create/1`, `github.issue.close/1`, `github.issue.reopen/1`, `github.issue.edit/1`,
+`github.issue.addLabels/1`, `github.issue.removeLabels/1`, `github.label.ensure/1`,
+`github.alert.dismiss/1`, `github.pr.create/1`, `github.pr.edit/1`, `github.pr.close/1`,
+`github.pr.merge/2` and `github.checks.rerunFailed/2`), its input (the repository as
+`HOST/OWNER/REPO` or `OWNER/REPO` and the normalized arguments, bodies included) and its result
+schema, never the callback's source text or the policy. Changing a body or title under the ID of a
+completed write refuses the resume like any changed step input; use a new ID. A later quiet-choir
+version that changes an op's behaviour bumps its version. Each step records
 `meta: { integration: 'github', op }`, so `workflow inspect` shows a failed or running write as
 `github.comment`, `github.issue.close` and so on.
 
@@ -797,14 +920,17 @@ the report's `commands` lists each write's reads and writes under its step ID (`
 step, `outputSource` `synthesized`), with the write's argv but not its body. The response schemas
 order their values so that synthesis takes the write path: a synthesized issue is open, a thread
 unresolved, an alert open and an issue without a parent, and synthesized bodies never carry the
-marker. A rehearsed `comment`, `thread.reply`, `issue.create`, `issue.close` and `alert.dismiss`
-therefore list their writes; a rehearsed `issue.reopen` sees an open issue and lists only its read,
-and a rehearsed reply resolves only with `resolve: true`, since a synthesized author is not a bot.
-The pull request writes rehearse the same way: a synthesized pull request list holds one closed pull
-request without the marker, so a rehearsed `pr.create` lists its `POST`; a synthesized head is never
-a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and returns `head-moved`; and
-a synthesized workflow run is not a completed failure, so a rehearsed `checks.rerunFailed` lists
-only its list read and reruns nothing. Answer the reads with
+marker. A rehearsed `comment`, `thread.reply`, `issue.create`, `issue.close`, `issue.addLabels`,
+`label.ensure` and `alert.dismiss` therefore list their writes; a rehearsed `issue.removeLabels`
+finds none of the given labels and lists only its read; a rehearsed `issue.reopen` sees an open
+issue and lists only its read, a rehearsed `issue.edit` with a literal `expectBody` lists only its
+read and returns `body-changed`, and a rehearsed reply resolves only with `resolve: true`, since a
+synthesized author is not a bot. The pull request writes rehearse the same way: a synthesized pull
+request list holds one closed pull request without the marker, so a rehearsed `pr.create` lists its
+`POST`; a synthesized pull request is open, so a rehearsed `pr.close` lists its `PATCH`; a
+synthesized head is never a real SHA, so a rehearsed `pr.edit` or `pr.merge` lists only its read and
+returns `head-moved`; and a synthesized workflow run is not a completed failure, so a rehearsed
+`checks.rerunFailed` lists only its list read and reruns nothing. Answer the reads with
 [exec fixture rules](rehearsal.md#command-fixtures) to rehearse another path, such as the merge
 `PUT`. Under `--harness fixture` a command that no rule matches runs for real, writes included,
 unless the fixture file sets `"commands": "fixture"`.

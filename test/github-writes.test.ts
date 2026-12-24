@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { z } from '../src/index.js';
 import { readRun, runWorkflow, type WorkflowContext } from '../src/index.js';
 import {
   alertDismissReason,
   github,
   type GithubClient,
+  type GithubIssueCreateResult,
+  type GithubKeyedIssueCreateOptions,
+  type GithubKeyedIssueCreateResult,
   type GithubWritePolicy,
 } from '../src/integrations/github.js';
 import {
@@ -15,13 +18,18 @@ import {
   alertPatchResponseSchema,
   alertResponseSchema,
   commentPostResponseSchema,
+  findFiled,
   githubMarker,
   hasMarker,
   isTestPath,
+  issueLabelsResponseSchema,
   issueListPageSchema,
   issuePatchResponseSchema,
   issuePostResponseSchema,
   issueStateResponseSchema,
+  issueTextResponseSchema,
+  labelPostResponseSchema,
+  labelsPostResponseSchema,
   parentDecision,
   parentIdResponseSchema,
   parentReadResponseSchema,
@@ -85,6 +93,9 @@ interface FakeState {
   readonly threads: Record<string, { isResolved: boolean; comments: ThreadComment[] }>;
   readonly issues: Record<string, FakeIssue>;
   readonly alerts: Record<string, FakeAlert>;
+  readonly labels?: { readonly name: string; readonly color?: string }[];
+  readonly labelError?: { readonly status: number; readonly message: string };
+  readonly unlabelAfterRead?: string;
   readonly crashAfterCommit: string | null;
   readonly calls: FakeCall[];
 }
@@ -95,8 +106,8 @@ const fake = (seed: Partial<FakeState> = {}) => harness.fake<FakeState>(seed);
 
 /** A write's route: the mutation name, or `METHOD path` without the repository prefix. */
 function route(call: FakeCall): string | null {
-  if (call.stdin === null) return null;
-  if (call.argv.includes('graphql')) {
+  if (call.stdin === null && !call.argv.includes('DELETE')) return null;
+  if (call.stdin !== null && call.argv.includes('graphql')) {
     const { query } = JSON.parse(call.stdin) as { query: string };
     return `graphql ${/\{\s*(\w+)\s*\(/u.exec(query)?.[1] ?? '?'}`;
   }
@@ -107,7 +118,7 @@ function route(call: FakeCall): string | null {
 const writes = (state: FakeState): string[] =>
   state.calls.map(route).filter((entry): entry is string => entry !== null);
 
-/** Every call by kind: a write's route, or `parent-id`, `child`, `viewer` or `list` for a read. */
+/** Every call by kind: a write's route, or a name for a read. */
 function kinds(state: FakeState): string[] {
   return state.calls.map((call) => {
     const written = route(call);
@@ -117,6 +128,8 @@ function kinds(state: FakeState): string[] {
     if (text.includes('child: issue(')) return 'child';
     if (text.includes('viewer {')) return 'viewer';
     if (text.includes('creator=')) return 'list';
+    if (text.includes('number title body')) return 'text';
+    if (text.includes('number labels(')) return 'labels';
     return text;
   });
 }
@@ -246,6 +259,58 @@ const crashCases: Readonly<Record<string, CrashCase>> = {
       expect(state.issues['7']?.state).toBe('open');
     },
     writes: ['POST issues/7/comments', 'PATCH issues/7'],
+  },
+  'issue.edit': {
+    label: 'issue.edit',
+    seed: () => ({ issues: issue(7, { body: '- [ ] #8 One' }) }),
+    crash: 'PATCH issues/7',
+    op: (gh, policy) =>
+      gh.issue.edit(
+        'write',
+        { number: 7, expectBody: '- [ ] #8 One', body: '- [ ] #8 One\n- [ ] #9 Two' },
+        policy,
+      ),
+    check: (state) => {
+      // The line is appended once, and the title and state stay.
+      expect(state.issues['7']).toMatchObject({
+        title: 'Issue 7',
+        body: '- [ ] #8 One\n- [ ] #9 Two',
+        state: 'open',
+      });
+    },
+    writes: ['PATCH issues/7'],
+  },
+  'issue.addLabels': {
+    label: 'issue.addLabels',
+    seed: () => ({ issues: issue(7, { labels: ['bug'] }) }),
+    crash: 'POST issues/7/labels',
+    op: (gh, policy) =>
+      gh.issue.addLabels('write', { number: 7, labels: ['bug', 'needs-decision'] }, policy),
+    check: (state) => {
+      expect(state.issues['7']?.labels).toEqual(['bug', 'needs-decision']);
+    },
+    writes: ['POST issues/7/labels'],
+  },
+  'issue.removeLabels': {
+    label: 'issue.removeLabels',
+    seed: () => ({ issues: issue(7, { labels: ['bug', 'needs-decision'] }) }),
+    crash: 'DELETE issues/7/labels/needs-decision',
+    op: (gh, policy) =>
+      gh.issue.removeLabels('write', { number: 7, labels: ['needs-decision'] }, policy),
+    check: (state) => {
+      expect(state.issues['7']?.labels).toEqual(['bug']);
+    },
+    writes: ['DELETE issues/7/labels/needs-decision'],
+  },
+  'label.ensure': {
+    label: 'label.ensure',
+    seed: () => ({}),
+    crash: 'POST labels',
+    op: (gh, policy) => gh.label.ensure('write', { name: 'needs-decision' }, policy),
+    check: (state) => {
+      expect(state.labels).toEqual([{ name: 'needs-decision' }]);
+    },
+    writes: ['POST labels'],
   },
 };
 
@@ -387,6 +452,18 @@ describe('markers', () => {
         expect(call.argv.join(' ')).not.toContain(secret);
         expect(call.stdin ?? '').not.toContain(secret);
       }
+  });
+
+  it('type the result of issue.create by whether it gets a key', () => {
+    const plain = (gh: GithubClient) => gh.issue.create('w', { title: 't', body: 'b' });
+    const keyed = (gh: GithubClient) => gh.issue.create('w', { title: 't', body: 'b', key: 'k' });
+    expectTypeOf(plain).returns.resolves.toEqualTypeOf<GithubIssueCreateResult>();
+    expectTypeOf(keyed).returns.resolves.toEqualTypeOf<GithubKeyedIssueCreateResult>();
+    // A key that may be missing matches neither, so its result is never typed as the wrong one.
+    const maybe = (gh: GithubClient, key: string | undefined) =>
+      // @ts-expect-error Neither overload takes a key that may be undefined.
+      gh.issue.create('w', { title: 't', body: 'b', key });
+    expect(maybe).toBeTypeOf('function');
   });
 
   it('match only the exact full marker and refuse a key that could end the comment', () => {
@@ -645,6 +722,281 @@ describe('conditional ops', () => {
     expect(kinds(await state())).toEqual(['parent-id', 'viewer', 'list', 'child']);
   });
 
+  it('issue.edit changes only what differs, and nothing when the body is not the expected one', async () => {
+    const { runner, state } = await fake({
+      issues: {
+        ...issue(7),
+        ...issue(8, { body: '' }),
+        ...issue(9, { body: 'Edited meanwhile.' }),
+      },
+    });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { issue: target } = client(ctx);
+        return [
+          await target.edit('both', {
+            number: 7,
+            title: 'New 7c1e',
+            body: 'New body 9b2d.',
+            expectBody: 'Seeded.',
+          }),
+          await target.edit('again', { number: 7, body: 'New body 9b2d.', expectBody: 'Seeded.' }),
+          await target.edit('title', { number: 7, title: 'Newer' }),
+          await target.edit('empty', { number: 8, body: 'First text.', expectBody: '' }),
+          await target.edit('changed', {
+            number: 9,
+            title: 'x',
+            body: 'Mine.',
+            expectBody: 'Seeded.',
+          }),
+        ];
+      }),
+      { ...setup('edit'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { number: 7, edited: true, reason: null, changed: ['title', 'body'] },
+      // The body already is the wanted one, although it is not expectBody.
+      { number: 7, edited: false, reason: null, changed: [] },
+      { number: 7, edited: true, reason: null, changed: ['title'] },
+      { number: 8, edited: true, reason: null, changed: ['body'] },
+      // Someone else's edit is kept, and the title is not changed on its own.
+      { number: 9, edited: false, reason: 'body-changed', changed: [] },
+    ]);
+    const after = await state();
+    expect(kinds(after)).toEqual([
+      ...['text', 'PATCH issues/7', 'text', 'text', 'PATCH issues/7', 'text', 'PATCH issues/8'],
+      'text',
+    ]);
+    const patch = after.calls.find((call) => route(call) === 'PATCH issues/7');
+    expect(JSON.parse(patch?.stdin ?? '')).toEqual({ title: 'New 7c1e', body: 'New body 9b2d.' });
+    expect(patch?.argv.join(' ')).not.toMatch(/7c1e|9b2d/u);
+    expect(after.issues['7']).toMatchObject({ title: 'Newer', body: 'New body 9b2d.' });
+    expect(after.issues['9']).toMatchObject({ title: 'Issue 9', body: 'Edited meanwhile.' });
+  });
+
+  it('issue.edit rejects a pull request number without a write', async () => {
+    const { runner, state } = await fake({ issues: issue(7, { pull_request: true }) });
+    await expect(
+      runWorkflow(
+        definition((ctx) => client(ctx).issue.edit('edit', { number: 7, title: 'x' })),
+        { ...setup('edit-pr'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/Step edit .* failed: Command exited with 1/u);
+    expect(writes(await state())).toEqual([]);
+  });
+
+  it('label.ensure creates a missing label once and leaves an existing one as it is', async () => {
+    const name = 'area: std/types';
+    const { runner, state } = await fake({ labels: [{ name: 'Bug', color: 'ff0000' }] });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { label } = client(ctx);
+        return [
+          await label.ensure('new', { name, color: 'BFD4F2', description: 'Set by a workflow.' }),
+          await label.ensure('again', { name, color: '000000' }),
+          await label.ensure('case', { name: 'bug', color: '000000' }),
+        ];
+      }),
+      { ...setup('ensure'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { name, created: true },
+      { name, created: false },
+      { name: 'Bug', created: false },
+    ]);
+    const after = await state();
+    expect(writes(after)).toEqual(['POST labels']);
+    expect(after.labels).toEqual([
+      { name: 'Bug', color: 'ff0000' },
+      { name, color: 'BFD4F2', description: 'Set by a workflow.' },
+    ]);
+    // The name is one path segment, however it is written.
+    expect(after.calls[0]?.argv.at(-1)).toBe(`repos/${REPO}/labels/area%3A%20std%2Ftypes`);
+  });
+
+  it('addLabels and removeLabels change only what differs, without regard to case', async () => {
+    const { runner, state } = await fake({
+      issues: issue(7, { labels: ['Bug', 'area: std/types', 'keep'] }),
+    });
+    const run = await runWorkflow(
+      definition(async (ctx) => {
+        const { issue: target } = client(ctx);
+        return [
+          await target.addLabels('present', { number: 7, labels: ['bug'] }),
+          await target.addLabels('add', { number: 7, labels: ['bug', 'New', 'new'] }),
+          await target.removeLabels('absent', { number: 7, labels: ['on-hold'] }),
+          await target.removeLabels('remove', {
+            number: 7,
+            labels: ['BUG', 'area: std/types', 'gone'],
+          }),
+        ];
+      }),
+      { ...setup('labels'), processRunner: runner },
+    );
+    expect(run.output).toEqual([
+      { number: 7, labels: [], acted: false },
+      { number: 7, labels: ['New'], acted: true },
+      { number: 7, labels: [], acted: false },
+      { number: 7, labels: ['BUG', 'area: std/types'], acted: true },
+    ]);
+    const after = await state();
+    expect(after.issues['7']?.labels).toEqual(['keep', 'New']);
+    expect(kinds(after)).toEqual([
+      ...['labels', 'labels', 'POST issues/7/labels', 'labels', 'labels'],
+      ...['DELETE issues/7/labels/BUG', 'DELETE issues/7/labels/area%3A%20std%2Ftypes'],
+    ]);
+  });
+
+  it('removeLabels counts a label someone else removed first (a 404) as success', async () => {
+    const { runner } = await fake({
+      issues: issue(7, { labels: ['needs-decision'] }),
+      unlabelAfterRead: 'needs-decision',
+    });
+    const run = await runWorkflow(
+      definition((ctx) =>
+        client(ctx).issue.removeLabels('remove', { number: 7, labels: ['needs-decision'] }),
+      ),
+      { ...setup('raced'), processRunner: runner },
+    );
+    expect(run.output).toEqual({ number: 7, labels: [], acted: false });
+  });
+
+  it.each<readonly [string, (gh: GithubClient) => Promise<unknown>]>([
+    ['label.ensure', (gh) => gh.label.ensure('write', { name: 'bug' })],
+    ['removeLabels', (gh) => gh.issue.removeLabels('write', { number: 7, labels: ['bug'] })],
+  ])('%s fails on any GitHub error but a 404', async (_name, op) => {
+    const { runner, state } = await fake({
+      issues: issue(7, { labels: ['bug'] }),
+      labelError: { status: 403, message: 'Resource not accessible by integration' },
+    });
+    await expect(
+      runWorkflow(
+        definition((ctx) => op(client(ctx))),
+        { ...setup('refused'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/\(HTTP 403\): Resource not accessible/u);
+    expect((await state()).issues['7']?.labels).toEqual(['bug']);
+  });
+
+  it('removeLabels fails on an issue that does not exist', async () => {
+    const { runner } = await fake();
+    await expect(
+      runWorkflow(
+        definition((ctx) =>
+          client(ctx).issue.removeLabels('write', { number: 7, labels: ['bug'] }),
+        ),
+        { ...setup('no-issue'), processRunner: runner },
+      ),
+    ).rejects.toThrow(/Command exited with 1/u);
+  });
+
+  describe('issue.create with a key', () => {
+    const file = { title: 'Release notes', body: 'Write them.', key: 'notes/1.4' };
+    /** File it in a run of its own, under step `file`. */
+    const run = async (
+      runner: Awaited<ReturnType<typeof fake>>['runner'],
+      runId: string,
+      args: Partial<GithubKeyedIssueCreateOptions> = {},
+    ) =>
+      (
+        await runWorkflow(
+          definition((ctx) => client(ctx).issue.create('file', { ...file, ...args })),
+          { ...setup(runId), processRunner: runner },
+        )
+      ).output;
+
+    // measured: 1.6-2.0 s alone, 2.2 s in a coverage run of this file, both on a loaded 4-core machine
+    // (five runs and 13 fake gh processes)
+    it(
+      'returns the open issue an earlier run filed, and files a closed one again',
+      {
+        timeout: 30_000,
+      },
+      async () => {
+        const { runner, state } = await fake();
+        expect(await run(runner, 'first')).toMatchObject({ number: 1, created: true });
+        // Another run, another title: the key alone decides, and the issue is left as it is.
+        expect(await run(runner, 'second', { title: 'Notes', body: 'Again.' })).toEqual({
+          number: 1,
+          url: `https://github.com/${REPO}/issues/1`,
+          nodeId: 'I_1',
+          created: false,
+          parent: null,
+          parentConflict: null,
+        });
+        expect(await run(runner, 'other', { key: 'notes/1.4.1' })).toMatchObject({ number: 2 });
+        const filed = await state();
+        expect(writes(filed)).toEqual(['POST issues', 'POST issues']);
+        expect(filed.issues['1']).toMatchObject({
+          title: 'Release notes',
+          body: `Write them.\n\n<!-- quiet-choir-key:notes/1.4 -->\n${githubMarker('first/file')}`,
+        });
+
+        await runWorkflow(
+          definition((ctx) => client(ctx).issue.close('close', { number: 1 })),
+          { ...setup('close'), processRunner: runner },
+        );
+        expect(await run(runner, 'third')).toMatchObject({ number: 3, created: true });
+      },
+    );
+
+    it('links a found issue without a parent, and reports one under another parent as data', async () => {
+      const key = '<!-- quiet-choir-key:notes/1.4 -->';
+      const { runner, state } = await fake({
+        issues: {
+          ...issue(5),
+          ...issue(6),
+          ...issue(10, { creator: VIEWER, body: `Notes.\n\n${key}` }),
+        },
+      });
+      expect(await run(runner, 'link', { parent: 5 })).toMatchObject({
+        number: 10,
+        created: false,
+        parent: 5,
+        parentConflict: null,
+      });
+      expect(await run(runner, 'moved', { parent: 6 })).toMatchObject({
+        number: 10,
+        created: false,
+        parent: null,
+        parentConflict: { number: 5, repository: REPO },
+      });
+      const after = await state();
+      expect(writes(after)).toEqual(['graphql addSubIssue']);
+      expect(after.issues['10']?.parent).toBe(5);
+    });
+
+    it('files its own issue when the one with the key was opened by another account', async () => {
+      const { runner, state } = await fake({
+        issues: issue(10, { body: 'Notes.\n\n<!-- quiet-choir-key:notes/1.4 -->' }),
+      });
+      expect(await run(runner, 'stranger')).toMatchObject({ number: 11, created: true });
+      expect((await state()).issues['11']?.creator).toBe(VIEWER);
+    });
+
+    it('prefers the issue of its own step, and ignores a pull request', () => {
+      const row = (number: number, body: string, extra: object = {}) => ({
+        number,
+        body,
+        state: 'open',
+        ...extra,
+      });
+      const keyed = '<!-- quiet-choir-key:notes/1.4 -->';
+      const own = githubMarker('run/file');
+      const rows = [
+        row(4, keyed, { pull_request: { url: 'x' } }),
+        row(3, keyed),
+        row(2, own, { state: 'closed' }),
+      ];
+      expect(findFiled(rows, 'run/file', 'notes/1.4')?.number).toBe(2);
+      expect(findFiled(rows, 'again/file', 'notes/1.4')?.number).toBe(3);
+      expect(findFiled(rows, 'again/file', null)).toBeUndefined();
+      expect(findFiled([row(3, keyed, { state: 'closed' })], 'again/file', 'notes/1.4')).toBe(
+        undefined,
+      );
+    });
+  });
+
   it('throws on the opposite ifState literal and on invalid arguments before the step opens', async () => {
     const { runner, state } = await fake();
     const attempts: Record<string, (gh: GithubClient) => Promise<unknown>> = {
@@ -664,6 +1016,24 @@ describe('conditional ops', () => {
       'create labels': (gh) =>
         gh.issue.create('w', { title: 't', body: 'b', labels: [''] as readonly string[] }),
       'create parent': (gh) => gh.issue.create('w', { title: 't', body: 'b', parent: 1.5 }),
+      'create empty key': (gh) => gh.issue.create('w', { title: 't', body: 'b', key: '' }),
+      'create key characters': (gh) =>
+        gh.issue.create('w', { title: 't', body: 'b', key: 'a -->' }),
+      'create key length': (gh) =>
+        gh.issue.create('w', { title: 't', body: 'b', key: 'k'.repeat(201) }),
+      'edit nothing': (gh) => gh.issue.edit('w', { number: 7 }),
+      'edit without expectBody': (gh) => gh.issue.edit('w', { number: 7, body: 'b' }),
+      'edit expectBody without body': (gh) =>
+        gh.issue.edit('w', { number: 7, title: 't', expectBody: 'b' }),
+      'edit empty body': (gh) => gh.issue.edit('w', { number: 7, body: '', expectBody: 'b' }),
+      'edit length': (gh) =>
+        gh.issue.edit('w', { number: 7, body: 'x'.repeat(65_537), expectBody: 'b' }),
+      'add no labels': (gh) => gh.issue.addLabels('w', { number: 7, labels: [] }),
+      'remove empty label': (gh) => gh.issue.removeLabels('w', { number: 7, labels: [''] }),
+      'ensure name': (gh) => gh.label.ensure('w', { name: '' }),
+      'ensure color': (gh) => gh.label.ensure('w', { name: 'bug', color: '#ff0000' }),
+      'ensure description': (gh) =>
+        gh.label.ensure('w', { name: 'bug', description: 'x'.repeat(101) }),
       'dismiss reason': (gh) =>
         gh.alert.dismiss('w', {
           number: 1,
@@ -753,6 +1123,10 @@ describe('response schemas', () => {
       ['parentId', parentIdResponseSchema],
       ['addSubIssue', addSubIssueResponseSchema],
       ['issueState', issueStateResponseSchema],
+      ['issueText', issueTextResponseSchema],
+      ['issueLabels', issueLabelsResponseSchema],
+      ['labelPost', labelPostResponseSchema],
+      ['labelsPost', labelsPostResponseSchema],
     ];
     for (const [name, schema] of cases) {
       const parsed = schema.safeParse(responses[name]);
@@ -886,6 +1260,11 @@ export default defineWorkflow({
       create: await gh.issue.create('create', { title: 'Follow-up', body: 'Do it.', parent: 5 }),
       close: await gh.issue.close('close', { number: 7, comment: 'Done.' }),
       reopen: await gh.issue.reopen('reopen', { number: 7 }),
+      retitle: await gh.issue.edit('retitle', { number: 7, title: 'New' }),
+      edit: await gh.issue.edit('edit', { number: 7, body: 'New.', expectBody: 'Old.' }),
+      ensure: await gh.label.ensure('ensure', { name: 'needs-decision' }),
+      label: await gh.issue.addLabels('label', { number: 7, labels: ['needs-decision'] }),
+      unlabel: await gh.issue.removeLabels('unlabel', { number: 7, labels: ['needs-decision'] }),
       dismiss: await gh.alert.dismiss('dismiss', { number: 3, comment: 'Test only.' }),
     };
   },
@@ -914,6 +1293,9 @@ export default defineWorkflow({
       'create graphql',
       `close POST repos/${REPO}/issues/7/comments`,
       `close PATCH repos/${REPO}/issues/7`,
+      `retitle PATCH repos/${REPO}/issues/7`,
+      `ensure POST repos/${REPO}/labels`,
+      `label POST repos/${REPO}/issues/7/labels`,
       `dismiss PATCH repos/${REPO}/code-scanning/alerts/3`,
     ]);
     // A synthesized issue is open, so the rehearsed reopen takes its skip path: only its read.
@@ -924,6 +1306,13 @@ export default defineWorkflow({
       create: { created: true, parent: 5 },
       close: { acted: true, state: 'CLOSED' },
       reopen: { acted: false },
+      retitle: { edited: true, changed: ['title'] },
+      // A synthesized body is never the literal one the edit expects.
+      edit: { edited: false, reason: 'body-changed' },
+      ensure: { created: true },
+      label: { acted: true },
+      // A synthesized issue has none of the given labels, so a rehearsed removal only reads.
+      unlabel: { acted: false },
       dismiss: { dismissed: true, reason: 'false positive' },
     });
   });

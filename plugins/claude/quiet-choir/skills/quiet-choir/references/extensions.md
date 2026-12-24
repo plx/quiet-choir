@@ -465,50 +465,64 @@ with a note kept in the wait's checkpoint); `codexReviewer()` keeps Codex's two-
 Its writes are one version-identified `ctx.step` each (`github.comment/1` and so on), so pass the
 full workflow context (`github(ctx, ...)` needs `exec`, `poll` and `step`).
 `gh.comment(id, { number, body })`, `gh.thread.reply(id, { threadId, body, resolve? })` and
-`gh.issue.create(id, { title, body, labels?, parent? })` append the marker
+`gh.issue.create(id, { title, body, labels?, parent?, key? })` append the marker
 `<!-- quiet-choir:RUN/STEP -->` and search for it before writing, so a retry or resume after a crash
 finds the earlier write; a reply resolves bot threads by default and human threads only with
 `resolve: true`, and a `parent` is read before the issue is created (a missing one throws), a new
 issue is linked at once, and a found issue's parent is looked up (another parent throws).
 `issue.create` searches only the viewer's issues, so keep one `gh` account across a retry or resume.
+Its `key`, a name you choose for the issue, also finds an open issue that another run filed with the
+same key, so a run started again under a new run ID does not file it twice; another parent then
+comes back as `parentConflict` instead of throwing.
 `gh.issue.close(id, { number, comment?, reason? })`, `gh.issue.reopen(id, { number, comment? })` and
 `gh.alert.dismiss(id, { number, comment, reason? })` read the state and act only when it still needs
-to change, returning `acted: false` or `dismissed: false` otherwise; GitHub has no `If-Match`, so a
-concurrent change between the read and the write is not detected. Bodies go to gh on stdin. Pass
-`{ retry: { maxAttempts: 3 } }` as the third argument; the writes are safe to repeat. A fork
-re-posts writes its source left unfinished, and a rehearsed `issue.reopen` skips. See
-[GitHub writes](github.md#writes).
+to change, returning `acted: false` or `dismissed: false` otherwise.
+`gh.issue.edit(id, { number, title?, body?, expectBody? })` patches only differing fields; a new
+`body` needs `expectBody`, the body it was made from, and an issue whose body is neither returns
+`reason: 'body-changed'` with no write, so read it again and redo the edit.
+`gh.issue.addLabels(id, { number, labels })` and `gh.issue.removeLabels(id, { number, labels })`
+change only the labels that differ (a label already gone is success), and
+`gh.label.ensure(id, { name, color?, description? })` creates a repository label that is missing.
+GitHub has no `If-Match`, so a concurrent change between the read and the write is not detected.
+Bodies go to gh on stdin. Pass `{ retry: { maxAttempts: 3 } }` as the third argument; the writes are
+safe to repeat. A fork re-posts writes its source left unfinished, and a rehearsed `issue.reopen`
+skips. See [GitHub writes](github.md#writes).
 
 Pull request writes use only `gh api`. `gh.pr.create(id, { head, base, title, body, draft? })`
 returns the pull request carrying its marker in any state and base, else an open one for the
 same-repository `head` and `base`, and opens one only when there is neither.
 `gh.pr.edit(id, { number, expectHead, title?, body?, base? })` patches only differing fields of an
 open pull request still at `expectHead`, otherwise returning `reason: 'closed'` or `'head-moved'`.
-`gh.pr.merge(id, { number, sha, method?, base? })` sends `PUT .../pulls/N/merge` with `sha` (never
-`gh pr merge`, auto-merge or a queue), or, for the lowest open pull request of a GitHub-native
-stack, an asynchronous direct merge pinned the same way: already merged at `sha` returns the merge
-commit with `acted: false` and no second `PUT`, merged elsewhere throws, and `closed`, `head-moved`
-(also GitHub's 409), `base-changed` (open into a base other than `base`, checked on every attempt)
-or `not-mergeable` (GitHub's 405, a failed asynchronous merge, or a stacked pull request with open
-ones below it) come back as `{ merged: false, reason }`. Check threads and alerts yourself first.
-`gh.checks.rerunFailed(id, { sha, attempt, attempts? })` reruns failed runs at or below the run
-attempt you saw failing and skips runs past it, so pass the round number. Pass `attempts` (run ID to
-the attempt you saw that run fail) when runs failed at different attempts: a mapped run is rerun
-only at exactly its attempt, so none is rerun twice. A rehearsed edit or merge reports `head-moved`.
-See [merging](github.md#merging).
+`gh.pr.close(id, { number, comment? })` closes an open pull request, and returns `acted: false` with
+its state for a closed or merged one. `gh.pr.merge(id, { number, sha, method?, base? })` sends
+`PUT .../pulls/N/merge` with `sha` (never `gh pr merge`, auto-merge or a queue), or, for the lowest
+open pull request of a GitHub-native stack, an asynchronous direct merge pinned the same way:
+already merged at `sha` returns the merge commit with `acted: false` and no second `PUT`, merged
+elsewhere throws, and `closed`, `head-moved` (also GitHub's 409), `base-changed` (open into a base
+other than `base`, checked on every attempt) or `not-mergeable` (GitHub's 405, a failed asynchronous
+merge, or a stacked pull request with open ones below it) come back as `{ merged: false, reason }`.
+Check threads and alerts yourself first. `gh.checks.rerunFailed(id, { sha, attempt, attempts? })`
+reruns failed runs at or below the run attempt you saw failing and skips runs past it, so pass the
+round number. Pass `attempts` (run ID to the attempt you saw that run fail) when runs failed at
+different attempts: a mapped run is rerun only at exactly its attempt, so none is rerun twice. A
+rehearsed edit or merge reports `head-moved`. See [merging](github.md#merging).
 
 Its epic read `gh.epic.snapshot(id, { number })` is one `ctx.exec.json` (one `gh api graphql`) that
 returns the epic's sub-issues with state, labels, linked pull requests, blocked-by relations,
 "Depends on #N" lines and the viewer's `<!-- epic:split a,b -->` markers, in the epic body's
 checklist order; an epic without sub-issues falls back to its `- [ ] #N` checklist (fenced and
-inline code ignored). Any truncated connection, or fewer sub-issues than GitHub counts, throws
-`IncompleteCollectionError`. The pure `nextTicket(snapshot, { order?, holdLabels?, outside? })`
-picks the first `in-flight` item (an open linked pull request), else a `close-split` parent, else
-the first `ready` one, and lists every other open item in `skipped` with its reason (`waiting`,
-`held`, `split`, `other-repository`, `not-a-sub-issue`, or a later `ready`); `done` is true only
-when nothing is open. Pass `headRefPrefix` (for example `'epic-172/'`) to `epic.snapshot` to also
-link open same-repository, non-fork pull requests on a branch named `<prefix><N>` or
-`<prefix><N>-...` to item N (off by default; the read throws above 100 open pull requests). A
-dependency outside the epic counts as open until you read it: pass the `gh.issue.view` results for
-`outsideReferences(snapshot)` as `outside`. Key the snapshot by round (`ctx.id('epic', n, round)`)
-to see fresh state. See [epics](github.md#epics).
+inline code ignored). A checklist can also name tickets that are not sub-issues (another epic's, or
+past GitHub's 100): read `checklistOnly(snapshot)` with `gh.epic.items(id, { numbers })`, at most
+100 a call, and `withChecklistItems(snapshot, items)` makes them items too, in checklist order. Any
+truncated connection, or fewer sub-issues than GitHub counts, throws `IncompleteCollectionError`.
+The pure `nextTicket(snapshot, { order?, holdLabels?, outside?, prefer? })` picks the first
+`in-flight` item (an open linked pull request), else a `close-split` parent, else the first `ready`
+one, and lists every other open item in `skipped` with its reason (`waiting`, `held`, `split`,
+`other-repository`, `not-a-sub-issue`, or a later `ready`); `done` is true only when nothing is
+open. With `prefer: N` the pick is ticket N with its own status, or null with `preferred` saying it
+is `closed` or `absent`, never another ticket. Pass `headRefPrefix` (for example `'epic-172/'`) to
+`epic.snapshot` to also link open same-repository, non-fork pull requests on a branch named
+`<prefix><N>` or `<prefix><N>-...` to item N (off by default; the read throws above 100 open pull
+requests). A dependency outside the epic counts as open until you read it: pass the `gh.issue.view`
+results for `outsideReferences(snapshot)` as `outside`. Key the snapshot by round
+(`ctx.id('epic', n, round)`) to see fresh state. See [epics](github.md#epics).

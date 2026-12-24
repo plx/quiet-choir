@@ -1,0 +1,19 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7
+  },
+  "expect": {
+    "status": "closed",
+    "kind": "dependency",
+    "dependency": {
+      "decision": "close"
+    },
+    "mergeCommit": null,
+    "blocked": null,
+    "notes": ["Dependabot left the PR open 90 s after the closing comment; closed it"],
+    "headline": "Closed #42: left-pad is unused."
+  },
+  "order": ["close/comment", "close/wait", "close/fallback"]
+}
