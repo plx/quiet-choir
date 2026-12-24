@@ -26,7 +26,7 @@ const metadata: z.ZodType<WorkflowDescription> = z.lazy(() =>
         revision: z.number().int().positive(),
         options: z.json(),
         capabilities: z.object({
-          structuredOutput: z.enum(['native', 'prompted', 'none']),
+          structuredOutput: z.enum(['native', 'prompted', 'tool', 'none']),
           effort: z.array(z.string()).optional(),
           sandbox: z.boolean().optional(),
           sessionResume: z.boolean().optional(),

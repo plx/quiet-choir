@@ -179,6 +179,81 @@ way. Report `toolUses` in the response diagnostics to enable the warning; withou
 unknown and nothing warns. See
 [ADR 0042](decisions/0042-idle-deadlines-and-tool-use-diagnostics.md).
 
+## Answers through the report tool
+
+A call with a `schema` can say how its answer comes back
+([ADR 0071](decisions/0071-answer-through-a-report-tool.md)):
+
+```ts
+const plan = await ctx.claude.value('plan', { prompt, schema: Plan, answerBy: 'report' });
+```
+
+`answerBy: 'native'`, the default, uses the program's own structured output. The program checks the
+answer against the JSON Schema only. Refinements (`refine`, `superRefine`) run after the session has
+ended, and a failure then costs a new session.
+
+`answerBy: 'report'` gives the agent an MCP server, `quiet-choir`, with two tools:
+
+- `report({ result })` hands in the answer. The original Zod schema checks it at once. A refused
+  report lists one `path: message` line per broken rule, and the agent corrects it in the same
+  session.
+- `decline({ reason })` says that the task cannot be done.
+
+Both the server and the tools tell the agent what to do, so the prompt needs no change. A text call
+ignores the option. It is policy: it is not part of the step's identity, and a finished step replays
+whatever it says.
+
+A schema may have any root, such as a list, and may have tuples, records, loose objects and untyped
+values on both programs. It must still convert to JSON Schema, because that is what the agent reads:
+with a transform, a class value, a map, a date or a bigint the call fails before the agent starts.
+Its refinements must be synchronous. A report that an asynchronous one should check cannot be
+judged, and the attempt fails.
+
+| Limit                          | Value                                                             |
+| ------------------------------ | ----------------------------------------------------------------- |
+| Refused reports per session    | 5, or 3 in a row for the same rules at the same places            |
+| Reminders before the turn ends | 3 in a row, from a Stop hook                                      |
+| Time after the final verdict   | 60 seconds, then quiet-choir stops the program; the answer counts |
+| Lines in a refusal             | 20, of 300 characters each                                        |
+
+| How the session ends                                   | Outcome of the attempt                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| An accepted report                                     | Success, even if the program then hangs or fails: a step warning. One exception is below   |
+| `decline`                                              | Kind `declined`, with the reason as the message; never retried                             |
+| The last report was refused                            | Kind `schema`; the attempt keeps the report as `response` and the rules it broke           |
+| No report                                              | Kind `no-report`; the attempt keeps the agent's last message as `response`                 |
+| The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome |
+| A time, turn or dollar limit before an accepted report | That limit's own kind                                                                      |
+
+`onPermissionDenied: 'fail'` still fails an attempt whose agent had a tool refused. Claude Code says
+how many it refused only when it ends by itself, and Codex never says it. So with this setting an
+accepted report counts only when the program ended well or had already said the number. If it was
+killed or crashed before that, its own error is the outcome, such as kind `timeout`, and a step
+warning says why the report does not count. The attempt keeps the report.
+
+The agent's last message is not in the result of a call that reports, not even of `object`. The
+transcript has it.
+
+The verdict is in the run record before the agent reads "Accepted": see `report` in the attempt's
+history. A resume does not use it yet. After a crash between the report and the end of the step, the
+step runs again.
+
+A subagent sees the tools too, but its report is refused and does not count. Claude Code ends right
+after an accepted report. Codex asks its model once more, so each of its report calls costs one
+extra request. On Claude Code a refused report and a reminder use a turn each, so leave room in
+`maxTurns`.
+
+The call is refused before any process starts when it could not work: a `disallowedTools` rule that
+takes the tool away, such as `mcp__*`, an MCP server of your own named `quiet-choir`, or a Codex
+`config` with `hooks`. Your other servers, hooks and agent definitions stay. `disableAllHooks` in
+the settings switches off the reminder too; the agent then hears of the rule only from the tools
+themselves.
+
+`npm run build && npm run test:contract:report` runs the installed Claude Code and Codex through
+these cases against a scripted model on this machine, with fake keys and at no cost. Run it before
+you widen the tested range of either program. `npm run experiment:report` asks real models instead,
+and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)).
+
 ## Failure kinds of Codex calls
 
 Claude reports the HTTP status of a failed call in a field. Codex prints only a message, so the

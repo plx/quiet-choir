@@ -132,7 +132,7 @@ describe('published declarations', () => {
           // Derived from a tuple that no entry point exports, whose declaration must still ship.
           types: {
             PerCallOnlyKey:
-              "'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry' | 'images'",
+              "'prompt' | 'schema' | 'cwd' | 'worktree' | 'onError' | 'throwOn' | 'retry' | 'answerBy' | 'images'",
           },
         },
         {
@@ -164,6 +164,7 @@ describe('published declarations', () => {
           'standaloneInvocation',
           'outputLimitError',
           'promptedStructuredOutput',
+          'serveReport',
         ]),
       );
       expect(entries[2]?.names).toEqual(

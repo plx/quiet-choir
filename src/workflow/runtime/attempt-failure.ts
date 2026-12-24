@@ -74,7 +74,8 @@ export interface AttemptFailure {
  *   but not infrastructure: a step callback that renders a bad prompt is never retried or settled.
  * - `retry.on` omitted retries every kind except `invalid-request`, and `[]` retries none, bounded
  *   by `maxAttempts`. The `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout`
- *   and `idle-timeout`; an explicit `invalid-request` entry still retries that kind.
+ *   and `idle-timeout`; an explicit `invalid-request` entry still retries that kind. `declined` is
+ *   never retried, whatever `retry.on` says.
  * - Settling happens only for a failure that is not fatal, not retried, has `onError: 'return'` and
  *   is of no kind in `throwOn`. One that `throwOn` names is an ordinary failed step, which a resume
  *   runs again.
@@ -108,5 +109,7 @@ export function classifyAttemptFailure(input: AttemptFailureInput): AttemptFailu
 }
 
 function retries(retryOn: AttemptFailureInput['retryOn'], kind: ErrorKind): boolean {
+  // The agent said that it cannot do the task; the same request would only get the same answer.
+  if (kind === 'declined') return false;
   return retryOn === undefined ? kind !== 'invalid-request' : namesErrorKind(retryOn, kind);
 }

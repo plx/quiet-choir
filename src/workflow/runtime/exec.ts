@@ -6,6 +6,7 @@ import { digest, jsonValue } from './json.js';
 import { commandSchema, execOptionsSchema, execResultSchema } from './exec-schema.js';
 import { ConfigurationError } from './configuration-error.js';
 import { ExecError, commandFailure, type CommandFailureOrigin } from './exec-error.js';
+import { errorMessage } from './fan-out.js';
 import type {
   CapturedOutput,
   Command,
@@ -207,7 +208,6 @@ export async function executeCommand<T>(
     const kind = origin === 'command-schema' ? 'schema' : 'process';
     throw commandFailure(origin, new ExecError(message, kind, result, { cause, ...failure() }));
   };
-  const detail = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
   let json: JsonValue;
   try {
     json = JSON.parse(complete) as JsonValue;
@@ -215,13 +215,13 @@ export async function executeCommand<T>(
     // An accepted nonzero exit with no JSON body is a failed command, not a contract violation:
     // the caller accepted that code only to read a body. Exit 0 with no JSON stays `schema`.
     return result.code === 0
-      ? reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)))
-      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result, detail(cause)));
+      ? reject(cause, 'command-schema', execSchemaFailureMessage(errorMessage(cause)))
+      : reject(cause, 'command-no-json', execNoJsonFailureMessage(result, errorMessage(cause)));
   }
   try {
     return schema.parse(json);
   } catch (cause) {
-    return reject(cause, 'command-schema', execSchemaFailureMessage(detail(cause)));
+    return reject(cause, 'command-schema', execSchemaFailureMessage(errorMessage(cause)));
   }
 }
 

@@ -152,7 +152,14 @@ import {
 import { missingRunError, unreadableRunError } from './read-required-run.js';
 import type { ProcessSupervisor } from '../../processes/supervisor.js';
 import { OrphanProcessesError } from './process-registry.js';
-import type { ErrorKind, HarnessInvocation, HarnessMetadata, InstructionSource } from './model.js';
+import type {
+  AnswerBy,
+  ErrorKind,
+  HarnessInvocation,
+  HarnessMetadata,
+  HarnessResponse,
+  InstructionSource,
+} from './model.js';
 import {
   resolveAgentLimiter,
   type AgentLimiter,
@@ -175,7 +182,8 @@ import {
 import { isRunWideGrant } from './access-class.js';
 import type { ProfileOverride, ResolvedRole, RoleRequest } from './profiles-model.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { resolve } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import {
   canonicalCwd,
   compareResume,
@@ -209,11 +217,12 @@ import {
   type PolicyOverride,
 } from './policy.js';
 import { OperationTracker } from './tracking.js';
-import { optionData, validateAgentOptions } from './options.js';
+import { answerBySchema, optionData, validateAgentOptions } from './options.js';
+import { ReportGate } from './report-gate.js';
 import { promptRoots } from '../prompts/check.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
-import { CancelledError, FailureOrigins, rememberedError } from './fan-out.js';
+import { CancelledError, FailureOrigins, errorMessage, rememberedError } from './fan-out.js';
 import { createMap, settledMapChange } from './map.js';
 import { settledTemplateWarnings } from './settled-templates.js';
 import { ExecutionScopes } from './scopes.js';
@@ -744,7 +753,69 @@ function recordedMapItems(scopes: readonly MapItemScope[]): StepMapItem[] | unde
 }
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
+}
+
+/** How a call's answer comes back, refusing what its harness cannot do. */
+function resolveAnswerBy(
+  harness: string,
+  native: boolean,
+  { capabilities }: HarnessDeclaration,
+  structured: boolean,
+  requested: unknown,
+): AnswerBy {
+  const answerBy = answerBySchema.optional().safeParse(requested);
+  if (!answerBy.success) throw new Error("answerBy must be 'report' or 'native'.");
+  // A call without a schema has no answer to report, whatever it asks for.
+  if (!structured) return 'native';
+  const tool = capabilities.structuredOutput === 'tool';
+  if (answerBy.data === 'report' && !tool && !native)
+    throw new Error(
+      `Harness ${harness} does not support answerBy: 'report'; its adapter must declare structuredOutput: 'tool'.`,
+    );
+  if (answerBy.data === 'native' && tool)
+    throw new Error(`Harness ${harness} returns answers only as reports; remove answerBy.`);
+  return answerBy.data ?? (tool ? 'report' : 'native');
+}
+
+/** How many tools a program says it refused, when its attempt ended in an error; null is unknown. */
+function reportedDenials(error: unknown): number | null {
+  if (error instanceof HarnessError && error.permissionDenials !== null)
+    return error.permissionDenials;
+  const count = harnessEvidence(error)?.diagnostics['permissionDenials'];
+  return typeof count === 'number' ? count : null;
+}
+
+/**
+ * The response of a program that hung, failed or was stopped after a final verdict, or undefined
+ * when its error is the outcome. The verdict counts, so the error becomes a warning. Its usage is
+ * what the program still told. A cancelled run keeps an accepted answer only: it is finished work.
+ */
+function endedAfterReport(
+  gate: ReportGate,
+  error: unknown,
+  signal: AbortSignal,
+): HarnessResponse | undefined {
+  if (!gate.final || error instanceof CheckpointError || signal.reason instanceof CheckpointError)
+    return undefined;
+  if (signal.aborted && !gate.accepted) return undefined;
+  const evidence = harnessEvidence(error);
+  const turns = error instanceof HarnessError ? error.turns : null;
+  const permissionDenials = reportedDenials(error);
+  const cause = message(gate.overdue.aborted ? gate.overdue.reason : error);
+  return {
+    text: evidence?.rawText ?? '',
+    sessionId: evidence?.sessionId ?? null,
+    usage: evidence?.usage ?? null,
+    ...(evidence === undefined ? {} : { diagnostics: evidence.diagnostics }),
+    ...(turns === null ? {} : { turns }),
+    ...(permissionDenials === null ? {} : { permissionDenials }),
+    warnings: [
+      gate.accepted
+        ? `The report was accepted, but the program did not end well: ${cause}`
+        : `The session was over without an accepted report, and the program did not end well: ${cause}`,
+    ],
+  };
 }
 
 /** The refusal for a non-resume execution onto an ID that already has a run. */
@@ -2637,6 +2708,7 @@ export async function runWorkflow<
             if (agent) {
               delete attemptRecord.response;
               delete attemptRecord.responseTruncated;
+              delete attemptRecord.report?.accepted?.value;
             }
             lease?.completed();
             step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
@@ -2928,6 +3000,25 @@ export async function runWorkflow<
         ...[...projectRequests.values()].flatMap((byCwd) => [...byCwd.values()]),
       ]);
     }
+    /** The private directory through which one attempt's reports pass. */
+    async function reportDirectory(id: string, attempt: number): Promise<string> {
+      try {
+        const directory = join(await storage.artifacts(id, attempt), 'report');
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        return directory;
+      } catch (cause) {
+        const failure = await checkpointError(
+          'save',
+          stateDir,
+          record.id,
+          cause,
+          `Could not create the report directory of step ${id}`,
+        );
+        checkpointProblems.push(failure);
+        controller.abort(failure);
+        throw failure;
+      }
+    }
     function client<TOptions extends AgentOptions>(harness: string): AgentClient<TOptions> {
       function invoke<T, TMode extends ErrorMode, TResult>(
         leaf: string,
@@ -2945,6 +3036,7 @@ export async function runWorkflow<
           let profile: ResolvedRole;
           let legacyRequest: JsonValue;
           let harnessInput: Readonly<Record<string, unknown>> | undefined;
+          let answerBy: AnswerBy;
           const registration = registry.definitions(children.definition).get(harness);
           if (!registration)
             throw new Error(
@@ -2982,6 +3074,15 @@ export async function runWorkflow<
             ) as {
               options: RoleRequest<TOptions> & JsonValue;
             };
+            answerBy = resolveAnswerBy(
+              harness,
+              native,
+              registration,
+              structured,
+              data.options.answerBy,
+            );
+            // The runtime's own policy: it never reaches the request, its identity or an adapter.
+            Reflect.deleteProperty(data.options, 'answerBy');
             if (native) validateAgentOptions(harness, data.options, false);
             // A roster call is only part of the request: resolveProfileCall parses the entry's
             // options merged with it, so here only the prompt is checked.
@@ -3304,8 +3405,24 @@ export async function runWorkflow<
                 await untilAborted(projectDetection, context.signal);
                 context.signal.throwIfAborted();
               }
+              // A report is judged, and its verdict saved, while the agent waits for the answer.
+              const gate =
+                answerBy === 'report'
+                  ? new ReportGate({
+                      directory: await reportDirectory(id, context.attempt),
+                      schema,
+                      record: (attempt.report = { rejected: 0 }),
+                      save: () => save(`Could not save a report of step ${id}`),
+                      onVerdict: (summary) => {
+                        invocation.onProgress?.({ kind: 'status', summary });
+                      },
+                    })
+                  : undefined;
               const invocation: HarnessInvocation = {
                 ...processContext,
+                ...(gate === undefined
+                  ? {}
+                  : { report: gate, signal: AbortSignal.any([context.signal, gate.overdue]) }),
                 policy: execution.policy,
                 sessionId: attempt.requestedSessionId ?? null,
                 transcriptPath: attempt.transcript?.path ?? null,
@@ -3364,8 +3481,27 @@ export async function runWorkflow<
                     model: request.options.model ?? null,
                     cliVersion,
                   });
-                  response = await liveAdapter.invoke(liveRequest, invocation);
+                  response = await liveAdapter
+                    .invoke(liveRequest, invocation)
+                    .catch((error: unknown) => {
+                      const ended = gate && endedAfterReport(gate, error, context.signal);
+                      if (!ended) throw error;
+                      // A program that was killed or crashed has not said whether it refused a
+                      // tool, and unknown is not none. Its error then stays the outcome.
+                      if (
+                        gate.accepted &&
+                        onPermissionDenied === 'fail' &&
+                        ended.permissionDenials === undefined
+                      ) {
+                        step.warnings = [
+                          `The accepted report does not count: onPermissionDenied is 'fail', and ${harness} ended before it said whether it had refused a tool.`,
+                        ];
+                        throw error;
+                      }
+                      return ended;
+                    });
                 } finally {
+                  gate?.close();
                   permit.release();
                 }
               } catch (error) {
@@ -3436,13 +3572,27 @@ export async function runWorkflow<
               }
               let output: T;
               try {
-                const raw: unknown = structured ? JSON.parse(response.text) : response.text;
+                const raw: unknown = gate
+                  ? gate.answer(harness, response)
+                  : structured
+                    ? JSON.parse(response.text)
+                    : response.text;
                 output = schema.parse(raw);
               } catch (error) {
                 if (error instanceof z.ZodError)
                   attempt.validationIssues = jsonValue(error.issues) as JsonValue[];
+                // The answer that was refused, not the message after it.
+                const rejected = gate?.rejected();
+                if (rejected) {
+                  attempt.response = rejected.rawText;
+                  attempt.responseTruncated = rejected.responseTruncated;
+                }
                 throw error;
               }
+              // The answer is in the record; only a failed attempt keeps what the agent handed in.
+              // Files that cannot be removed go with the run, and are no reason to fail finished work.
+              if (gate)
+                await rm(gate.directory, { recursive: true, force: true }).catch(() => undefined);
               // Only a completed attempt with a known count warns; adapters that report no
               // count (registered, rehearsal, fixture) never do.
               if (

@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineWorkflow, readRun, runWorkflow, type AgentProgress } from '../src/index.js';
 import { ClaudeAdapter, CodexAdapter } from '../src/harnesses/builtins/adapters.js';
 import {
@@ -25,13 +26,40 @@ import {
 } from '../src/harness-kit.js';
 import { cappedHang } from './setup/hang.js';
 
+const reportAgent = fileURLToPath(new URL('./bin/report-agent.mjs', import.meta.url));
+
 type Builtin = 'claude' | 'codex';
 type ConformanceOptions = Parameters<typeof assertHarnessConformance>[0];
 const conformance = {
   text: 'hello',
   failureReason: 'fake native failure',
   structured: { ok: true },
+  reports: { refused: { ok: 'no' }, accepted: { ok: true } },
 } as const;
+
+/** What the fake agent of a report scenario does, as `test/bin/report-agent.mjs` reads it. */
+function reportTurns(scenario: HarnessConformanceCase): object[] | undefined {
+  const report = (result: unknown, subagent = false) => ({
+    call: 'report',
+    input: { result },
+    subagent,
+  });
+  const { refused, accepted } = conformance.reports;
+  switch (scenario) {
+    case 'report':
+      return [report(refused), report(accepted), { text: 'Bye.' }];
+    case 'report-missing':
+      return [{ text: 'Done.' }];
+    case 'report-subagent':
+      return [report(accepted, true), { text: 'Bye.' }];
+    case 'report-hang':
+      return [report(accepted), { hang: true }];
+    case 'report-exit':
+      return [report(accepted), { exit: 3 }];
+    default:
+      return undefined;
+  }
+}
 
 /** Native events a built-in fake answers with in one scenario. */
 function builtinEvents(harness: Builtin, scenario: HarnessConformanceCase): unknown[] {
@@ -113,6 +141,7 @@ function builtinFixture(
 ): ConformanceOptions['fixture'] {
   return async (scenario, probe) => {
     const hang = scenario === 'abort' || scenario === 'timeout';
+    const turns = reportTurns(scenario);
     const stdout = builtinEvents(harness, scenario)
       .map((value) => JSON.stringify(value) + '\n')
       .join('');
@@ -140,16 +169,25 @@ function builtinFixture(
       idempotencyKey: `conformance/${scenario}`,
     };
     return {
-      adapter: makeAdapter(binary.path),
+      adapter: makeAdapter(turns ? reportAgent : binary.path),
       request: {
         harness,
         revision: 1,
         ...call,
         call,
-        options: { prompt: 'hello' },
+        options: {
+          prompt: 'hello',
+          ...(turns
+            ? {
+                env: {
+                  QUIET_CHOIR_FAKE_AGENT: JSON.stringify({ program: harness, turns, stuck: true }),
+                },
+              }
+            : {}),
+        },
         cwd: binary.directory,
         outputSchema:
-          scenario === 'structured'
+          scenario === 'structured' || turns
             ? {
                 type: 'object',
                 properties: { ok: { type: 'boolean' } },
@@ -164,9 +202,10 @@ function builtinFixture(
   };
 }
 
-// measured: 2.9-3.1 s alone (2.4-2.6 s before the progress scenario; thirteen fake-CLI launches plus the
-// 250 ms registration hold and the 250 ms timeout)
-const builtinSuiteTimeoutMs = 7_000;
+// measured: 3.4-3.5 s alone on a busy machine (2.9-3.1 s before the five report scenarios; eighteen
+// fake-CLI launches, five of them with a report helper each, plus the 250 ms registration hold and
+// the 250 ms timeout)
+const builtinSuiteTimeoutMs = 12_000;
 // measured: 'ignores the timeout' 0.6 s alone (an in-process adapter for the scenarios before it,
 // then the real hanging Claude fake for the 100 ms timeout plus its 100 ms deadline); the other
 // three take 1.3-2.7 s ('leaks CLAUDECODE' is the slowest)
@@ -276,7 +315,11 @@ type Defect =
   | 'unclassified-429'
   | 'propagating-progress'
   | 'unthrottled-progress'
-  | 'silent-progress';
+  | 'silent-progress'
+  | 'lost-report'
+  | 'invented-report'
+  | 'any-report'
+  | 'deaf-report';
 
 /**
  * An in-process adapter that honors every scenario before the one its defect breaks, so each
@@ -334,6 +377,29 @@ function scripted(defect: Defect | undefined): ConformanceOptions['fixture'] {
           writeFileSync(probe.input, '');
           await lease.release();
         }
+        const { report } = invocation;
+        if (report) {
+          const { refused, accepted } = conformance.reports;
+          if (scenario === 'report') await report.submit(refused);
+          const none = scenario === 'report-missing' || scenario === 'report-subagent';
+          if (
+            none
+              ? scenario === 'report-missing'
+                ? defect === 'invented-report'
+                : defect === 'any-report'
+              : defect !== 'lost-report'
+          )
+            await report.submit(accepted);
+          if (scenario === 'report-hang')
+            await new Promise((_resolve, reject) => {
+              if (defect !== 'deaf-report')
+                signal.addEventListener('abort', () => {
+                  reject(new Error('aborted'));
+                });
+            });
+          if (scenario === 'report-exit') throw new Error('exited with code 3');
+          return { text: 'Bye.', sessionId: null };
+        }
         if (scenario === 'session') {
           await invocation.onSession?.('scripted-session');
           if (defect === 'double-session') await invocation.onSession?.('scripted-session');
@@ -388,6 +454,30 @@ function scripted(defect: Defect | undefined): ConformanceOptions['fixture'] {
   };
 }
 
+it('leaves the report scenarios out for an adapter that takes no reports', async () => {
+  const seen: HarnessConformanceCase[] = [];
+  const honest = scripted(undefined);
+  const fixture: ConformanceOptions['fixture'] = (scenario, probe) => {
+    seen.push(scenario);
+    return honest(scenario, probe);
+  };
+  const { reports, ...rest } = conformance;
+  await assertHarnessConformance({ ...rest, fixture });
+  expect(seen.filter((name) => name.startsWith('report'))).toEqual([]);
+  seen.length = 0;
+  await assertHarnessConformance({
+    ...rest,
+    reports: { ...reports, subagents: false },
+    fixture,
+  });
+  expect(seen.filter((name) => name.startsWith('report'))).toEqual([
+    'report',
+    'report-missing',
+    'report-hang',
+    'report-exit',
+  ]);
+});
+
 it.each([
   ['live-release', /^Conformance scenario registration-before-input: .*reaped/u],
   ['double-session', /^Conformance scenario session: .*exactly once/u],
@@ -400,6 +490,10 @@ it.each([
     /^Conformance scenario progress: Adapter delivered progress events \d+ms apart; after the first init event at most one event per 100 ms may reach invocation\.onProgress/u,
   ],
   ['silent-progress', /^Conformance scenario progress: .*native activity.*onProgress/u],
+  ['lost-report', /^Conformance scenario report: .*exactly the reports/u],
+  ['invented-report', /^Conformance scenario report-missing: .*exactly the reports/u],
+  ['any-report', /^Conformance scenario report-subagent: .*subagent's report/u],
+  ['deaf-report', /^Conformance scenario report-hang: .*hangs after its report/u],
 ] as const)('fails an in-process adapter with defect %s', async (defect, message) => {
   await expect(
     assertHarnessConformance({ ...conformance, fixture: scripted(defect) }),

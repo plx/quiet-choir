@@ -10,6 +10,7 @@ import { snapshotImages } from '../harness-kit.js';
 import { prepareCodexSchema } from './codex-schema.js';
 import { resolveIsolation } from '../harness-kit.js';
 import { prepareCodexHome, type PrivateCodexHome } from './codex-home.js';
+import { claudeReportOptions, codexReportArgs } from './report-args.js';
 
 /** Run pre-launch validation, rejecting as configuration rather than a settled effect failure. */
 function validate<T>(check: () => T): T {
@@ -57,10 +58,15 @@ export interface CliArgumentPlan {
   readonly codexHome?: 'private';
 }
 
-/** Build and validate argv without filesystem access or processes. @internal */
+/**
+ * Build and validate argv without filesystem access or processes. With `reportDirectory` the call
+ * hands in its answer through the report tool of the attempt that owns the directory, so the request
+ * is a text call (`outputSchema: null`). @internal
+ */
 export function planInvocation(
   request: HarnessRequestInput,
   sessionId?: string | null,
+  reportDirectory?: string,
 ): CliArgumentPlan {
   const isolation = validate(() => {
     validateAgentOptions(request.harness, request.options);
@@ -81,11 +87,15 @@ export function planInvocation(
     return placeholder;
   };
   if (request.harness === 'claude') {
-    const options = request.options;
-    const allowed = options.allowedTools ?? options.tools ?? [];
+    const permitted = request.options.allowedTools ?? request.options.tools ?? [];
     validate(() => {
-      checkAllowedTools(options.tools ?? [], allowed);
+      checkAllowedTools(request.options.tools ?? [], permitted);
     });
+    const options =
+      reportDirectory === undefined
+        ? request.options
+        : claudeReportOptions(request.options, permitted, reportDirectory);
+    const allowed = reportDirectory === undefined ? permitted : (options.allowedTools ?? []);
     args.push(
       '--print',
       '--output-format',
@@ -186,6 +196,7 @@ export function planInvocation(
       args.push('--config', `web_search=${JSON.stringify(options.webSearch)}`);
     for (const [key, value] of Object.entries(options.config ?? {}))
       args.push('--config', `${key}=${tomlLiteral(value)}`);
+    if (reportDirectory !== undefined) args.push(...codexReportArgs(options, reportDirectory));
     if (options.skipGitRepoCheck) args.push('--skip-git-repo-check');
     if (request.outputSchema !== null) {
       const outputSchema = request.outputSchema;

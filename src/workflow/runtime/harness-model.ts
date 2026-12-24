@@ -38,10 +38,12 @@ export interface HarnessCapabilities {
    * `'prompted'`: the CLI cannot, so the adapter asks for JSON in the prompt and extracts it from
    * the answer, usually with `promptedStructuredOutput` from quiet-choir/harness-kit. The runtime
    * treats both alike: it passes `outputSchema`, then JSON-parses and Zod-validates
-   * `response.text`, and it never rewrites prompts. `'none'`: text responses only, so the typed
-   * client offers no schema calls.
+   * `response.text`, and it never rewrites prompts. `'tool'`: every schema call has an
+   * `invocation.report`, and the adapter hands its answer in there, usually with `serveReport` from
+   * quiet-choir/harness-kit; the built-in harnesses, which are `'native'`, do so for calls with
+   * `answerBy: 'report'`. `'none'`: text responses only, so the typed client offers no schema calls.
    */
-  readonly structuredOutput: 'native' | 'prompted' | 'none';
+  readonly structuredOutput: 'native' | 'prompted' | 'tool' | 'none';
   /** Supported effort values, for discovery rather than automatic option translation. */
   readonly effort?: readonly string[];
   /** Whether the adapter supports an explicit filesystem sandbox. */

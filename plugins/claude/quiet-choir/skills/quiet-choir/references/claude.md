@@ -67,7 +67,9 @@ grant, and the refusal then names the tool.
 
 ## Structured output and errors
 
-Object calls require an object-root schema and pass its JSON Schema through `--json-schema`.
+With the default `answerBy: 'native'`, object calls require an object-root schema and pass its JSON
+Schema through `--json-schema`, which has no refinements;
+[`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session) checks those in the session.
 Successful terminal `result` envelopes have `subtype: success` and no `is_error: true`. Text calls
 read `result`; object calls require `structured_output`. The runtime parses and validates output
 against the original Zod schema. Native events are consumed as they arrive, including events after

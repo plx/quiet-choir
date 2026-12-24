@@ -221,6 +221,7 @@ it('accepts sensitiveOptions, passes them through and rejects keys outside the o
         | 'onError'
         | 'throwOn'
         | 'retry'
+        | 'answerBy'
         | 'timeoutMs'
         | 'idleTimeoutMs'
         | 'worktree'

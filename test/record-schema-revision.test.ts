@@ -129,6 +129,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '30': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 31 (#764) changed only nested shapes of captured output, so it repeats 30.
   '31': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 32 (#24) changed only nested shapes of attempts and failures, so it repeats 31.
+  '32': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -215,6 +217,8 @@ const preparedWorktreeReadDigest =
   'b7b793daf2c4c078a15d741f0cf56a30fa4816b82070ab7b8d0f443b9e7b3743';
 // digest(readRun(...)) of the installed network-roles fixture, computed on unmodified main 5645dc3.
 const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c1495f3f5649a1902';
+// digest(readRun(...)) of the installed typed-answers fixture, computed on unmodified base 02f8fbb.
+const typedAnswersReadDigest = '15cb3f2f503eb8a68957d48bc0d849cc0a387ac80ac62011f7b3ffd226d58baf';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -295,6 +299,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: 'dcbaf0d3b1f2fc007694970c31f1b3e575cac184a4c156d2a4ad86d67b31e8a7',
     steps: '69c0b6ca2576575e250a523fe692fd7b345b1aefa32b04eab647314de10a4059',
+  },
+  '32': {
+    zod: '4.6.7',
+    run: 'a2ed8588acbb220d9bf60ef9ed1607e0fe2d8a84ff13f9de51efbbedd949aa0e',
+    steps: '1327e48b6cfc54143394ce818d8d3a16e8811dcada0e623ae06ebe13cdb63fe5',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1963,7 +1972,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(31);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(32);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4429,5 +4438,114 @@ describe('records before the network classes (#779)', () => {
     expect(saved.capabilities?.requiredGrants).toEqual(['Researcher', 'Mechanic']);
     expect(saved.grants).toEqual(['Mechanic', 'network']);
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+});
+
+describe('records of typed answers before reports (#24, #757)', () => {
+  const runId = 'typed-answers';
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/typed-answers-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+  const Plan = z
+    .object({ items: z.array(z.object({ id: z.string() })) })
+    .superRefine((plan, context) => {
+      plan.items.forEach((item, index) => {
+        if (item.id !== `T${String(index + 1)}`)
+          context.addIssue({
+            code: 'custom',
+            path: ['items', index, 'id'],
+            message: `${item.id} should be numbered T${String(index + 1)}`,
+          });
+      });
+    });
+  // The definition that wrote the fixture, whose body then threw `fixture tail` at the end. Its calls
+  // may say now how the answer comes back, because that is policy.
+  const typedAnswers = (answerBy: 'report' | 'native', seen: (answers: unknown) => void) =>
+    defineWorkflow({
+      name: 'schema-revision',
+      version: '1',
+      input: z.null(),
+      output: z.null(),
+      async run(ctx) {
+        await ctx.now('prepare');
+        const kept = await ctx.claude.object('kept', {
+          prompt: 'x',
+          schema: Plan,
+          answerBy,
+          retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
+        });
+        const refused = await ctx.codex.value('refused', {
+          prompt: 'x',
+          schema: Plan,
+          answerBy,
+          onError: 'return',
+        });
+        seen({ kept: kept.output, refused });
+        return null;
+      },
+    });
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(31);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(typedAnswersReadDigest);
+  });
+
+  it.each(['native', 'report'] as const)(
+    'replay every answer as saved with answerBy %s, the old text of a failure included',
+    async (answerBy) => {
+      await install();
+      const original = await readRun({ stateDir, runId });
+      const seen = vi.fn();
+      await runWorkflow(typedAnswers(answerBy, seen), {
+        ...options,
+        stateDir,
+        runId,
+        resume: true,
+        harness: { invoke: () => Promise.reject(new Error('every step is recorded')) },
+      });
+      expect(seen).toHaveBeenCalledExactlyOnceWith({
+        kept: { items: [{ id: 'T1' }] },
+        refused: { ok: false, error: original.steps['refused']?.settledError },
+      });
+      expect(original.steps['refused']?.settledError?.message).toMatch(/^\[\n/u);
+      expect((await readRun({ stateDir, runId })).steps).toEqual(original.steps);
+      expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
+    },
+  );
+
+  it('validate the reports that a newer record adds, and keep them through a read', async () => {
+    const edit = async (report: unknown, errorKind = 'schema') => {
+      await editSnapshot(runId, (raw) => {
+        const { steps } = raw as { steps: Record<string, { attemptHistory: object[] }> };
+        Object.assign(steps['refused']?.attemptHistory[0] ?? {}, { report, errorKind });
+      });
+    };
+    await install();
+    const at = '2026-12-24T00:00:00.000Z';
+    for (const report of [
+      { rejected: 0 },
+      { rejected: 2, accepted: { at, value: null } },
+      { rejected: 1, declined: { at, reason: 'No input.' } },
+    ]) {
+      await edit(report, 'no-report');
+      const record = await readRun({ stateDir, runId });
+      expect(record.steps['refused']?.attemptHistory?.[0]).toMatchObject({
+        report,
+        errorKind: 'no-report',
+      });
+    }
+    for (const report of [{}, { rejected: -1 }, { rejected: 0, declined: { at } }]) {
+      await edit(report);
+      await expect(readRun({ stateDir, runId })).rejects.toThrow();
+    }
   });
 });

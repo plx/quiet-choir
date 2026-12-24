@@ -240,8 +240,8 @@ points do not export it, and the package `exports` map blocks deep imports, so t
 consumers cannot reach it. `test/storage-sync.test.ts` proves the production path still syncs the
 journal, snapshot, lock, inbox, file and transcript writes, that a full workflow makes no
 `FileHandle.sync` calls under the test default, and that no direct `.sync()` call exists in `src/`
-outside `storage-io.ts` and the spawned `guard-program.ts` helper. New storage code must call the
-helpers, not `handle.sync()`.
+outside `storage-io.ts` and the spawned `guard-program.ts` and `report-helper.ts`. New storage code
+must call the helpers, not `handle.sync()`.
 
 A test that injects faults through `FileHandle.sync`, or otherwise needs the flush to happen, opts
 back in: call `enableRealStorageSync()` inside the test body, or `useRealStorageSync()` at the top
@@ -502,6 +502,15 @@ rewrites the three fixtures that `test/harness.test.ts` replays. Its `codex-web-
 has no fixture: it asserts which search tool each `webSearch` mode, and no mode, offers under
 restricted isolation.
 
+`npm run test:contract:report` runs the installed Claude Code and Codex through whole calls with
+`answerBy: 'report'`, against a scripted model on loopback, with fake keys and fresh homes. It costs
+nothing and has no fixtures to refresh. `-- --claude`, `-- --codex` and
+`-- --cases=corrects,subagent` select cases; `CLAUDE_BINARY` and `CODEX_BINARY` name other
+installations, so that the oldest and the newest tested version can both be checked. Run it for each
+version before you widen the tested range: it covers what quiet-choir relies on and a program can
+change silently, such as Codex's checksum of a trusted hook. Ordinary tests use
+`test/bin/report-agent.mjs`, a fake of both programs that starts the real helper.
+
 `npm run test:contract:isolation` additionally verifies restricted configuration, untrusted project
 hooks, explicit opt-ins, and file-tool boundaries against local fake APIs. It also uses fresh homes
 and dummy keys, and performs no upstream inference. See
@@ -528,3 +537,14 @@ isolated settings/MCP, three turns, and a $0.05 budget per shape; **it makes pai
 budgets may overshoot by the final turn. Pass comma-separated case names as a second argument to
 retry selected cases. Set `QUIET_CHOIR_CONTRACT_REPORT` to save a JSON report. Authentication,
 transport, or budget failures are inconclusive and must not be recorded as schema rejections.
+
+## Paid experiments
+
+`npm run experiment:report` (after `npm run build`) asks real models whether they use the report
+tool of `answerBy: 'report'` (#24). It uses the logins of the Claude Code and Codex installed on
+your machine, so it costs money or plan usage. It is never part of `npm test`, `npm run check` or
+CI, and no agent may run it for you. It says what it can cost at most and waits for you to type
+`yes`; without a terminal it stops. `-- --claude` or `-- --codex` runs one program only, and
+`-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
+the issue, with the reason of every call that was not accepted. After such a call it also keeps the
+run with its transcripts, and prints where it is.

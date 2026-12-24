@@ -890,9 +890,10 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   that changes with its behaviour, not by its source text, so a quiet-choir release that only
   reformats a pattern keeps its completed items.
 - **`calls`.** `calls` (type `std.patterns.CallDefaults`, the bound call options without `prompt`,
-  `onError` and `throwOn`: `cwd`, `addDirs`, `worktree`, `retry`, `timeoutMs` and `idleTimeoutMs`)
-  is spread into every agent call the pattern makes, before the pattern's own prompt, schema and
-  error mode. `retry` and the deadlines are policy and may change between runs.
+  `onError` and `throwOn`: `cwd`, `addDirs`, `worktree`, `retry`, `answerBy`, `timeoutMs` and
+  `idleTimeoutMs`) is spread into every agent call the pattern makes, before the pattern's own
+  prompt, schema and error mode. `retry`, `answerBy` and the deadlines are policy and may change
+  between runs.
 - **`prompts`.** `prompts.<stage>` replaces one stage's default prompt. It receives that stage's
   inputs and returns a string or a rendered `Prompt` (`definePrompts`). The defaults are
   `std.text.brief`s, and the prompt of a skeptical slot names its safe default (refute, vote no,

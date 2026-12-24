@@ -61,7 +61,7 @@ export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O>
   /** Describe argv and private configuration artifacts without executing a process. */
   public plan(
     request: HarnessRequestInput,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy'>,
+    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
   ): CliHarnessPlan {
     this.#check(request);
     return this.#native.plan(request, context);

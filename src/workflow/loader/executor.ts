@@ -1430,7 +1430,8 @@ export class WorkflowExecutor implements Executor<WorkflowExecutorPlan, Workflow
         error instanceof WorkflowRunError &&
           error.run.recoveryHint &&
           !('dryRun' in plan && plan.dryRun)
-          ? `${message} ${error.run.recoveryHint}`
+          ? // On a line of its own: a schema message ends without a full stop.
+            `${message}\n${error.run.recoveryHint}`
           : message,
         {
           ...context,

@@ -36,7 +36,7 @@ import { canonicalJson, uniqueKeys, type Health } from './data.js';
  * Options applied to every agent call a pattern makes; the pattern sets the prompt, the schema,
  * `onError` and `throwOn`. The placement (`cwd`, `addDirs`, `worktree`) is part of what a resume
  * checks, in settled maps too: a resume with another placement refuses the completed calls instead
- * of reusing them. `retry` and the deadlines are policy and may change between runs.
+ * of reusing them. `retry`, `answerBy` and the deadlines are policy and may change between runs.
  *
  * The team's agent configuration (model, effort, tools, persona, bound `addDirs`) is not part of a
  * settled-map item, so a completed item is reused after a role changes, where a direct call to the
@@ -82,7 +82,7 @@ function worktreeIdentity(worktree: AgentWorktree): JsonValue {
  * `worktree` are part of an agent step's identity, but a completed map item is reused without its
  * calls being compared, so every record carries them and the map fingerprint sees a change. Spread
  * the result into each record; it is empty when `calls` sets none of them, and it leaves out
- * `retry` and the deadlines, which are policy.
+ * `retry`, `answerBy` and the deadlines, which are policy.
  *
  * @param calls - The pattern's call defaults.
  * @returns `{ placement: { cwd, addDirs, worktree } }` (absent members as null), or `{}`.

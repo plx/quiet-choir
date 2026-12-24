@@ -25,6 +25,10 @@ Amended by #799 on 2026-12-24 (`throwOn` names the kinds that `onError: 'return'
 Amended by #921 on 2026-12-24 (`guardFile` runs its body again after such a kind; see
 [ADR 0021](0021-durable-commands-and-files.md#amendment-a-guard-body-that-fails-for-now-921-2026-12-24)).
 Amended by #922 on 2026-12-24 (the healed-step check leaves out sibling items of the same map).
+Amended by #24 on 2026-12-24 (the kinds `no-report` and `declined`; `declined` is never retried; see
+[ADR 0071](0071-answer-through-a-report-tool.md)). Amended by #757 on 2026-12-24 (the message of a
+schema failure is one `path: message` line per broken rule instead of Zod's JSON dump; a message
+that is already saved replays as it was).
 
 ## Context
 

@@ -211,10 +211,12 @@ const draft = primary.ok
 
 Every effect that can fail takes `onError: 'return'`. `value`, `text`, `object` and `ctx.step`
 return `Settled<T>` in this mode: `{ ok: true, value }` or
-`{ ok: false, error: { message, kind, attempts } }`. `ctx.readFile` and `ctx.writeFile` return
-`Settled<T, FileStepError>`, whose error adds a `reason` such as `missing` or `changed`, the `path`
-and, after a failed `ifMatch`, `foundSha256`. `ctx.exec` and `ctx.exec.json` return
-`Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`, whether the command
+`{ ok: false, error: { message, kind, attempts } }`. The `message` of a `schema` failure is one
+`path: message` line per broken rule, such as `items.0.id: T9 should be numbered T1`; an agent
+attempt keeps the raw issues in `attemptHistory[].validationIssues`. `ctx.readFile` and
+`ctx.writeFile` return `Settled<T, FileStepError>`, whose error adds a `reason` such as `missing` or
+`changed`, the `path` and, after a failed `ifMatch`, `foundSha256`. `ctx.exec` and `ctx.exec.json`
+return `Settled<T, ExecStepError>`, whose error adds the exit `code`, `signal`, whether the command
 `started`, output heads and tails and, for `exec.json`, the bounded `parsed` stdout (see
 [commands and files](commands-files.md)). `ctx.merge` returns
 `Settled<MergeResult, MergeStepError>`, whose error adds the `reason` for the refusal, the
@@ -278,25 +280,26 @@ calls. `retry.on` limits retries to listed error kinds; `'transient'` stands for
 `overloaded`, `timeout`, and `idle-timeout`, and can be combined with other kinds. Omit `on` to
 retry all effect failures except cancellation, configuration, checkpoint-write, and
 `invalid-request` failures (list `invalid-request` explicitly to retry it), or use `[]` to retry
-none. `transient` is only a filter: saved failures and attempts never have that kind. Harness
-process failures (`process`, including any CLI launch failure such as a missing or non-executable
-binary), `authentication`, and `permission` are ordinary effect failures: they are settled under
-`onError: 'return'`, and `retry.on` should exclude them, except `permission` for an isolated call
-that [only reads](worktrees.md#calls-that-only-read). It is execution policy and can be changed on
+none. `transient` is only a filter: saved failures and attempts never have that kind. `declined`, an
+agent that said it cannot do the task, is never retried. Harness process failures (`process`,
+including any CLI launch failure such as a missing or non-executable binary), `authentication`, and
+`permission` are ordinary effect failures: they are settled under `onError: 'return'`, and
+`retry.on` should exclude them, except `permission` for an isolated call that
+[only reads](worktrees.md#calls-that-only-read). It is execution policy and can be changed on
 resume. Each attempt retains its error and category. Every agent retry starts a fresh session;
 previous filesystem edits remain.
 
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,
-`invalid-request`, `schema`, `authentication`, `permission`, `turn-limit`, `budget-limit`,
-`output-limit`, `process`, `protocol`, `configuration`, `cancelled`, and `unknown`. `configuration`
-is a `ConfigurationError`, raised before the effect's attempt (a missing grant) or inside it (a
-missing harness or process adapter, a worktree base that does not resolve, a dry-run reaching a
-local step with a `worktree` that no stub replaces). It appears on the attempt, if any, and on the
-run's `rootCause`. It is never retried or settled, and `retry.on: ['configuration']` is accepted but
-matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown model, an invalid effort or
-option) and 500/502/503/529 is `overloaded`. Classification uses structured protocol metadata,
-process codes, or error types. Codex prints an HTTP failure only as text. Its adapter reads the
-status from the start of Codex's own messages (`unexpected status 401 ...`,
+`invalid-request`, `schema`, `no-report`, `declined`, `authentication`, `permission`, `turn-limit`,
+`budget-limit`, `output-limit`, `process`, `protocol`, `configuration`, `cancelled`, and `unknown`.
+`configuration` is a `ConfigurationError`, raised before the effect's attempt (a missing grant) or
+inside it (a missing harness or process adapter, a worktree base that does not resolve, a dry-run
+reaching a local step with a `worktree` that no stub replaces). It appears on the attempt, if any,
+and on the run's `rootCause`. It is never retried or settled, and `retry.on: ['configuration']` is
+accepted but matches nothing. HTTP 400/404/422 is `invalid-request` (an unknown model, an invalid
+effort or option) and 500/502/503/529 is `overloaded`. Classification uses structured protocol
+metadata, process codes, or error types. Codex prints an HTTP failure only as text. Its adapter
+reads the status from the start of Codex's own messages (`unexpected status 401 ...`,
 `exceeded retry limit, last status: 429 ...`), and classifies `rate limit exceeded` errors,
 reconnect notices and a used-up plan window (`You’ve hit your usage limit ...`) as `rate-limit`, and
 the fixed sentences for HTTP 500 and for a model at capacity as `overloaded`. Other messages are

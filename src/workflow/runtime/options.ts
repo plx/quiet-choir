@@ -9,7 +9,7 @@ import {
   validateClaudeSettings,
   rejectBypass,
 } from './agent-controls.js';
-import type { ClaudeOptions, CodexOptions } from './model.js';
+import type { AnswerBy, ClaudeOptions, CodexOptions } from './model.js';
 import { z } from 'zod';
 
 import { retryPolicySchema } from './policy.js';
@@ -17,6 +17,9 @@ import { environmentEdits } from './agent-environment.js';
 import { resolveIsolation } from './agent-isolation.js';
 import { throwOnSchema } from './step-error.js';
 import { rejectRenamedEffort } from './effort-compat.js';
+
+/** Validation for {@link AnswerBy}. @internal */
+export const answerBySchema = z.enum(['report', 'native'] satisfies readonly AnswerBy[]);
 
 const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const shared = {
@@ -30,6 +33,7 @@ const shared = {
   timeoutMs: positiveInteger.max(2_147_483_647, 'must not exceed 2147483647ms').optional(),
   idleTimeoutMs: positiveInteger.max(2_147_483_647, 'must not exceed 2147483647ms').optional(),
   retry: retryPolicySchema.optional(),
+  answerBy: answerBySchema.optional(),
 };
 
 /** Validate explicit Claude options without supplying CliHarness defaults. */

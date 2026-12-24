@@ -188,19 +188,19 @@ function, `classifyAttemptFailure` in `src/workflow/runtime/attempt-failure.ts`.
 signal that is not the run's own checkpoint failure is a scope cancellation. Cancellation (including
 a callback's own `AbortError`), checkpoint failures and `ConfigurationError` are fatal, so they are
 never retried and never settled; `ConfigurationError` is also marked fatal so it never becomes
-settled map data. `retry.on` omitted retries every kind except `invalid-request`, the `'transient'`
-filter expands to `rate-limit`, `overloaded`, `timeout` and `idle-timeout`, and `[]` disables retry,
-all bounded by `maxAttempts`. A failure settles only when it is not fatal, is exhausted or filtered
-out of retry, and the effect uses `onError: 'return'` without naming the kind in `throwOn`. One that
-`throwOn` names is an ordinary failed step, which a resume runs again; `namesErrorKind` in
-`step-error.ts` matches kinds for `retry.on` and for the `throwOn` of calls, maps and child frames.
-The result also names the `failureOrigin` the runner saves on the attempt, which no rule here reads:
-`failureOrigin` in `step-error.ts` takes it from the error's class, or from the mark
-`executeCommand` left on a rejection, never from text, and `workflow fixtures` is its only reader.
-The runner gathers the facts, calls the function once and keeps saves, events, cancellation errors
-and backoff. An ESLint import guard keeps the module free of I/O by allowing value imports only from
-`step-error.ts` and `configuration-error.ts`, and `test/attempt-failure.test.ts` is the executable
-table of the rules.
+settled map data. `retry.on` omitted retries every kind except `invalid-request`, `declined` is
+never retried, the `'transient'` filter expands to `rate-limit`, `overloaded`, `timeout` and
+`idle-timeout`, and `[]` disables retry, all bounded by `maxAttempts`. A failure settles only when
+it is not fatal, is exhausted or filtered out of retry, and the effect uses `onError: 'return'`
+without naming the kind in `throwOn`. One that `throwOn` names is an ordinary failed step, which a
+resume runs again; `namesErrorKind` in `step-error.ts` matches kinds for `retry.on` and for the
+`throwOn` of calls, maps and child frames. The result also names the `failureOrigin` the runner
+saves on the attempt, which no rule here reads: `failureOrigin` in `step-error.ts` takes it from the
+error's class, or from the mark `executeCommand` left on a rejection, never from text, and
+`workflow fixtures` is its only reader. The runner gathers the facts, calls the function once and
+keeps saves, events, cancellation errors and backoff. An ESLint import guard keeps the module free
+of I/O by allowing value imports only from `step-error.ts` and `configuration-error.ts`, and
+`test/attempt-failure.test.ts` is the executable table of the rules.
 
 The replay and redefinition rules live in one pure function, `decideReplay` in
 `src/workflow/runtime/replay-decision.ts`, which returns an optional format-one migration and one
@@ -245,6 +245,14 @@ report spawns and release records only after reaping. Dead-owner recovery checks
 before replacement work, and read-only inspection reports liveness separately from checkpoints. The
 CLI owns INT/TERM/HUP handling and injects a live ProcessSupervisor outside the plain-data plan. See
 [ADR 0013](decisions/0013-process-ownership.md) and [process lifecycle](process-lifecycle.md).
+
+For a call with `answerBy: 'report'` it also carries `report`, the port through which an adapter
+hands in the agent's answer. `ReportGate` in `src/workflow/runtime/report-gate.ts` is the runtime's
+side: it owns the check, the limits of a session and the order in which a verdict is saved and told.
+Adapters own how the program is offered the tool (`src/harnesses/report-args.ts`) and who called it;
+the carrying in between is `serveReport` in the harness kit, and `src/harness-kit/report-helper.ts`
+is the program that the agent talks to. See
+[ADR 0071](decisions/0071-answer-through-a-report-tool.md).
 
 Phases and logs persist outside effect identity, with scoped attribution in a separate context. The
 runtime owns their asynchronous saves and drains them before releasing the writer. Format 6 adds

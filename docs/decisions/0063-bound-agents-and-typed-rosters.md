@@ -12,6 +12,8 @@
   the last section)
 - Amended by #799 (§1) on 2026-12-24: `throwOn` ([ADR 0007](0007-durable-failure-outcomes.md)) is a
   per-call-only key, like `onError` and `retry`
+- Amended by #24 (§1) on 2026-12-24: `answerBy` ([ADR 0071](0071-answer-through-a-report-tool.md))
+  is a per-call-only key
 - Amended by #873 (§5): run-wide grants hold in every child (see the amendment below)
 - Amended by #745 (§1, §2, §4): `bind` can add allowed rules to a Claude entry (see the last
   section)

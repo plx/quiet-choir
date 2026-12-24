@@ -140,13 +140,14 @@ async function sources(root: string): Promise<{ file: string; text: string }[]> 
 describe('storage sync boundary', () => {
   const source = new URL('../src', import.meta.url).pathname;
 
-  it('keeps direct sync calls in storage-io.ts and the spawned guard program only', async () => {
+  it('keeps direct sync calls in storage-io.ts and the two spawned programs only', async () => {
     const direct = /\.(?:data)?sync\(|\bf(?:data)?sync(?:Sync)?\(/u;
     const offenders = (await sources(source))
       .filter(({ text }) => direct.test(text))
       .map(({ file }) => file)
       .sort();
     expect(offenders).toEqual([
+      join('harness-kit', 'report-helper.ts'),
       join('workflow', 'helpers', 'guard-program.ts'),
       join('workflow', 'runtime', 'storage-io.ts'),
     ]);

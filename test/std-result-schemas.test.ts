@@ -459,7 +459,7 @@ describe('a result schema as a workflow output', () => {
         processRunner: new NodeProcessRunner(),
         input: null,
       }),
-    ).rejects.toThrow(/"path": \[\s*"status"\s*\]/u);
+    ).rejects.toThrow(/^status: Invalid option/u);
   });
 
   it('takes a factory result as the output, such as a verify over string claims', async () => {

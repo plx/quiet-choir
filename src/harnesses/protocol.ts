@@ -272,8 +272,11 @@ export class ClaudeProtocol {
 /** Incremental Codex protocol state; command output and unknown events are never retained. @internal */
 export class CodexProtocol {
   readonly #requested: string | null;
-  public constructor(requested: string | null = null) {
+  readonly #textOptional: boolean;
+  /** `textOptional`: the answer comes another way, so a turn without a last message is a success. */
+  public constructor(requested: string | null = null, textOptional = false) {
     this.#requested = requested;
+    this.#textOptional = textOptional;
   }
   #text: string | undefined;
   #sessionId: string | null = null;
@@ -366,12 +369,12 @@ export class CodexProtocol {
         throw new Error(
           'Codex output ended without turn.completed; the call may have been interrupted.',
         );
-      if (this.#text === undefined)
+      if (this.#text === undefined && !this.#textOptional)
         throw new Error('Codex completed without a final agent_message.');
       return {
         kind: 'success',
         response: {
-          text: this.#text,
+          text: this.#text ?? '',
           sessionId: this.#sessionId,
           usage: this.#tokens ?? codexUsage(undefined, this.#requested),
           ...(this.#notices.length ? { warnings: [...this.#notices] } : {}),

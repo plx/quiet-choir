@@ -1,5 +1,6 @@
 import { retryPolicySchema } from '../workflow/runtime/policy.js';
 import { throwOnSchema } from '../workflow/runtime/step-error.js';
+import { answerBySchema } from '../workflow/runtime/options.js';
 import { agentWorktreeSchema } from '../workflow/runtime/agent-isolation.js';
 import {
   profileForbiddenHarnessOptions,
@@ -30,7 +31,15 @@ export function defineHarness<
   O &
     Pick<
       AgentOptions,
-      'cwd' | 'onError' | 'throwOn' | 'retry' | 'timeoutMs' | 'idleTimeoutMs' | 'worktree' | 'model'
+      | 'cwd'
+      | 'onError'
+      | 'throwOn'
+      | 'retry'
+      | 'answerBy'
+      | 'timeoutMs'
+      | 'idleTimeoutMs'
+      | 'worktree'
+      | 'model'
     >,
   C,
   K
@@ -39,7 +48,7 @@ export function defineHarness<
     name: harnessNameSchema,
     revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     capabilities: z.strictObject({
-      structuredOutput: z.enum(['native', 'prompted', 'none']),
+      structuredOutput: z.enum(['native', 'prompted', 'tool', 'none']),
       effort: z.array(z.string().min(1)).optional(),
       sandbox: z.boolean().optional(),
       sessionResume: z.boolean().optional(),
@@ -75,6 +84,7 @@ export function defineHarness<
     onError: z.enum(['throw', 'return']).optional(),
     throwOn: throwOnSchema.optional(),
     retry: retryPolicySchema.optional(),
+    answerBy: answerBySchema.optional(),
     timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
     idleTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
     worktree: agentWorktreeSchema.optional(),
@@ -148,6 +158,7 @@ export function defineHarness<
           | 'onError'
           | 'throwOn'
           | 'retry'
+          | 'answerBy'
           | 'timeoutMs'
           | 'idleTimeoutMs'
           | 'worktree'
