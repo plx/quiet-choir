@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ErrorKind, ErrorKindFilter } from './model.js';
+import { namesErrorKind } from './step-error.js';
 
 /**
  * The two signals of a scope. A cancellation or an interruption aborts both. A drain
@@ -24,9 +26,6 @@ export interface ScopeState extends ScopeSignals {
 export function isStopped(scope: ScopeState): boolean {
   return scope.running.aborted || (scope.signal.aborted && scope.unfinished);
 }
-
-import type { ErrorKind, ErrorKindFilter } from './model.js';
-import { namesErrorKind } from './step-error.js';
 
 /** Ownership of effects launched by a mapper, including its nested scopes. @internal */
 export interface MapperScope extends ScopeSignals {

@@ -843,33 +843,66 @@ export class RunWorktrees {
     commit: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    const git = this.driver();
-    await git.run(path, ['update-ref', '--no-deref', 'HEAD', commit], invocation);
-    await git.run(path, ['reset', '--hard', commit], invocation);
+    await this.driver().run(path, ['update-ref', '--no-deref', 'HEAD', commit], invocation);
+    await this.resetFiles(path, commit, invocation);
+  }
+
+  /**
+   * A hard reset that leaves the checkouts of submodules alone. With the user's setting
+   * `submodule.recurse`, Git would go into them, also through a link to the user's own.
+   */
+  private async resetFiles(
+    path: string,
+    commit: string,
+    invocation: HarnessInvocation,
+  ): Promise<void> {
+    await this.driver().run(
+      path,
+      ['reset', '--hard', '--no-recurse-submodules', commit],
+      invocation,
+    );
+  }
+
+  /** The root of the checkout that Git uses in `directory`, without links. */
+  private async topLevel(directory: string, invocation: HarnessInvocation): Promise<string> {
+    return realpath(
+      await this.driver().text(directory, ['rev-parse', '--show-toplevel'], invocation),
+    );
   }
 
   /**
    * Put the submodules of the checkout at `path` to the commits that `commit` records, after
-   * {@link resetTo}: a reset leaves the checkout of a submodule alone.
+   * {@link resetTo}. A submodule counts only when its own checkout is inside this one: a link or a
+   * `.git` file can lead to a submodule of the user's main checkout, and nothing is written there.
+   * Returns the names of the submodules that stay behind a link.
    */
   private async resetSubmodules(
     path: string,
     commit: string,
     invocation: HarnessInvocation,
-  ): Promise<void> {
-    const moved = async (): Promise<RawTreeChange[]> =>
+  ): Promise<string[]> {
+    const listed = async (): Promise<RawTreeChange[]> =>
       (await this.listedChanges(path, commit, invocation)).filter(
         ({ oldMode }) => oldMode === '160000',
       );
-    const submodules = await moved();
-    if (!submodules.length) return;
-    for (const { path: name, oldOid } of submodules)
-      await this.resetTo(join(path, name), oldOid, invocation);
-    const left = await moved();
-    if (left.length)
+    const submodules = await listed();
+    if (!submodules.length) return [];
+    // Git lists a submodule behind a link as deleted, but a reset leaves the link when it leads to
+    // the recorded commit. When the link is gone by now, this one makes the directory again.
+    const populated = ({ newMode }: RawTreeChange): boolean => newMode === '160000';
+    if (!submodules.every(populated)) await this.resetFiles(path, commit, invocation);
+    for (const { path: name, oldOid } of submodules.filter(populated)) {
+      const directory = join(path, name);
+      if ((await this.topLevel(directory, invocation)) === directory)
+        await this.resetTo(directory, oldOid, invocation);
+    }
+    const left = await listed();
+    const moved = left.filter(populated);
+    if (moved.length)
       throw new Error(
-        `submodules at another commit: ${fileList(left.map((change) => change.path))}`,
+        `submodules at another commit: ${fileList(moved.map((change) => change.path))}`,
       );
+    return left.map((change) => change.path);
   }
 
   /**
@@ -901,25 +934,28 @@ export class RunWorktrees {
     if (moved === undefined && !hasTrackedChange(present)) return present;
     const changed = await this.trackedChanges(path, base, invocation);
     if (!changed.length && moved === undefined) return present;
-    const did = [
-      ...(changed.length
-        ? [`changed tracked files: ${fileList(changed.map((change) => change.path))}`]
-        : []),
-      ...(moved === undefined ? [] : [moved]),
-    ].join(' and ');
+    const names = changed.map((change) => change.path);
+    const did = (files: readonly string[]): string =>
+      [
+        ...(files.length ? [`changed tracked files: ${fileList(files)}`] : []),
+        ...(moved === undefined ? [] : [moved]),
+      ].join(' and ');
+    let linked: readonly string[];
     try {
       await this.resetTo(path, base, invocation);
-      await this.resetSubmodules(path, base, invocation);
+      linked = await this.resetSubmodules(path, base, invocation);
     } catch (cause) {
       if (cause instanceof CheckpointError || invocation.signal.aborted) throw cause;
       throw new ConfigurationError(
-        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
+        `${source[0]?.toUpperCase() ?? ''}${source.slice(1)} ${did(names)} in the new checkout ${path}, and the runtime could not restore the starting commit, so the step did not start: ${causeText(cause).replace(/\.$/u, '')}. What prepares a checkout may only add files that Git ignores or does not track. Change the command and resume.`,
         { cause },
       );
     }
-    this.warn(
-      `Step ${context.stepId}: ${source} ${did}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
-    );
+    const restored = did(names.filter((name) => !linked.includes(name)));
+    if (restored)
+      this.warn(
+        `Step ${context.stepId}: ${source} ${restored}. The runtime restored the starting commit. What prepares a checkout may only add files that Git ignores or does not track.`,
+      );
     return status();
   }
 
@@ -1257,14 +1293,7 @@ export class RunWorktrees {
     } else {
       if (!(await this.belongs(ledger, path, invocation)))
         throw new Error('Worktree cache no longer belongs to the recorded repository.');
-      await this.resetCache(path, base, invocation);
-      const spared = await this.sparedPaths(cache, invocation);
-      await git.run(
-        path,
-        ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
-        invocation,
-      );
-      if (spared.length) cache.setupPaths = spared;
+      await this.resetCache(cache, base, invocation);
     }
     cache.state = 'ready';
     await this.save();
@@ -1277,24 +1306,36 @@ export class RunWorktrees {
     path: string,
     invocation: HarnessInvocation,
   ): Promise<boolean> {
-    const git = this.driver();
-    const top = await realpath(await git.text(path, ['rev-parse', '--show-toplevel'], invocation));
+    const top = await this.topLevel(path, invocation);
     const common = await realpath(
-      await git.text(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'], invocation),
+      await this.driver().text(
+        path,
+        ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+        invocation,
+      ),
     );
     return top === path && common === (await this.adminKey(ledger, invocation));
   }
 
   /**
-   * Put a checkout that an earlier effect used back to `base`, its latest snapshot. No branch moves,
-   * also when that effect checked one out, and no submodule keeps a commit that a failed one chose.
+   * Put a checkout that an earlier effect used back to `base`, its latest snapshot, and remove what
+   * that effect left untracked. No branch moves, also when the effect checked one out, and no
+   * submodule keeps a commit that a failed effect chose.
    */
   private async resetCache(
-    path: string,
+    cache: WorktreeLedger['caches'][string],
     base: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
+    const { path } = cache;
     await this.resetTo(path, base, invocation);
+    const spared = await this.sparedPaths(cache, invocation);
+    await this.driver().run(
+      path,
+      ['clean', '-ffd', ...spared.flatMap((name) => ['-e', exactPattern(name)])],
+      invocation,
+    );
+    if (spared.length) cache.setupPaths = spared;
     try {
       await this.resetSubmodules(path, base, invocation);
     } catch (cause) {

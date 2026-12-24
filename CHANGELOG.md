@@ -43,7 +43,10 @@
   then only in the reflog. HEAD is now detached first. The reset also puts a submodule back to the
   commit that the handle's snapshot records, so a failed step no longer leaves another one for the
   next step's snapshot. When the submodule does not have that commit, the run stops with a
-  configuration error that says what to delete.
+  configuration error that says what to delete. No reset goes through a link into a submodule of the
+  main checkout. The one after the hook `worktree.created` did, and it deleted open edits there. In
+  a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
+  handle fail.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels
   on a resume (#939; amends ADR 0008). Two kinds were still missed, and every resume of such a run
   failed with `Replay skipped`: work that the item ran through a `ctx.within` view bound outside the

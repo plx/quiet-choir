@@ -274,7 +274,8 @@ An agent or a command may check out a branch in the handle. The reset detaches `
 branch stays where that effect left it, and the next effect starts at the handle's snapshot and not
 on the branch. A submodule goes back to the commit that the snapshot records. If the submodule does
 not have that commit, the run stops with a configuration error: delete the directory that it names
-and resume.
+and resume. The runtime never goes through a link into a submodule of your main checkout, so work in
+progress there is safe when an effect, the hook or `worktrees.setup` links its directory.
 
 Local `StepContext.cwd` is the mapped execution directory; the handle's `path` is the repository
 root. Write through managed effects, not body code using `handle.path`: body code reruns and

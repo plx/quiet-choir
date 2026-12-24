@@ -508,3 +508,11 @@ another commit than the snapshot records. Only a merge with an explicit target m
 A submodule can lack the recorded commit, for example after a shallow update. That is a
 configuration failure, because no retry helps and it says nothing about the step. The runtime does
 not make the checkout again by itself, because that would lose the ignored files of earlier effects.
+
+A checkout can lead to a submodule of the user's main checkout, through a link in the place of a
+directory or through a `.git` file. `worktrees.setup` and the hook are the usual authors of such a
+link. The runtime puts back only a submodule whose own checkout is inside this one. A link stays or
+goes as Git's own reset decides, and nothing is written behind it. A `.git` file that leads to a
+repository at another commit is the configuration failure above. Every reset passes
+`--no-recurse-submodules`, because `submodule.recurse` in the user's configuration makes Git follow
+such a link, and fail in a new checkout whose submodules are empty.
