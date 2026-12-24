@@ -63,6 +63,7 @@ import {
   recordShapeSchemas,
   SUPPORTED_SCHEMA_REVISION,
 } from '../src/workflow/runtime/record.js';
+import { it as tracked } from './setup/state-dir.js';
 
 // sha256 of JSON.stringify(sorted keys) for each released revision. A past revision is never
 // edited in place: a new persisted field adds a revision and bumps SUPPORTED_SCHEMA_REVISION. A
@@ -135,6 +136,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '33': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 34 (#773) added the top-level configuration, the settings of new checkouts by layer.
   '34': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
+  // Revision 35 (#939) changed only the nested shapes of steps, maps and children, so it repeats 34.
+  '35': '9d1760ac115e2e2570c41047f1259310fd3187ed2dc48b010f72bcc73ff83b71',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -228,6 +231,8 @@ const checkoutWithoutHooksReadDigest =
 const networkRolesReadDigest = '4913a4d0f9d32c661d1791901ef66d2f32d3b41eb8d57f9c1495f3f5649a1902';
 // digest(readRun(...)) of the installed typed-answers fixture, computed on unmodified base 02f8fbb.
 const typedAnswersReadDigest = '15cb3f2f503eb8a68957d48bc0d849cc0a387ac80ac62011f7b3ffd226d58baf';
+// digest(readRun(...)) of the installed cancelled-item fixture, computed on unmodified base 855379f.
+const cancelledItemReadDigest = '5b96816ee0975ae55ad34151b8a205929037fcc243ae7a160cfe0fef315d8613';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -323,6 +328,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
     zod: '4.6.7',
     run: '24e75cda75232e002e9a8b0e46e7e06bf6ea80b057b03234bfd89cd168f87e91',
     steps: 'e4a6b8fa3539521ae176eecfa4a0c2cee76986ad25bdf6b2012a99f02ece69c5',
+  },
+  '35': {
+    zod: '4.6.7',
+    run: '9a94c63d9655d0fb342d9e2282c8cfeadff40356f959494927fd430f0046b9fb',
+    steps: '1564414c985f8b847f5f8279e8ae3a484b1b72f250f7f927e4104a675ea9095a',
   },
 };
 const FIRST_SHAPE_PIN = 17;
@@ -1992,7 +2002,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(34);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(35);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -4774,5 +4784,87 @@ describe('records of failed sessions before the limit per step (#23)', () => {
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
     await edit('interruption', 0);
     await expect(readRun({ stateDir, runId })).rejects.toThrow();
+  });
+});
+
+describe('records of an interrupted map item before launch items (#939)', () => {
+  const runId = 'cancelled-item';
+  async function install(directory: string): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/cancelled-item-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(directory, runId));
+    await writeFile(join(directory, runId, 'run.json'), fixture);
+    await writeFile(join(directory, runId, 'journal.jsonl'), '');
+  }
+  const child = defineWorkflow({
+    name: 'child',
+    version: '1',
+    input: z.null(),
+    output: z.null(),
+    async run(ctx) {
+      await ctx.now('leaf');
+      return null;
+    },
+  });
+  // The definition that wrote the fixture, whose item 0 waited there. Its item 1 did the recorded
+  // work, and then the run was interrupted. The internal mapperVersion stands for the mapper source.
+  const definition = defineWorkflow({
+    name: 'schema-revision',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    children: [child],
+    run: (ctx) =>
+      ctx.map(
+        'x',
+        [0, 1],
+        {
+          concurrency: 1,
+          onError: 'return',
+          cancelSiblings: true,
+          mapperVersion: '1',
+        },
+        () => Promise.reject(new Error('item failed')),
+      ),
+  });
+
+  tracked('read exactly as on main', async ({ stateDir }) => {
+    await install(stateDir);
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(32);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(cancelledItemReadDigest);
+  });
+
+  tracked('find the work of a cancelled item by its IDs and steps', async ({ stateDir, runs }) => {
+    await install(stateDir);
+    const frame = 'child:b881189e85f867e3f186ba6c66332e6441e785d491216ce0882af8094c4c807c';
+    const run = await runs.run(definition, { ...options, stateDir, runId, resume: true });
+    expect(run.status).toBe('completed');
+    expect(run.maps?.['x']?.items[1]).toMatchObject({
+      outcome: { ok: false, error: { kind: 'cancelled', attempts: 1 } },
+      steps: [`${frame}/leaf`, 'x/1/first', 'x/1/inner/0/deep', 'x/1/kid/leaf'],
+      maps: ['x/1/inner'],
+      children: [frame, 'x/1/kid'],
+    });
+    expect(run.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+
+  tracked('refuse launch items that are no item prefixes', async ({ stateDir }) => {
+    for (const area of ['steps', 'maps', 'children'] as const)
+      for (const launchItems of [['x/1'], [1], 'x/1/']) {
+        await rm(join(stateDir, runId), { recursive: true, force: true });
+        await install(stateDir);
+        const path = join(stateDir, runId, 'run.json');
+        const raw = JSON.parse(await readFile(path, 'utf8')) as Record<
+          typeof area,
+          Record<string, object>
+        >;
+        Object.assign(Object.values(raw[area])[0] ?? {}, { launchItems });
+        await writeFile(path, JSON.stringify(raw));
+        await expect(readRun({ stateDir, runId }), area).rejects.toThrow();
+      }
   });
 });

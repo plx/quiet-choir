@@ -43,6 +43,7 @@ import {
   pullState,
   rerunConfirmed,
   rerunSelection,
+  retryCanHelp,
   runsListResponseSchema,
   uniqueRuns,
   type WorkflowRunRow,
@@ -59,6 +60,7 @@ import {
   type FakeCall,
   type RehearsedCommands,
 } from './github-fake.js';
+import { it as tracked } from './setup/state-dir.js';
 
 // ---------------------------------------------------------------------------------------------
 // The fake gh (test/bin/fake-gh-writes.mjs) with pull requests and workflow runs.
@@ -106,6 +108,8 @@ interface FakeState {
   readonly mergeError?: { readonly message: string; readonly status?: string } | null;
   readonly mergeLag?: number;
   readonly mergeBeforeClose?: boolean;
+  readonly closeIgnored?: boolean;
+  readonly stackLag?: number;
   readonly asyncMergeError?: { readonly message: string; readonly status: string } | null;
   readonly asyncResult?: { readonly status: string; readonly details: object };
   readonly pushAfterAsync?: string;
@@ -862,6 +866,164 @@ describe('pr.merge', { timeout: 30_000 }, () => {
       );
       for (const arg of call.argv) expect(arg).not.toMatch(/--auto|auto-merge|queue/iu);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The retry recommended for writes (#935)
+
+describe('the recommended retry', { timeout: 30_000 }, () => {
+  /** The policy that `GithubWritePolicy` and docs/github.md recommend. */
+  const recommended = { retry: { maxAttempts: 3, on: ['process', 'timeout'] } } as const;
+  const sleep = (): Promise<void> => Promise.resolve();
+  const merge = (gh: GithubWriteOps, policy: GithubWritePolicy): Promise<unknown> =>
+    gh.pr.merge('write', { number: 9, sha: HEAD }, policy);
+
+  interface Unsettled {
+    readonly seed: Partial<FakeState>;
+    readonly op?: (gh: GithubWriteOps, policy: GithubWritePolicy) => Promise<unknown>;
+    readonly kind: 'process' | 'timeout';
+    readonly error: string;
+    readonly output: object;
+    /** Repeat the asynchronous merge's own `pending` answer for all polls of one attempt. */
+    readonly pendingPolls?: number;
+  }
+  const stacked = pull(9, { stacked: true });
+  const cases: Readonly<Record<string, Unsettled>> = {
+    'a merge that is not reported yet': {
+      seed: { pulls: pull(9), mergeLag: CONFIRM_ATTEMPTS },
+      kind: 'timeout',
+      error:
+        'github pr.merge write: GitHub merged #9 but it did not report merged after 20 reads; a retry finds the merge.',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: false },
+    },
+    'an asynchronous merge that is not reported yet': {
+      seed: { pulls: stacked, mergeLag: CONFIRM_ATTEMPTS },
+      kind: 'timeout',
+      error:
+        'github pr.merge write: GitHub merged #9 asynchronously but it did not report merged after 20 reads; a retry finds the merge.',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: false },
+    },
+    'an asynchronous merge that is still pending': {
+      seed: { pulls: stacked },
+      pendingPolls: ASYNC_MERGE_POLLS,
+      kind: 'timeout',
+      error:
+        "github pr.merge write: GitHub's asynchronous merge of #9 (async-9) is still pending; a retry finds the merge.",
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: true },
+    },
+    'a stack that is not reported yet': {
+      seed: { pulls: stacked, stackLag: 1 },
+      kind: 'timeout',
+      error:
+        'github pr.merge write: GitHub asked for an asynchronous merge of #9 but reports no stack for it; a retry asks again.',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: true },
+    },
+    'a server error for the asynchronous merge': {
+      seed: { pulls: stacked, asyncMergeError: { message: 'Server Error', status: '502' } },
+      kind: 'process',
+      error:
+        'github pr.merge write: GitHub did not accept the asynchronous merge of #9 (502: Server Error); a retry asks again.',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: true },
+    },
+    'a server error for the merge': {
+      seed: { pulls: pull(9), mergeError: { message: 'Server Error', status: '500' } },
+      kind: 'process',
+      error: 'github pr.merge write: GitHub refused to merge #9 (HTTP 500): Server Error',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: true },
+    },
+    'an error body without a status': {
+      seed: { pulls: pull(9), mergeError: { message: 'Something went wrong' } },
+      kind: 'process',
+      error: 'github pr.merge write: GitHub refused to merge #9: Something went wrong',
+      output: { merged: true, mergeCommit: MERGE_COMMIT_9, acted: true },
+    },
+    'a close that is not reported yet': {
+      seed: { pulls: pull(9), closeIgnored: true },
+      op: (gh, policy) => gh.pr.close('write', { number: 9 }, policy),
+      kind: 'timeout',
+      error:
+        'github pr.close write: GitHub still reports pull request #9 open after the PATCH; a retry reads it again.',
+      output: { number: 9, state: 'closed', acted: true },
+    },
+  };
+
+  tracked.for(Object.keys(cases))('repeats %s', async (name, { stateDir, runs }) => {
+    const entry = cases[name];
+    if (entry === undefined) throw new Error(name);
+    const { runner } = await fake(entry.seed);
+    let pending = entry.pendingPolls ?? 0;
+    let requested: ReturnType<typeof runner.run> | undefined;
+    const run = await runs.run(
+      definition((ctx) => (entry.op ?? merge)(fastWrites(ctx, sleep), recommended)),
+      {
+        cwd: cwd(),
+        stateDir,
+        runId: 'recommended',
+        input: null,
+        processRunner: {
+          run: (request, invocation) => {
+            const command = JSON.stringify(request.command);
+            if (command.includes('/merge-async/') && pending > 0 && requested !== undefined) {
+              pending -= 1;
+              return requested;
+            }
+            const result = runner.run(request, invocation);
+            if (command.includes('/merge-async')) requested = result;
+            return result;
+          },
+        },
+      },
+    );
+    expect(run.output).toMatchObject(entry.output);
+    expect(run.steps['write']?.attemptHistory).toMatchObject([
+      { status: 'failed', errorKind: entry.kind, error: entry.error },
+      { status: 'completed' },
+    ]);
+  });
+
+  const async = 'github pr.merge write: GitHub did not accept the asynchronous merge of #9';
+  tracked.for([
+    [
+      'a merge',
+      { pulls: pull(9), mergeError: { message: 'Forbidden', status: '403' } },
+      'github pr.merge write: GitHub refused to merge #9 (HTTP 403): Forbidden',
+    ],
+    [
+      'an asynchronous merge',
+      { pulls: stacked, asyncMergeError: { message: 'Validation Failed', status: '422' } },
+      `${async} (422: Validation Failed).`,
+    ],
+  ] as const)(
+    'does not repeat %s that GitHub refused for good, but a retry without `on` does',
+    async ([, seed, error], { stateDir, runs }) => {
+      for (const [runId, policy, attempts] of [
+        ['recommended', recommended, 1],
+        ['every-kind', { retry: { maxAttempts: 3 } }, 2],
+      ] as const) {
+        const { runner } = await fake(seed);
+        await runs
+          .run(
+            definition((ctx) => merge(fastWrites(ctx, sleep), policy)),
+            { cwd: cwd(), stateDir, runId, input: null, processRunner: runner },
+          )
+          .catch(() => undefined);
+        const { steps, status } = await readRun({ stateDir, runId });
+        expect(status, runId).toBe(attempts === 1 ? 'failed' : 'completed');
+        expect(steps['write']?.attemptHistory, runId).toHaveLength(attempts);
+        expect(steps['write']?.attemptHistory?.[0], runId).toMatchObject({
+          errorKind: 'unknown',
+          error,
+        });
+      }
+    },
+  );
+
+  it('knows which HTTP statuses a retry can help with', () => {
+    for (const status of [undefined, '', 'queued', 200, '408', 409, '429', 500, '503'])
+      expect(retryCanHelp(status), String(status)).toBe(true);
+    for (const status of [400, '401', '403', 404, '410', 422, '451'])
+      expect(retryCanHelp(status), String(status)).toBe(false);
   });
 });
 

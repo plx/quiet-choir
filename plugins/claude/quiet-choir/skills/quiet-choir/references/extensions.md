@@ -515,9 +515,9 @@ to change, returning `acted: false` or `dismissed: false` otherwise.
 change only the labels that differ (a label already gone is success), and
 `gh.label.ensure(id, { name, color?, description? })` creates a repository label that is missing.
 GitHub has no `If-Match`, so a concurrent change between the read and the write is not detected.
-Bodies go to gh on stdin. Pass `{ retry: { maxAttempts: 3 } }` as the third argument; the writes are
-safe to repeat. A fork re-posts writes its source left unfinished, and a rehearsed `issue.reopen`
-skips. See [GitHub writes](github.md#writes).
+Bodies go to gh on stdin. Pass `{ retry: { maxAttempts: 3, on: ['process', 'timeout'] } }` as the
+third argument; the writes are safe to repeat. A fork re-posts writes its source left unfinished,
+and a rehearsed `issue.reopen` skips. See [GitHub writes](github.md#writes).
 
 Pull request writes use only `gh api`. `gh.pr.create(id, { head, base, title, body, draft? })`
 returns the pull request carrying its marker in any state and base, else an open one for the

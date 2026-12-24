@@ -1848,6 +1848,17 @@ export function mergeFailure(
   return 'unknown';
 }
 
+/**
+ * Whether asking again can change an answer that a write does not settle on: no for a client error
+ * other than 408, 409 and 429. A 403 counts as final although GitHub also uses it for rate limits:
+ * the status alone does not tell the two apart, and a retry after the default delay would not help.
+ * Any other status, and an answer without one, says nothing final. @internal
+ */
+export function retryCanHelp(status: string | number | undefined): boolean {
+  const code = Number(status);
+  return !(code >= 400 && code < 500) || [408, 409, 429].includes(code);
+}
+
 /** Every run once, by ID, across the pages. @internal */
 export function uniqueRuns(
   pages: readonly { readonly workflow_runs: readonly WorkflowRunRow[] }[],

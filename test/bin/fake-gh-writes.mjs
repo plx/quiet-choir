@@ -20,7 +20,8 @@
 // request ID, and the first poll of that request merges (or fails when the head moved since the
 // request). `pushAfterAsync` moves the head to that SHA right after the request, and `asyncResult` is
 // the answer to every poll instead of a merge. A read shows the stack only at the API version that
-// has it.
+// has it, and `stackLag` makes that many of those reads report none. `closeIgnored` makes the next
+// PATCH that closes a pull request leave it open.
 //
 // An issue's `subIssues` counts sub-issues beside the seeded ones, and GitHub's limit of 100 applies
 // to both together (the refusal's text is made up). `fillsAfterRead` fills a parent right after the
@@ -564,7 +565,13 @@ function main() {
       }
       const versioned = args.includes('X-GitHub-Api-Version: 2026-03-10');
       const { stacked = false, stackBase = 'main' } = pull;
-      const stack = stacked && stackBase !== null ? { number: 1, base: { ref: stackBase } } : null;
+      const lagging = versioned && state.stackLag > 0;
+      if (lagging) {
+        state.stackLag -= 1;
+        save();
+      }
+      const stack =
+        stacked && stackBase !== null && !lagging ? { number: 1, base: { ref: stackBase } } : null;
       reply({ ...pullView(pull), ...(versioned ? { stack } : {}) });
     }
     if (method === 'PATCH') {
@@ -574,7 +581,8 @@ function main() {
         Object.assign(pull, { merged: true, state: 'closed' });
         state.mergeBeforeClose = false;
       }
-      if ('state' in body && !pull.merged) pull.state = body.state;
+      if ('state' in body && !pull.merged && !state.closeIgnored) pull.state = body.state;
+      state.closeIgnored = false;
       committed(`PATCH pulls/${match[1]}`, pullView(pull));
     }
   }

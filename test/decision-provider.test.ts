@@ -640,6 +640,55 @@ describe('ctx.decide', () => {
     },
   );
 
+  // The first attempt changes all it was given. Its body shares the state, so that a transport can
+  // add to the state and send the body.
+  tracked(
+    'sends the original request again after a transport changed its own',
+    async ({ stateDir, runs }) => {
+      const state = { items: ['a'] };
+      const received: unknown[] = [];
+      const provider = defineDecisionProvider({
+        name: 'changes',
+        revision: 1,
+        capabilities: allCapabilities,
+        transport: () => (request: DecisionTransportRequest) => {
+          received.push(structuredClone(request));
+          const own = request as unknown as {
+            state: typeof state;
+            questions: Record<string, object>;
+            body: { state: typeof state };
+          };
+          own.state.items.push('T');
+          expect(own.body.state.items).toEqual(['a', 'T']);
+          Object.assign(own.questions['refund'] ?? {}, { type: 'score', levels: ['x', 'y'] });
+          Object.assign(own.body, { extra: true });
+          return received.length === 1
+            ? Promise.reject(new Error('try again'))
+            : Promise.resolve({ body: noulBody() });
+        },
+      });
+      const run = await runs.run(
+        workflow([provider], (ctx) =>
+          ctx.decide('ask', {
+            state,
+            questions: { refund },
+            retry: { maxAttempts: 2, delayMs: 0 },
+          }),
+        ),
+        options({ stateDir }),
+      );
+      const first = {
+        model: null,
+        state,
+        questions: { refund },
+        body: { state, questions: { refund: { type: 'noul', instructions: 'Refund?' } } },
+      };
+      expect(received).toEqual([first, first]);
+      // The answer is checked against the questions of the call.
+      expect(run.output).toEqual({ refund: { noul: 0.4 } });
+    },
+  );
+
   it('strips a confidence a server sends for a noul answer', async () => {
     server.script({
       status: 200,

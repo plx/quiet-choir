@@ -387,9 +387,10 @@ export interface GithubReadPolicy {
  * Execution policy of a write, with the keys of {@link GithubReadPolicy}: `timeoutMs` and
  * `maxOutputBytes` apply to each gh command of the write, and `retry` is the step's retry policy.
  * None of it enters identity. There is no default retry; the reconciled ops are safe to repeat, so
- * a retry such as `{ maxAttempts: 3, on: ['process', 'timeout'] }` is recommended. As for reads, a
- * gh failure that leaves no JSON on stdout is kind `process` and an incomplete collection is kind
- * `schema`.
+ * a retry such as `{ maxAttempts: 3, on: ['process', 'timeout'] }` is recommended. What GitHub has
+ * not finished or does not show yet is kind `timeout`, and a gh failure or an HTTP error is kind
+ * `process`. An HTTP refusal that a write reads itself is kind `unknown` when its status is a 4xx
+ * other than 408, 409 and 429, and an incomplete collection is kind `schema`.
  */
 export type GithubWritePolicy = GithubReadPolicy;
 

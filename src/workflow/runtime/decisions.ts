@@ -280,7 +280,7 @@ export function prepareDecision(
   if (retry !== undefined) retryPolicySchema.parse(retry);
   const state = jsonValue(options['state'], 'Decision state');
   checkDecisionQuestions(options['questions']);
-  // One snapshot is the identity, the request and the schema source of every attempt.
+  // One snapshot is the identity, the schema source and the source of every attempt's request.
   const snapshot = jsonValue(options['questions'], 'Decision questions');
   const questions = snapshot as unknown as DecisionQuestions;
   const declaration = providers.resolve(owner, name);
@@ -327,10 +327,13 @@ export function prepareDecision(
         const transport = providers.transport(declaration);
         const timeout = timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs);
         const requestSignal = timeout === undefined ? signal : AbortSignal.any([signal, timeout]);
+        // The transport may change its request, so each attempt gets its own copy. The body is built
+        // from the copy: its state is the same object as the request's.
+        const sent = structuredClone({ state, questions });
         // A synchronous throw, such as jevCompatible's missing or invalid token, sent no request
         // and reports no usage.
         const pending = transport(
-          { model, state, questions, body: decisionRequestBody(model, state, questions) },
+          { model, ...sent, body: decisionRequestBody(model, sent.state, sent.questions) },
           {
             signal: requestSignal,
             idempotencyKey: declaration.capabilities.idempotencyKey ? idempotencyKey : null,

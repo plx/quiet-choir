@@ -13,7 +13,8 @@ callback's own `AbortError` never becomes `cancelled` item data. Amended by #799
 `'return'` map does not save an item failure of a kind in `throwOn`. Amended by #791 on 2026-12-24:
 a map gets no count of items that must succeed. Amended by #758: an accepted edit to a prompt
 template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item that its map
-cancels claims the work it completed before an interruption.
+cancels claims the work it completed before an interruption. Amended by #939 on 2026-12-24: work
+records which items launched it.
 
 ## Context
 
@@ -286,9 +287,10 @@ still means an item without completed work.
   every resume.
 - **How the work is found.** A step records the map items around it. A map or child frame is found
   by the item's ID prefix, or by a step inside a frame whose long ID was hashed.
-- **Not found.** Two kinds of work have no trace of the item in the record: work that it did through
-  a view bound outside the map (`ctx.within`), and a completed child frame with a hashed ID that
-  recorded no step. They are not claimed, and such a run is still refused.
+- **Not found** (until #939, see the next amendment). Two kinds of work have no trace of the item in
+  the record: work that it did through a view bound outside the map (`ctx.within`), and a completed
+  child frame with a hashed ID that recorded no step. They are not claimed, and such a run is still
+  refused.
 - **Unfinished work** is not claimed. A completed run marks it superseded, as before.
 
 The saved shape does not change. An item that an older build already saved without its steps keeps
@@ -321,3 +323,30 @@ without an answer when `authentication` was not listed, 7 with a floor of one, a
 The design is kept in the closing comment of [#791](https://github.com/plx/quiet-choir/issues/791):
 held failures, the early stop, what a crash and a resume do, and the rules for short lists and
 nested maps.
+
+## Amendment: work records the items that launched it (#939, 2026-12-24)
+
+The #919 amendment left two kinds of work without a trace of their item. A step that the item ran
+through a view bound outside the map records the items around the view, and a map or child frame
+that it ran there has no ID under the item's prefix. A completed child frame with a hashed ID and no
+step has neither. A run with such work was refused on every resume.
+
+A settled map and a child frame now record `launchItems`, the ID prefixes of the map items that the
+call ran in, outermost first. It comes from the scope that also collects what a saved item owns, not
+from the ID. A step records it only when its `mapItems` do not list the same items. A cancelled item
+claims the work whose list names it, so work under its prefix that something else launched is not
+claimed any more.
+
+- **Part of the first save.** The field is saved with the start of the work, so no write is added. A
+  list of owned IDs in the item's journal entry would be rewritten for each step that the item
+  starts.
+- **`mapItems` keeps its meaning.** Fork reuse and the healed check read it to tell which steps are
+  independent, so a step launched through an outside view still counts as outside the map there.
+- **A shared step belongs to the item that launched it.** Items can share a step through an outside
+  view, such as a setup step whose promise the body keeps. Once the item that launched it is saved
+  or cancelled, a later call of that step in a resume is refused with `Duplicate step ID`, as for
+  the work of any saved item. Before this change, such a call still worked after a cancelled item.
+  Run a shared step before the map.
+- **Older records.** Work without the field is found by the #919 rule. A run that was interrupted
+  with one of the two kinds before this change is still refused and needs a fork.
+- **Not identity.** The field is in no fingerprint. It is revision 35 of the record schema.

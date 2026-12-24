@@ -227,7 +227,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         const mapSignal = AbortSignal.any([parentSignal, controller.signal]);
         mapSignal.throwIfAborted();
         // The settled scope flag follows the journal, not cancelSiblings.
-        const mapScope = scopes.create(mapSignal, mode === 'return');
+        const mapScope = scopes.create(mapSignal, { settled: mode === 'return' });
         let journal: MapRecord | undefined;
         if (mode === 'return') {
           if (
@@ -344,6 +344,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
             status: 'running',
             items: data.map(() => ({ status: 'running', outcome: null, steps: [], maps: [] })),
           };
+          journal.launchItems = scopes.items;
           Object.defineProperty(maps, journalId, {
             value: journal,
             enumerable: true,
@@ -407,7 +408,9 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                 if (scopeSignal.aborted) break;
                 const index = next++;
                 if (index >= snapshot.length) return;
-                const itemScope = scopes.create(mapSignal);
+                const itemScope = scopes.create(mapSignal, {
+                  item: itemPaths[index]?.item ?? null,
+                });
                 await scopes.run(itemScope, () =>
                   names.run(itemPaths[index] ?? parentPath, async () => {
                     const item = saved?.items[index];

@@ -128,7 +128,10 @@ export interface DecisionProviderConfiguration {
   readonly defaultModel?: string;
 }
 
-/** One request a transport performs. */
+/**
+ * One request a transport performs. Every attempt gets its own copy, so what a transport changes in
+ * it does not reach a retry.
+ */
 export interface DecisionTransportRequest {
   /** The requested model, or null to let the host choose. */
   readonly model: string | null;

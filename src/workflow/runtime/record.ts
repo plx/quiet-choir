@@ -245,6 +245,26 @@ export function recordTerminalFailure(step: StepRecord, stamp: number): void {
   step.failureHistory = history.slice(-MAX_FAILURE_HISTORY);
 }
 
+/**
+ * Record the map items of a launch on `step`: `mapItems` as the ID prefix of the step gives them, and
+ * the items that made the call as `launchItems` when those are not the same. @internal
+ */
+export function recordItems(
+  step: StepRecord,
+  mapItems: StepMapItem[] | undefined,
+  launchItems: readonly string[],
+): void {
+  if (mapItems === undefined) delete step.mapItems;
+  else step.mapItems = mapItems;
+  const named = mapItems ?? [];
+  if (
+    named.length === launchItems.length &&
+    named.every(({ item }, index) => item === launchItems[index])
+  )
+    delete step.launchItems;
+  else step.launchItems = [...launchItems];
+}
+
 /** Persisted state of one effect. */
 export interface StepRecord {
   /** Owning inline workflow frame, or null/absent for the root. */
@@ -369,6 +389,14 @@ export interface StepRecord {
    */
   mapItems?: StepMapItem[];
   /**
+   * The ID prefixes of the map items that last launched this step, outermost first, such as
+   * `['review/a/']`. A `cancelSiblings` map finds the work of an item by it. Saved only when
+   * `mapItems` does not list the same items: `mapItems` follows the step's ID, so a step launched
+   * through a bound view has the items around the view there, and the items around the call here.
+   * Absent in checkpoints saved before schema revision 35. Not part of step identity.
+   */
+  launchItems?: string[];
+  /**
    * The commands a step's latest settled callback attempt ran through `context.exec`, or those of
    * a wait's terminal poll observation, with their raw process results and only the digests of
    * their environment and stdin. Bounded to 256 commands and 1 MiB of output per attempt, and to
@@ -440,6 +468,11 @@ export interface MapRecord {
    * committed adopts the frame that runs it next; a committed one refuses to run in another frame.
    */
   frame?: string;
+  /**
+   * The ID prefixes of the map items that ran this map last, outermost first; see
+   * `StepRecord.launchItems`. Absent in journals saved before schema revision 35.
+   */
+  launchItems?: string[];
   /** First-use ordering shared with step seq values; absent in journals saved before it existed. */
   seq?: number;
   /** Partially evaluated or completely settled collection. */
@@ -734,6 +767,8 @@ const stepKindSchema = z.enum([
   'merge',
 ]);
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+// Revision 35 (#939): in steps, maps and children.
+const launchItemsSchema = z.array(z.string().min(1).endsWith('/'));
 const innerCommandsSchema = z.object({
   attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   commands: z
@@ -811,6 +846,7 @@ const stepSchema = z
         }),
       )
       .optional(),
+    launchItems: launchItemsSchema.optional(),
     innerCommands: innerCommandsSchema.optional(),
     reusedFrom: reusedStepSchema.optional(),
     fingerprint: z.string(),
@@ -964,6 +1000,7 @@ const recordFieldsSchema = z.object({
           depth: z.number().int().positive(),
           inputDigest: z.string(),
           schemaDigest: z.string(),
+          launchItems: launchItemsSchema.optional(),
           // Revision 3 (#170): a settled frame's mode and terminal outcome.
           onError: z.literal('return').optional(),
           settled: z
@@ -1169,6 +1206,7 @@ const recordFieldsSchema = z.object({
           .optional(),
         // Revision 8 (#240): the inline child frame that ran the map.
         frame: z.string().optional(),
+        launchItems: launchItemsSchema.optional(),
         seq: z.number().int().positive().optional(),
         status: z.enum(['running', 'completed']),
         items: z.array(
@@ -1533,11 +1571,13 @@ export function withProjectInstructions(
  * optional `assumedCostUsd`, `nextLimit` and `errorKind` of `budgetStop`, and the optional `endedBy`
  * and `simulated` of an agent attempt in `steps`.
  * Revision 34 (#773) added the top-level `configuration`, the settings of new checkouts by layer. It
- * also changed nested shapes: `created` and `copied` of a checkout in `worktrees.caches`, and
- * `worktrees.files` and `hooks` of `launch.policy`.
+ * also changed nested shapes: `created`, `copied` and `preparing` of a checkout in
+ * `worktrees.caches`, and `worktrees.files` and `hooks` of `launch.policy`.
+ * Revision 35 (#939) changed only nested shapes: the optional `launchItems` in `steps`, `maps` and
+ * `children`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 34;
+export const SUPPORTED_SCHEMA_REVISION = 35;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

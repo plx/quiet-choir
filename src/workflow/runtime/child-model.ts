@@ -151,6 +151,11 @@ export interface ChildRecord {
   /** Input/output schema identity; descriptions of the workflow itself are excluded. */
   readonly schemaDigest: string;
   /**
+   * The ID prefixes of the map items that called the child, outermost first; see
+   * `StepRecord.launchItems`. Absent in records saved before schema revision 35.
+   */
+  readonly launchItems?: string[];
+  /**
    * Present only for a frame invoked with `onError: 'return'`; frames in the default throw mode omit
    * it, so their records keep their earlier shape.
    */

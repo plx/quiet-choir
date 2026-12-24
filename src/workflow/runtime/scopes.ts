@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 /** Ownership of effects launched by a mapper, including its nested scopes. @internal */
 export interface MapperScope {
   readonly settled: boolean;
+  /** The ID prefix of the map item that this scope runs, such as `review/a/`; null for any other. */
+  readonly item: string | null;
   readonly signal: AbortSignal;
   readonly parents: readonly MapperScope[];
   readonly steps: Set<string>;
@@ -21,10 +23,24 @@ export class ExecutionScopes {
     const current = this.storage.getStore();
     return current === undefined ? [] : [...current.parents, current];
   }
-  public create(signal: AbortSignal, settled = false): MapperScope {
+  /**
+   * The ID prefixes of the map items that the current call runs in, outermost first. The names of a
+   * bound view come from where it was made; this comes from where it is called.
+   */
+  public get items(): string[] {
+    return this.owners.flatMap(({ item }) => (item === null ? [] : [item]));
+  }
+  public create(
+    signal: AbortSignal,
+    {
+      settled = false,
+      item = null,
+    }: { readonly settled?: boolean; readonly item?: string | null } = {},
+  ): MapperScope {
     return {
       signal,
       settled,
+      item,
       parents: this.owners,
       steps: new Set(),
       maps: new Set(),

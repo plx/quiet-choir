@@ -12,7 +12,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
 // The helper-refinements key is a cross-instance contract, not runtime state: a rehearsal skips the marked schemas.
 import { helperRefinements } from '../workflow/runtime/helper-refinements.js';
-import type { ExecOptions, JsonValue, StepContext, WorkflowContext, z } from '../index.js';
+import {
+  ExecError,
+  type ExecOptions,
+  type JsonValue,
+  type StepContext,
+  type WorkflowContext,
+  type z,
+} from '../index.js';
 import {
   choice,
   codeScanningRead,
@@ -107,6 +114,7 @@ import {
   rerunConfirmed,
   rerunFailedResultSchema,
   rerunSelection,
+  retryCanHelp,
   runRefOf,
   runsListArgv,
   runsListResponseSchema,
@@ -490,6 +498,19 @@ function labelList(value: unknown, op: WriteOp): string[] | null {
 const httpStatus = (error: GithubErrorBody): string =>
   error.status === undefined ? '' : ` (HTTP ${String(error.status)})`;
 
+/**
+ * The error for a write that GitHub has not finished or does not show yet. It is a timeout, so the
+ * retry recommended for writes, `on: ['process', 'timeout']`, runs the step again.
+ */
+const notYet = (message: string): Error => new ExecError(message, 'timeout');
+
+/**
+ * The error for an HTTP answer that a write reads itself and does not settle on. That retry repeats
+ * it as it repeats a failed gh, unless {@link retryCanHelp} takes the status as final.
+ */
+const unaccepted = (message: string, status: string | number | undefined): Error =>
+  retryCanHelp(status) ? new ExecError(message, 'process') : new Error(message);
+
 /** `repo` as it enters a write's identity: `HOST/OWNER/REPO` or `OWNER/REPO`. */
 const repoKey = (repo: GithubRepo): string =>
   repo.host === null ? repo.nameWithOwner : `${repo.host}/${repo.nameWithOwner}`;
@@ -818,8 +839,9 @@ export function githubWrites(
           if (!('message' in answer)) changed.push(label);
           // The issue exists, since its labels were just read: someone else removed the label.
           else if (!isMissing(answer))
-            throw new Error(
+            throw unaccepted(
               `github ${op} ${id}: GitHub did not remove ${JSON.stringify(label)} from #${String(number)}${httpStatus(answer)}: ${answer.message}`,
+              answer.status,
             );
         }
       return { number, labels: changed, acted: changed.length > 0 };
@@ -957,8 +979,9 @@ export function githubWrites(
             const found = await gh.json(labelReadArgv(repo, name), labelReadResponseSchema, [0, 1]);
             if ('name' in found) return { name: found.name, created: false };
             if (!isMissing(found))
-              throw new Error(
+              throw unaccepted(
                 `github label.ensure ${id}: GitHub did not say whether ${JSON.stringify(name)} exists${httpStatus(found)}: ${found.message}`,
+                found.status,
               );
             // Someone else creating it since the read makes GitHub answer 422; the attempt fails,
             // and a retry finds the label.
@@ -1132,7 +1155,7 @@ export function githubWrites(
               ),
             );
             if (after === 'open')
-              throw new Error(
+              throw notYet(
                 `github pr.close ${id}: GitHub still reports pull request #${String(number)} open after the PATCH; a retry reads it again.`,
               );
             // Merged between the read and the PATCH, which then changed nothing.
@@ -1212,7 +1235,7 @@ export function githubWrites(
               if (again !== 'put') return settled(stacked, again, null);
               const stackBase = stacked.stack?.base.ref;
               if (stackBase === undefined)
-                throw new Error(
+                throw notYet(
                   `github pr.merge ${id}: GitHub asked for an asynchronous merge of #${String(number)} but reports no stack for it; a retry asks again.`,
                 );
               if (stacked.base.ref !== stackBase)
@@ -1243,13 +1266,13 @@ export function githubWrites(
                     )
                   ).last ?? result;
               if (result.status === 'pending')
-                throw new Error(
+                throw notYet(
                   `github pr.merge ${id}: GitHub's asynchronous merge of #${String(number)} (${String(uuid)}) is still pending; a retry finds the merge.`,
                 );
               if (result.status === 'merged') {
                 const seen = await confirm(read, (pull) => pull.merged, gh.bounds);
                 if (!seen.done || seen.last === undefined)
-                  throw new Error(
+                  throw notYet(
                     `github pr.merge ${id}: GitHub merged #${String(number)} asynchronously but it did not report merged after ${String(gh.bounds.attempts)} reads; a retry finds the merge.`,
                   );
                 if (seen.last.head.sha !== sha) return settled(seen.last, 'merged-elsewhere', null);
@@ -1262,10 +1285,11 @@ export function githubWrites(
               const why =
                 `${String(result.status ?? 'no status')}: ${result.details?.message ?? result.message ?? ''}`.trim();
               // Only GitHub's own verdicts settle the step; an HTTP error or an unknown answer
-              // throws, so the step's retry asks again instead of replaying a refusal.
+              // throws, so a retry or a resume can ask again instead of replaying a refusal.
               if (result.status !== 'failed' && result.status !== 'enqueued')
-                throw new Error(
-                  `github pr.merge ${id}: GitHub did not accept the asynchronous merge of #${String(number)} (${why}); a retry asks again.`,
+                throw unaccepted(
+                  `github pr.merge ${id}: GitHub did not accept the asynchronous merge of #${String(number)} (${why})${retryCanHelp(result.status) ? '; a retry asks again' : ''}.`,
+                  result.status,
                 );
               return {
                 merged: false,
@@ -1280,7 +1304,7 @@ export function githubWrites(
               // open.
               const seen = await confirm(read, (pull) => pull.merged, gh.bounds);
               if (!seen.done)
-                throw new Error(
+                throw notYet(
                   `github pr.merge ${id}: GitHub merged #${String(number)} but it did not report merged after ${String(gh.bounds.attempts)} reads; a retry finds the merge.`,
                 );
               return { merged: true, number, mergeCommit: response.sha, head: sha, acted: true };
@@ -1288,8 +1312,9 @@ export function githubWrites(
             const after = await read();
             const failure = mergeFailure(response, after, sha, base);
             if (failure === 'unknown')
-              throw new Error(
+              throw unaccepted(
                 `github pr.merge ${id}: GitHub refused to merge #${String(number)}${httpStatus(response)}: ${response.message}`,
+                response.status,
               );
             return settled(after, failure, failure === 'merged' ? null : response.message);
           },
