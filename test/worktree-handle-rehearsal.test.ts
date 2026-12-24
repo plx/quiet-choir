@@ -257,6 +257,41 @@ it('keeps the base that an interrupted ctx.worktree recorded', async ({ runs }) 
   expect(dry.events).toEqual([expect.objectContaining({ base, baseSource: 'recorded' })]);
 });
 
+it.for(['a fresh checkout', 'a replayed handle'] as const)(
+  'refuses a command in %s when no execRunner answers it, instead of starting it',
+  async (where, { runs }) => {
+    let stop = true;
+    const definition = workflow(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      if (stop) throw new Error('stop');
+      return ctx.exec(
+        'test',
+        { shell: 'echo dirty >> file.txt' },
+        { worktree: where === 'a replayed handle' ? tree : true, onError: 'return' },
+      );
+    });
+    const stateDir = await interrupted(runs, definition, {});
+    stop = false;
+    const run = vi.fn<ProcessRunner['run']>((request, invocation) => real.run(request, invocation));
+    const failure: unknown = await runs
+      .run(definition, {
+        ...options(),
+        stateDir,
+        resume: true,
+        processRunner: { run },
+        harness: { kind: 'dry-run', invoke: () => Promise.resolve(reply) },
+        allowHarnessChange: true,
+        rehearsal: {},
+      })
+      .catch((error: unknown) => error);
+    expect((failure as Error).message).toContain('Pass a RunOptions.execRunner');
+    expect((failure as Error).cause).toBeInstanceOf(ConfigurationError);
+    const shells = run.mock.calls.filter(([{ command: argv }]) => 'shell' in argv);
+    expect(run).toHaveBeenCalled();
+    expect(shells).toEqual([]);
+  },
+);
+
 it('knows its placeholder handle again when an embedder resumes the rehearsal', async ({
   runs,
 }) => {

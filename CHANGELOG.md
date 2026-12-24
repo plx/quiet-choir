@@ -26,7 +26,8 @@
   checkout of a completed one is removed as soon as its result is saved, so a workflow needs no
   handle for each probe. A dry run plans these commands without a checkout. It refuses a local step
   with a `worktree` unless `--stub-steps` matches it, because the callback would have no directory.
-  The new type is `CommandWorktree`.
+  An embedder's rehearsal refuses a command with a `worktree` when no `RunOptions.execRunner` is
+  given. The new type is `CommandWorktree`.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

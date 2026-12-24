@@ -47,6 +47,7 @@ import { RunWorktrees, type WorktreeLease } from './worktrees.js';
 import { effectiveWorktreePolicy } from './worktree-policy.js';
 import {
   WorktreeRehearsal,
+  unansweredCommandMessage,
   unstubbedStepMessage,
   type RehearsalWorktreeEvent,
 } from './worktree-rehearsal.js';
@@ -488,9 +489,9 @@ export interface RunOptions extends WorkflowCodeOptions {
    * Process integration for every command: durable `ctx.exec` and `ctx.exec.json` (including
    * `guardFile`'s helper commands), a `ctx.step` callback's or poll observer's `context.exec`, and
    * each check of a command poll. Defaults to `processRunner`. Worktree Git never uses it. Under
-   * `rehearsal`, a `live: true` observer or command-poll command uses `processRunner` instead. The
-   * CLI sets it to answer commands from fixture exec rules, and under `--dry-run` to the
-   * rehearsal's synthesizing runner.
+   * `rehearsal`, a `live: true` observer or command-poll command uses `processRunner` instead, and
+   * a command with a `worktree` fails when this is unset. The CLI sets it to answer commands from
+   * fixture exec rules, and under `--dry-run` to the rehearsal's synthesizing runner.
    */
   readonly execRunner?: ProcessRunner;
   /** Wall clock and cancellable timer used by now, waits, and legacy sleeps. */
@@ -2815,8 +2816,10 @@ export async function runWorkflow<
           kind: 'exec',
           schema: outputSchema,
           execution,
-          action: (context) =>
-            executeCommand<T>(
+          action: (context) => {
+            if (isolation !== undefined && options.rehearsal !== undefined && !options.execRunner)
+              throw new ConfigurationError(unansweredCommandMessage(id));
+            return executeCommand<T>(
               options.execRunner ?? options.processRunner,
               processRequest(
                 prepared,
@@ -2830,7 +2833,8 @@ export async function runWorkflow<
               processInvocation(id, context),
               prepared.summary.okExitCodes,
               schema,
-            ) as Promise<T>,
+            ) as Promise<T>;
+          },
           identity,
           phase,
           ...(onError === undefined ? {} : { onError }),

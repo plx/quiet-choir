@@ -192,6 +192,10 @@ const probe = await ctx.step('probe', {
 default `keep` holds a failed attempt's checkout until the run completes. `access` is for agent
 calls only.
 
+Each such command or step also leaves its own ref to the base under `refs/quiet-choir/<run>/`, as an
+agent call does, so a hundred probes of one commit leave a hundred refs. They stay until
+`workflow clean RUN --refs` or `workflow rm RUN --refs`.
+
 ## Runs started in a subdirectory
 
 An isolated call starts in the directory of its checkout that matches the run's directory, and

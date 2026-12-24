@@ -597,8 +597,12 @@ result rule (`json` or `stdout`) gains an optional `truncated`, default false. C
 `ctx.exec` and `ctx.step` now take the fresh checkouts of agent calls (ADR 0022), and a dry run
 plans them in the same placeholder directory, with the same checks of the base and the repository.
 
-- A command needs nothing new, because a rehearsed command never starts. Its report entry names the
-  placeholder as its `cwd`.
+- A command of the CLI's dry run needs nothing new, because the synthesizing `execRunner` answers it
+  and it never starts. Its report entry names the placeholder as its `cwd`. An embedder who passes
+  `rehearsal` without an `execRunner` runs plain commands for real. There, a command with a
+  `worktree` fails as a `ConfigurationError` that names `execRunner`. It would otherwise start in a
+  missing directory, which looks like a failed test, or change the checkout of a real handle that a
+  resume replayed.
 - A local step's callback does run in a rehearsal, and there it would fail, or create files at the
   placeholder path. So a step with a `worktree` must be stubbed. Without a stub it fails as a
   `ConfigurationError`, whose message names `--stub-steps`, before the callback runs. Skipping the

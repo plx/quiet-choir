@@ -1,6 +1,6 @@
 // `worktree: true | { base }` on `ctx.exec`, `ctx.exec.json` and `ctx.step` gives each attempt a fresh
 // checkout and throws its changes away (#772), so a workflow needs no handle per probe (#795).
-import { access, appendFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
 import {
@@ -137,7 +137,26 @@ it('gives a command, a JSON command and a step a fresh checkout and throws their
   expect(worktrees?.handles).toEqual({});
   const { summary } = await inspectRun(options());
   expect(formatRunSummary(summary)).toContain(
-    `Worktree plain: base ${base}, changes thrown away; removed `,
+    `Worktree plain: base ${base}, changes not captured; removed `,
+  );
+});
+
+it('says that a kept checkout of a failed command holds changes that were not captured', async ({
+  runs,
+}) => {
+  await expect(
+    runs.run(
+      workflow((ctx) =>
+        ctx.exec('red', { shell: 'echo more >> file.txt; exit 3' }, { worktree: true }),
+      ),
+      { ...options(), input: null },
+    ),
+  ).rejects.toThrow('Command exited with 3.');
+  const path = (await saved()).steps['red']?.worktree?.path ?? '';
+  expect(await readFile(join(path, 'file.txt'), 'utf8')).toBe('base\nmore\n');
+  const { summary } = await inspectRun(options());
+  expect(formatRunSummary(summary)).toContain(
+    `Worktree red: base ${base}, changes not captured; present ${path}`,
   );
 });
 

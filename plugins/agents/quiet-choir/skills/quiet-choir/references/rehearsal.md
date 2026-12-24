@@ -656,17 +656,19 @@ answer commands, pass your own `ProcessRunner` as `RunOptions.execRunner`, which
 `context.exec` use instead of `processRunner` while worktree Git keeps `processRunner`. A
 `context.exec` request, including a command poll's check, has `nested: true`; under
 `RunOptions.rehearsal` an observer's or command poll's `live: true` command goes to `processRunner`.
-With `RunOptions.rehearsal`, the runtime uses `processRunner` only for read-only Git (the
-`git rev-parse` of synthesized isolation, the ledger and merge target checks) and merge previews,
-and `rehearsal.onWorktree` observes each synthesized checkout, handle and merge.
-`rehearsal.onPollLimit` reports, once per wait, a poll still nonterminal after its five rehearsed
-checks. A `processRunner` that spawns nothing yields placeholder bases. `HarnessRequest.call`
-carries `runId`, `stepId`, cumulative `attempt`, and stable `idempotencyKey: runId/stepId`; it is
-attached inside the effect after fingerprinting. `HarnessRequestInput` is the identity-free input
-accepted by `CliHarness.plan()` and direct adapter calls. Planning image calls requires
-`imageAttachments` containing the already captured bytes; normal runtime/direct execution captures
-them before planning. A plan is JSON data and creates no files or processes. Actual invocation
-materializes only its indexed artifact references, then cleans them up.
+Pass an `execRunner` with `RunOptions.rehearsal` too: without one, commands go to `processRunner`
+and run for real, and a command with a `worktree` fails with a configuration error. With both, the
+runtime otherwise uses `processRunner` only for read-only Git (the `git rev-parse` of synthesized
+isolation, the ledger and merge target checks) and merge previews, and `rehearsal.onWorktree`
+observes each synthesized checkout, handle and merge. `rehearsal.onPollLimit` reports, once per
+wait, a poll still nonterminal after its five rehearsed checks. A `processRunner` that spawns
+nothing yields placeholder bases. `HarnessRequest.call` carries `runId`, `stepId`, cumulative
+`attempt`, and stable `idempotencyKey: runId/stepId`; it is attached inside the effect after
+fingerprinting. `HarnessRequestInput` is the identity-free input accepted by `CliHarness.plan()` and
+direct adapter calls. Planning image calls requires `imageAttachments` containing the already
+captured bytes; normal runtime/direct execution captures them before planning. A plan is JSON data
+and creates no files or processes. Actual invocation materializes only its indexed artifact
+references, then cleans them up.
 
 Native CLI attempts receive `QUIET_CHOIR_RUN_ID`, `QUIET_CHOIR_STEP_ID`, `QUIET_CHOIR_ATTEMPT`, and
 `QUIET_CHOIR_IDEMPOTENCY_KEY` environment variables. These are routing/diagnostic metadata, not

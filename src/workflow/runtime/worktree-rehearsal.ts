@@ -113,6 +113,11 @@ export function unstubbedStepMessage(id: string): string {
   return `Step ${id} runs its callback in a worktree, and dry-run never creates one. Stub the step with --stub-steps, or rehearse it with a fixture harness in a temporary repository, where the callback runs for real.`;
 }
 
+/** The refusal of a command with a `worktree` that a rehearsal would start for real. @internal */
+export function unansweredCommandMessage(id: string): string {
+  return `Command ${id} has a worktree, and dry-run never creates one. Pass a RunOptions.execRunner that answers commands; without it, the command would start for real in a directory that is missing or belongs to a real run.`;
+}
+
 /** The refusal of a merge preview over captured commits without a repository. @internal */
 export const previewNeedsRepositoryMessage =
   'Dry-run needs the Git repository to preview a merge of captured commits or a worktree handle; the workflow cwd is not in a Git working tree, or no process runner resolved it.';
