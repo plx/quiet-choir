@@ -166,9 +166,10 @@
   review thread or an open code-scanning alert comes back as `merged: false`, with `checks`,
   `threads` or `alerts` as the `reason` and what was found. A merge without `guards` does not
   change. The merge-down package now lands with them instead of its own copy of the merge. Its land
-  step has another identity, so an unfinished run must finish on the older build. An answer from
-  GitHub that is no refusal, such as a 403 or a 502, and a PR merged at another head now fail the
-  run, which can be resumed, instead of ending it as `blocked`.
+  step has another identity, so an unfinished run must finish on the older build. Two outcomes there
+  no longer end the run as `blocked`. An answer from GitHub that is no refusal, such as a 403 or a
+  502, fails the run, and a resume tries again. A PR merged at another head fails the run for good,
+  so start a new one if you still need it.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

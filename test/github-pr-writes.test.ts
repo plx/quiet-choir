@@ -1489,6 +1489,15 @@ describe('arguments and requests', () => {
         gh.pr.merge('w', { number: 9, sha: HEAD, guards: { alerts: true, checks: as({}) } }),
       'merge guards required': (gh) =>
         gh.pr.merge('w', { number: 9, sha: HEAD, guards: { checks: { required: [''] } } }),
+      // A variable, as in the land example: the compiler does not refuse the misspelled guard.
+      'merge guards unknown': (gh) => {
+        const guards = { checks: true, thread: true, alerts: true };
+        return gh.pr.merge('w', { number: 9, sha: HEAD, guards });
+      },
+      'merge guards unknown check option': (gh) => {
+        const guards = { checks: { required: ['test'], optional: ['lint'] } };
+        return gh.pr.merge('w', { number: 9, sha: HEAD, guards });
+      },
       'rerun sha': (gh) => gh.checks.rerunFailed('w', { sha: 'main' }),
       'rerun attempt': (gh) => gh.checks.rerunFailed('w', { sha: HEAD, attempt: 0 }),
       'rerun attempts array': (gh) => gh.checks.rerunFailed('w', { sha: HEAD, attempts: as([]) }),

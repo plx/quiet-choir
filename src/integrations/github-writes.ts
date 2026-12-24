@@ -434,11 +434,22 @@ interface MergeGuards extends Readonly<Record<string, JsonValue>> {
   readonly alerts: boolean;
 }
 
-/** Validate the `guards` option of `pr.merge`: null without it, otherwise at least one guard. */
+/** Refuse a key of `value` that is not in `known`: a misspelled guard must not pass as one unasked. */
+function onlyKeys(value: object, known: readonly string[], label: string): void {
+  const unknown = Object.keys(value).filter((key) => !known.includes(key));
+  if (unknown.length)
+    throw new Error(`${label} accepts only ${known.join(', ')}; got ${unknown.join(', ')}.`);
+}
+
+/**
+ * Validate the `guards` option of `pr.merge`: null without it, otherwise at least one guard and no
+ * unknown one.
+ */
 function mergeGuards(value: unknown): MergeGuards | null {
   if (value === undefined) return null;
   const label = 'github pr.merge guards';
   if (value === null || typeof value !== 'object') throw new Error(`${label} must be an object.`);
+  onlyKeys(value, ['checks', 'threads', 'alerts'], label);
   const given = value as Readonly<Record<string, unknown>>;
   const flag = (name: string): boolean => {
     const wanted = given[name];
@@ -452,6 +463,7 @@ function mergeGuards(value: unknown): MergeGuards | null {
     const names: unknown = Reflect.get(checks, 'required');
     if (!Array.isArray(names))
       throw new Error(`${label}.checks.required must be an array of check names.`);
+    onlyKeys(checks, ['required'], `${label}.checks`);
     required = names.map((name) => text(name, `${label}.checks.required name`));
   } else required = flag('checks') ? [] : null;
   const guards = {

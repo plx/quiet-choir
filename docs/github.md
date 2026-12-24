@@ -926,7 +926,8 @@ repository without code scanning. A guard does not wait: a pending check refuses
 that has not run yet has no alerts, so wait with [`waitChecks` and `waitReview`](#waits) first. A
 read that fails fails the attempt, so pass a `retry`. A refusal is a result like any other: to try
 again later, merge under a new ID. An asynchronous merge that an earlier attempt requested is not
-withdrawn when a guard refuses the next attempt.
+withdrawn when a guard refuses the next attempt. A guard with any other name throws before the step
+opens, and so does a `guards` object that asks for nothing.
 
 Any other readiness is the caller's policy. Without `guards`, so are the review threads, the open
 alerts and the checks: read them on the same `sha` before merging. See the
@@ -1092,8 +1093,8 @@ export default defineWorkflow({
 
 When the gate says `land` or `fix-ci`, this step merges at the gated head or reruns the failed runs,
 once per round. The gate already waited for CI and the reviewers on `sha`. Every attempt of the
-merge checks again that the pull request still targets `base`, that no check is red, and that no
-thread or alert has come in since.
+merge checks again that the pull request still targets `base`, that no check is red or pending, and
+that no thread or alert has come in since.
 
 ```ts
 import { defineWorkflow, z } from 'quiet-choir';

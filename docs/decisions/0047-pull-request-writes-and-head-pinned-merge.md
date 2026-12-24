@@ -154,7 +154,8 @@ client's own reads of 0044 and 0045, inside the same step. `merge-down` uses the
 
 - **Three guards, each optional.** They are the ones that `merge-down` had. What makes a pull
   request ready is still the caller's policy, and approvals, labels and drafts are not guards. There
-  is no guard for the base, since `base` is one already.
+  is no guard for the base, since `base` is one already. Any other name throws before the step
+  opens, so a misspelled guard cannot let a merge through.
 - **A refusal is data.** It is `merged: false` with the guard's name as `reason`, what it found and
   a one-line `message`. The first guard that does not hold ends the step. A read that fails throws,
   so a guard that could not be read never lets a merge through.

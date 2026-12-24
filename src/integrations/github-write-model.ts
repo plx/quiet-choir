@@ -1196,7 +1196,10 @@ export type GithubUnansweredThread = Pick<
 
 /** Why a guard of `pr.merge` did not let it merge; `reason` is the guard's name. */
 export type GithubPrMergeGuardRefusal = {
-  /** Not merged, and no merge was requested. */
+  /**
+   * Not merged, and this attempt requested no merge. An asynchronous merge that an earlier attempt
+   * requested is not withdrawn, so GitHub may still merge.
+   */
   readonly merged: false;
   /** Pull request number. */
   readonly number: number;
