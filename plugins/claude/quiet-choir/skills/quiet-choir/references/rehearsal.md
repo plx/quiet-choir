@@ -62,8 +62,8 @@ needs file contents Git has not fetched, such as `git diff`, fetches and stores 
 live command's argv from data you have not checked. A live command always runs for real in a dry
 run: a matching exec rule does not answer it, is not counted for it, and is reported as stale.
 Without `--dry-run`, `live` changes nothing, so an exec rule answers the command as usual. It is not
-part of the step's identity. A step or poll that `--stub-steps` replaces runs no command, live or
-not.
+part of the step's identity. A step or poll that `--stub-steps` or a [`steps` entry](#step-outputs)
+replaces runs no command, live or not.
 
 `std.exec.assertClean` is live by default, so a dry run stops at a changed checkout as the real run
 does. It turns rename detection off, because in a partial clone that makes `git status` fetch file
@@ -408,13 +408,13 @@ naming the step, provider and attempt. It is never retried or settled, even unde
 it is synthesized instead. Under `--dry-run` every decision without an entry is synthesized,
 whatever the file says: the step schema's one-hot defaults pick the first option and the lowest
 level with confidence 1, a noul answer is 0 and the model is null, and a warning notes that a branch
-on the answers can differ from a real run. A `--stub-steps` match on a decision step still wins: the
-step is listed in `stubbedSteps`, not in `decisions`, and its entry is reported stale. Decisions are
-keyed by step, not by harness, so a named `--harness NAME=fixture:FILE` file with `decisions` is
-refused; put them in the global `--harness fixture:FILE`. A fixture run records harness kind
-`fixture`, so a live resume still needs `--allow-harness-change` before it reuses fixture-answered
-decisions. A decision's identity (`decision/2`) is the same whether a fixture or the provider
-answered it.
+on the answers can differ from a real run. A `--stub-steps` match or a
+[`steps` entry](#step-outputs) on a decision step still wins: the step is listed in `stubbedSteps`,
+not in `decisions`, and its entry is reported stale. Decisions are keyed by step, not by harness, so
+a named `--harness NAME=fixture:FILE` file with `decisions` is refused; put them in the global
+`--harness fixture:FILE`. A fixture run records harness kind `fixture`, so a live resume still needs
+`--allow-harness-change` before it reuses fixture-answered decisions. A decision's identity
+(`decision/2`) is the same whether a fixture or the provider answered it.
 
 ## Step outputs
 
@@ -602,10 +602,11 @@ This is a deterministic sampler, not a solver for every schema. Original Zod val
 authoritative. Custom refinements warn because JSON Schema cannot represent their code: a workflow's
 refinements produce one warning listing the affected step IDs (the first ten, then a count), while
 the built-in `quiet-choir/github` completeness checks and the `ctx.decide` answer checks, which
-synthesized answers satisfy, raise none (a decision is synthesized when `--stub-steps` matches it,
-or without an entry under `--dry-run`; see [decision fixtures](#decision-fixtures)); a choice or
-score answer's default is a one-hot distribution on its first option or level, with confidence 1.
-Transforms and non-JSON schema types still fail at their call site.
+synthesized answers satisfy, raise none (a decision is synthesized when `--stub-steps` matches it
+and no `steps` entry does, or without an entry under `--dry-run`; see
+[decision fixtures](#decision-fixtures)); a choice or score answer's default is a one-hot
+distribution on its first option or level, with confidence 1. Transforms and non-JSON schema types
+still fail at their call site.
 
 Successful `--dry-run --json` output is `{kind:"workflow.rehearsal", ok:true, ...report, run}`. The
 report contains:
@@ -646,8 +647,8 @@ report contains:
   attempt, provider, requested model, output source (`fixture` or `synthesized`) and `error` (a
   matched error entry's message, or null).
 - `staleDecisionFixtures`: step IDs of `decisions` entries that answered no attempt, with a warning
-  when any exist. Entries for steps replayed from a checkpoint or stubbed with `--stub-steps` are
-  always stale.
+  when any exist. Entries for steps replayed from a checkpoint or stubbed with `--stub-steps` or a
+  `steps` entry are always stale.
 - `staleStepFixtures`: IDs of `steps` entries that stubbed no step, with a warning when any exist.
 - `harnessCounts` (`providerCounts` retains built-in compatibility counts),
   `nominalClaudeCeilingUsd`, `stubbedSteps`, `skippedSleeps`, and `warnings`.

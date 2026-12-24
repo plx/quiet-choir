@@ -360,7 +360,7 @@ failure, such as a command that could not start, a timeout, a signal or an outpu
 becomes an `exec` rule with `error`: the command rejects with an `ExecError` of that message, of
 `kind` (default `process`), with the exit code, signal, output and `started` in `diagnostics`. Such
 a rule can be written by hand too. File effects, local callbacks, and top-level workflow code still
-run for real unless selected by `--stub-steps`.
+run for real unless `--stub-steps` or a [`steps` entry](rehearsal.md#step-outputs) replaces them.
 
 Commands a callback or observer runs through `context.exec` are rehearsed the same way: synthesized
 or answered by an `exec` rule, and listed in `commands` with `parentStepId` set to the step or wait
