@@ -127,6 +127,32 @@ it('with streams, captures raw writes in order with console lines and restores b
   expect(captured).toBe(false);
 });
 
+it('with streams, calls the callback of a raw write after the write returns', async ({ cli }) => {
+  const events: string[] = [];
+  const written = (label: string, write: (callback: () => void) => boolean) =>
+    new Promise<void>((resolve) => {
+      write(() => {
+        events.push(`${label} done`);
+        resolve();
+      });
+      events.push(`${label} returned`);
+    });
+  // `workflow transcript` waits for its writes like this, so without the callback it never ends.
+  const command: RunnableCommand = {
+    async run() {
+      await written('bytes', (done) => process.stdout.write(Buffer.from('bytes\n'), done));
+      await written('text', (done) => process.stderr.write('text\n', 'utf8', done));
+    },
+  };
+  const output = await cli.run(command, [], { streams: true });
+  expect(output).toMatchObject({
+    error: undefined,
+    stdoutWrites: ['bytes\n'],
+    stderrWrites: ['text\n'],
+  });
+  expect(events).toEqual(['bytes returned', 'bytes done', 'text returned', 'text done']);
+});
+
 it('refuses a second call while one is in flight', async ({ cli }) => {
   const release = deferred();
   const first = cli.run(fake({ stdout: ['first'], before: () => release.promise }));

@@ -72,12 +72,27 @@ function render(message: unknown): string {
   return typeof message === 'string' ? message : inspect(message);
 }
 
-/** Send the chunks written to `stream` into `into` instead, until the spy is restored. */
+type WriteCallback = (error?: Error | null) => void;
+
+/**
+ * Send the chunks written to `stream` into `into` instead, until the spy is restored. Like a real
+ * stream, it calls a write's callback after `write` has returned.
+ */
 function captureWrites(stream: NodeJS.WriteStream, into: string[]) {
-  return vi.spyOn(stream, 'write').mockImplementation((chunk: string | Uint8Array) => {
-    into.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-    return true;
-  });
+  return vi
+    .spyOn(stream, 'write')
+    .mockImplementation(
+      (
+        chunk: string | Uint8Array,
+        encodingOrCallback?: BufferEncoding | WriteCallback,
+        callback?: WriteCallback,
+      ) => {
+        into.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+        const done = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
+        if (done) process.nextTick(done);
+        return true;
+      },
+    );
 }
 
 function createCliCapture(): ManagedCliCapture {
