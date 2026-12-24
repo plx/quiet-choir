@@ -30,7 +30,12 @@ export function issueLines(
     const path = [...prefix, ...issue.path];
     if (issue.issues !== undefined && issue.issues.length > 0)
       return issueLines(issue.issues, path);
-    const message = issue.message.replace(/\s*\n\s*/gu, ' ');
+    // No `\s*\n\s*`: a message can quote an agent's text, and long white space makes that quadratic.
+    const message = issue.message
+      .split('\n')
+      .map((part) => part.trim())
+      .filter((part) => part !== '')
+      .join(' ');
     if (issue.errors === undefined || issue.errors.length === 0) return [line(path, message)];
     const options = issue.errors.map(
       (option, index) => `option ${String(index + 1)}: ${issueLines(option, path).join(', ')}`,

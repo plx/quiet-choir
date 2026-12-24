@@ -159,6 +159,14 @@ describe('stepError', () => {
     ]);
   });
 
+  it('puts a message on one line, in linear time also with long white space', () => {
+    expect(issueLines([{ path: ['a'], message: 'one \n\n  two\r\nthree' }])).toEqual([
+      'a: one two three',
+    ]);
+    const quoted = `"${'\t'.repeat(500_000)}" is not a name`;
+    expect(issueLines([{ path: ['a'], message: quoted }])).toEqual([`a: ${quoted}`]);
+  });
+
   it.each([
     ['an Error', new Error('boom\nsecond line'), 'boom\nsecond line'],
     ['a thrown string', 'plain', 'plain'],
