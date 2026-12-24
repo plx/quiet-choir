@@ -498,10 +498,39 @@ export default defineWorkflow({
 
 // measured: 0.4 s alone, 1.7-3.6 s in local full coverage runs, 5.1 s on the Node 22.13 CI leg
 // (real compiler passes)
-it(
-  'keeps a saved failed checkpoint as a workflow failure when a signal also arrives',
+it.each([
+  [
+    'keeps the failure of a step as a workflow failure',
+    `run: async (ctx) => {
+    try {
+      return await ctx.step('own', { input: null, schema: z.string(), run: () => {
+        throw new Error('application failure');
+      } });
+    } catch (error) {
+      hooks.choirBodyWaiting?.();
+      throw error;
+    }
+  }`,
+    {
+      code: 'workflow.failed',
+      exitCode: 1,
+      details: { errorKind: 'unknown', retryable: false },
+      status: 'failed',
+    },
+  ],
+  [
+    // The body may only have replaced the abort (#956).
+    'takes an error of the body itself for the interruption',
+    `run: (ctx) => new Promise<string>((_, reject) => {
+    ctx.signal.addEventListener('abort', () => { reject(new Error('application failure')); }, { once: true });
+    hooks.choirBodyWaiting?.();
+  })`,
+    { code: 'workflow.interrupted', exitCode: 130, details: null, status: 'cancelled' },
+  ],
+])(
+  '%s when a signal also arrives',
   { timeout: 15_000 },
-  async () => {
+  async (_name, run, { code, exitCode, details, status }) => {
     const root = join(stateDir, 'workflow');
     await mkdir(root);
     await writeFile(join(root, 'package.json'), '{"type":"module"}');
@@ -514,11 +543,7 @@ import { defineWorkflow } from ${JSON.stringify(join(projectRoot, 'src/workflow/
 const hooks = globalThis as unknown as { choirBodyWaiting?: () => void };
 export default defineWorkflow({
   name: 'interrupted-failure', version: '1', input: z.null(), output: z.string(),
-  // Application code that turns the abort into its own ordinary error, outside any effect.
-  run: (ctx) => new Promise<string>((_, reject) => {
-    ctx.signal.addEventListener('abort', () => { reject(new Error('application failure')); }, { once: true });
-    hooks.choirBodyWaiting?.();
-  }),
+  ${run},
 });`,
     );
     const analysis = analyzeTypecheckEntrypoint(file, projectRoot);
@@ -544,14 +569,14 @@ export default defineWorkflow({
       });
       expect(controller.signal.aborted).toBe(true);
       if (result.ok) throw new Error('expected a failure');
-      expect(result.code).toBe('workflow.failed');
-      expect(result.message).toContain('application failure');
+      expect(result.code).toBe(code);
       expect(workflowErrorDocument(result)).toMatchObject({
-        exitCode: 1,
-        error: { code: 'workflow.failed', details: { errorKind: null, retryable: false } },
-        status: 'failed',
-        run: { status: 'failed', error: 'application failure' },
+        exitCode,
+        error: { code, details },
+        status,
+        run: { status },
       });
+      if (status === 'failed') expect(result.message).toContain('application failure');
     } finally {
       delete hooks.choirBodyWaiting;
     }
