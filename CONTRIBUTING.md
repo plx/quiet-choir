@@ -346,8 +346,12 @@ npm run test:durations -- 51477528213  # of these CI runs instead
 ```
 
 The command needs an authenticated `gh`. It reads the per-file times that the shard jobs print, and
-fails if a log lists fewer files than its own summary counts. A file that no run has yet stays out,
-so when you rename or split a slow file, edit its entry by hand until main has run it.
+fails if a log lists fewer files than its own summary counts. It replaces every entry, and leaves
+out a file that none of the runs has.
+
+When you rename or split a slow file, edit its entries by hand. After a split, the median of five
+runs still gives the original file its old time until three of them ran the split. Until then,
+refresh only from CI runs made after the split, by passing their ids.
 
 ## Per-test state directories
 
