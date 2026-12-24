@@ -71,7 +71,7 @@ const Teardown = z.object({ moved: z.boolean(), dirty: z.array(z.string()) });
  * node_modules), so a retried or resumed attempt never reviews what an earlier one left behind;
  * `file` saves the review text; `teardown`, in a finally that also covers a
  * failed setup, notes whether the review moved its worktree and removes it. A failure is returned
- * in `error`, never thrown: the gate proceeds on CI without the review.
+ * in `error`, never thrown: the gate proceeds without the review.
  */
 export async function localCodexReview(
   ctx: WorkflowContext,

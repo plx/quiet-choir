@@ -129,6 +129,8 @@ export default defineWorkflow({
     // The code-scanning reviewer waits for an analysis check, which CI publishes: without CI it
     // would wait out its deadline. The reviewer wait still reads the open threads and alerts.
     const scanner = () => (IGNORE_CI ? CI_IGNORED_REVIEWER : codeqlReviewer());
+    // What gates a head that no Codex review covers.
+    const gatedOn = IGNORE_CI ? 'the local check suite' : 'CI';
     const ciNotConsulted = (sha: string): WaitChecksResult => ({
       status: 'success',
       headRefOid: sha,
@@ -1143,7 +1145,7 @@ export default defineWorkflow({
         (await blockedIf(
           ctx.id('gate', r, 'wait', 'remote-head'),
           [ci0, reviewed0],
-          'CI and reviews',
+          IGNORE_CI ? 'reviews' : 'CI and reviews',
         )) ?? unregisteredRequired(ci0, A.requiredChecks);
       if (early) return blocked('gate', early);
       // Either the local review or CI can outlast the reviewer wait, so threads and alerts can
@@ -1164,7 +1166,7 @@ export default defineWorkflow({
       let ciFailed = ci.status === 'failure';
       let failedChecks = ci.failed.map((f) => f.name);
       if (githubCodex && codexVerdict === 'error')
-        record.notes.push(`Codex review errored in round ${String(r)}; proceeding on CI`);
+        record.notes.push(`Codex review errored in round ${String(r)}; proceeding on ${gatedOn}`);
       // GitHub Codex findings arrive as threads; local ones as a review file triaged separately.
       const codexFindings = githubCodex && codexVerdict === 'findings';
       const localFindings = localReview?.error === null && localReview.findings > 0;
@@ -1298,8 +1300,8 @@ export default defineWorkflow({
       if ((codexFindings || localFindings) && next.changed && !wantCodex)
         record.notes.push(
           major
-            ? `Codex hard cap (${String(A.codexRoundsHardCap)}) reached with a major finding in the last round; its fixes were gated on CI only`
-            : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on CI only`,
+            ? `Codex hard cap (${String(A.codexRoundsHardCap)}) reached with a major finding in the last round; its fixes were gated on ${gatedOn} only`
+            : `Codex round limit reached after round ${String(codexRequests)} (latest findings minor); the last fixes were gated on ${gatedOn} only`,
         );
       const left = record.fixes?.find((f) => f.key === `ci:${String(r)}` && leftToCi(f));
       const moved = checkedHead !== head;

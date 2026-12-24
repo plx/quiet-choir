@@ -22,6 +22,10 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Stop naming CI as the gate in merge-down's notes when the run ignores CI. With `ci: 'ignore'`, a
+  run that reached the limit on Codex rounds still noted that its last fixes were "gated on CI
+  only", and one whose Codex review failed that it was "proceeding on CI". Both notes now name the
+  local check suite.
 - Tell the agent that writes merge-down's issue summary how CI stood at the merge (#712). It was not
   told, and once wrote that CI was still pending on a green pull request. The ledger record has a
   new `gate: { round, head, ci }` for a merged pull request, where `ci` is `success`, `no-checks` or

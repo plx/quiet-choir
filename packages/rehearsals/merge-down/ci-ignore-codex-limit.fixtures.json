@@ -1,0 +1,1120 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "step": "review",
+      "output": {
+        "threads": [],
+        "findings": [],
+        "alignment": {
+          "verdict": "no-issue",
+          "notes": "Adds the widget; no issue of this repository describes it."
+        },
+        "issueDisposition": {
+          "action": "none",
+          "remaining": []
+        },
+        "escalate": false,
+        "escalateReason": "",
+        "summaryNotes": []
+      }
+    },
+    {
+      "step": "codex-triage/1/first",
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "title": "Handle empty input",
+            "verdict": "valid",
+            "disposition": "fix",
+            "severity": "minor",
+            "complexity": "mechanical",
+            "detail": "render throws on an empty list.",
+            "plan": "Return early on an empty list, with a test.",
+            "files": ["src/widget.ts"]
+          }
+        ],
+        "notes": []
+      }
+    },
+    {
+      "step": "fix/1/implement",
+      "output": {
+        "items": [
+          {
+            "key": "finding:cx1-F1",
+            "status": "fixed",
+            "commit": "abc1234",
+            "summary": "render returns early on an empty list, with a test."
+          }
+        ],
+        "head": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+        "notes": []
+      }
+    }
+  ],
+  "exec": [
+    {
+      "step": "repo-info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "pr/42",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "title": "Add the widget",
+              "url": "https://github.com/acme/widgets/pull/42",
+              "body": "Adds the widget.\n\nCloses #41.",
+              "state": "OPEN",
+              "isDraft": false,
+              "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "headRefName": "feature/41-widget",
+              "baseRefName": "feature/40-base",
+              "author": {
+                "login": "acme-dev",
+                "__typename": "User"
+              },
+              "closingIssuesReferences": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              },
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": {
+                        "state": "FAILURE",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "parent/42",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "number": 40,
+                    "title": "Add the widget base",
+                    "state": "MERGED",
+                    "isDraft": false,
+                    "headRefName": "feature/40-base",
+                    "baseRefName": "main",
+                    "headRefOid": "40b40b40b40b40b40b40b40b40b40b40b40b40b4",
+                    "url": "https://github.com/acme/widgets/pull/40",
+                    "body": "Closes #40."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "issue-kind/41",
+      "code": 1,
+      "json": {
+        "message": "Not Found",
+        "documentation_url": "https://docs.github.com/rest/issues/issues#get-an-issue",
+        "status": "404"
+      }
+    },
+    {
+      "step": "children/42",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "open/42",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequests": {
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                },
+                "nodes": [
+                  {
+                    "number": 42,
+                    "title": "Add the widget",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "headRefName": "feature/41-widget",
+                    "baseRefName": "feature/40-base",
+                    "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                    "url": "https://github.com/acme/widgets/pull/42",
+                    "body": "Closes #41."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "threads/42/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "alerts/42/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "head-repo/42",
+      "json": {
+        "repo": "acme/widgets"
+      }
+    },
+    {
+      "step": "**",
+      "argvPrefix": ["git", "symbolic-ref"],
+      "stdout": "refs/heads/merge-down/package/pr-42\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "fetch"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "worktree", "add"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rebase", "--abort"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: No rebase in progress?\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "merge", "--abort"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: There is no merge to abort (MERGE_HEAD missing).\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "reset"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "clean"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "--verify", "--quiet", "refs/merge-down/fork-point/42"],
+      "stdout": "40b40b40b40b40b40b40b40b40b40b40b40b40b4\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "checkout"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "origin/main"],
+      "stdout": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "merge-base", "--is-ancestor"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "rev-parse", "--path-format=absolute"],
+      "stdout": "/nonexistent/rebase-state\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "diff", "--stat=120"],
+      "stdout": " src/widget.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)\n"
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "diff"],
+      "stdout": ""
+    },
+    {
+      "step": "sync",
+      "argvPrefix": ["git", "log"],
+      "stdout": "abc0001 Add the widget\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "status", "--porcelain"],
+      "stdout": ""
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nf00dcafe\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["npm", "ci"],
+      "stdout": "added 300 packages\n"
+    },
+    {
+      "step": "check/check-0",
+      "argvPrefix": ["bash", "-c"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "remove"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a working tree\n"
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "prune"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "add"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nb0bacafe\n"
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["npm", "ci"],
+      "stdout": "added 300 packages\n"
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/review",
+      "argvPrefix": ["sh", "-c"],
+      "stdout": "I reviewed the change and found no issues.\n"
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "status"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "worktree", "remove"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r0/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "worktree", "prune"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "remove"],
+      "code": 128,
+      "stdout": "",
+      "stderr": "fatal: not a working tree\n"
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "prune"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "worktree", "add"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nb0bacafe\n"
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/setup",
+      "argvPrefix": ["npm", "ci"],
+      "stdout": "added 300 packages\n"
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/review",
+      "argvPrefix": ["sh", "-c"],
+      "stdout": "- [P2] Handle empty input (src/widget.ts:10): `render` throws on an empty list.\n"
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "status"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "worktree", "remove"],
+      "stdout": ""
+    },
+    {
+      "step": "codex/r1/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567/gpt-6-astra/default/teardown",
+      "argvPrefix": ["git", "worktree", "prune"],
+      "stdout": ""
+    },
+    {
+      "step": "gate/1/retarget",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/pulls/42"],
+      "json": {
+        "number": 42,
+        "html_url": "https://github.com/acme/widgets/pull/42",
+        "node_id": "PR_kwDOexample",
+        "state": "open",
+        "merged": false,
+        "merge_commit_sha": null,
+        "title": "Add the widget",
+        "body": "Adds the widget.\n\nCloses #41.",
+        "head": {
+          "ref": "feature/41-widget",
+          "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+        },
+        "base": {
+          "ref": "feature/40-base"
+        }
+      }
+    },
+    {
+      "step": "gate/1/retarget",
+      "argvPrefix": ["gh", "api", "-X", "PATCH", "repos/acme/widgets/pulls/42", "--input", "-"],
+      "json": {
+        "number": 42
+      }
+    },
+    {
+      "step": "gate/1/push",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\n"
+    },
+    {
+      "step": "gate/1/push",
+      "argvPrefix": ["git", "ls-remote"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\trefs/heads/feature/41-widget\n"
+    },
+    {
+      "step": "gate/1/visible",
+      "json": {
+        "sha": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+      }
+    },
+    {
+      "step": "gate/1/wait/review",
+      "op": "pr.head",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": {
+                        "state": "FAILURE",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/wait/review",
+      "op": "pr.reviewThreads",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "gate/1/wait/review",
+      "op": "repo.info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/wait/review",
+      "op": "codeScanning.alerts",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "gate/1/refresh/review",
+      "op": "pr.head",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                      "statusCheckRollup": {
+                        "state": "FAILURE",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/refresh/review",
+      "op": "pr.reviewThreads",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "gate/1/refresh/review",
+      "op": "repo.info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/1/refresh/review",
+      "op": "codeScanning.alerts",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "fix/1/verify",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789\n"
+    },
+    {
+      "step": "fix/1/verify",
+      "argvPrefix": ["git", "rev-parse", "--verify"],
+      "stdout": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789\n"
+    },
+    {
+      "step": "fix/1/verify",
+      "argvPrefix": ["git", "merge-base", "--is-ancestor"],
+      "stdout": ""
+    },
+    {
+      "step": "check/fix-1",
+      "argvPrefix": ["git", "status", "--porcelain"],
+      "stdout": ""
+    },
+    {
+      "step": "check/fix-1",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789\n"
+    },
+    {
+      "step": "check/fix-1",
+      "argvPrefix": ["git", "hash-object", "package.json", "package-lock.json"],
+      "stdout": "5eedcafe\nf00dcafe\n"
+    },
+    {
+      "step": "check/fix-1",
+      "argvPrefix": ["bash", "-c"],
+      "stdout": ""
+    },
+    {
+      "step": "gate/*/push",
+      "argvPrefix": ["git", "merge-base", "--is-ancestor"],
+      "stdout": ""
+    },
+    {
+      "step": "gate/2/push",
+      "argvPrefix": ["git", "push"],
+      "stdout": ""
+    },
+    {
+      "step": "gate/2/push",
+      "argvPrefix": ["git", "rev-parse", "HEAD"],
+      "stdout": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789\n"
+    },
+    {
+      "step": "gate/2/push",
+      "argvPrefix": ["git", "ls-remote"],
+      "stdout": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\trefs/heads/feature/41-widget\n"
+    },
+    {
+      "step": "gate/2/visible",
+      "json": {
+        "sha": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789"
+      }
+    },
+    {
+      "step": "gate/2/wait/review",
+      "op": "pr.head",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+                      "statusCheckRollup": {
+                        "state": "FAILURE",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/2/wait/review",
+      "op": "pr.reviewThreads",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "gate/2/wait/review",
+      "op": "repo.info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/2/wait/review",
+      "op": "codeScanning.alerts",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "gate/2/refresh/review",
+      "op": "pr.head",
+      "json": {
+        "data": {
+          "repository": {
+            "pullRequest": {
+              "number": 42,
+              "state": "OPEN",
+              "headRefOid": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+              "commits": {
+                "nodes": [
+                  {
+                    "commit": {
+                      "oid": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+                      "statusCheckRollup": {
+                        "state": "FAILURE",
+                        "contexts": {
+                          "pageInfo": {
+                            "hasNextPage": false
+                          },
+                          "nodes": [
+                            {
+                              "__typename": "CheckRun",
+                              "name": "Quality and package",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "test (22)",
+                              "status": "COMPLETED",
+                              "conclusion": "FAILURE",
+                              "detailsUrl": "https://github.com/acme/widgets/actions/runs/555",
+                              "checkSuite": {
+                                "workflowRun": {
+                                  "databaseId": 555
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/2/refresh/review",
+      "op": "pr.reviewThreads",
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "gate/2/refresh/review",
+      "op": "repo.info",
+      "json": {
+        "data": {
+          "viewer": {
+            "login": "merge-bot"
+          },
+          "repository": {
+            "nameWithOwner": "acme/widgets",
+            "isPrivate": false,
+            "viewerPermission": "ADMIN",
+            "defaultBranchRef": {
+              "name": "main"
+            }
+          }
+        }
+      }
+    },
+    {
+      "step": "gate/2/refresh/review",
+      "op": "codeScanning.alerts",
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "land/merge/1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "argvPrefix": ["gh", "api", "graphql", "--paginate"],
+      "json": [
+        {
+          "data": {
+            "repository": {
+              "pullRequest": {
+                "reviewThreads": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  },
+                  "nodes": []
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "step": "land/merge/1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "argvPrefix": ["gh", "api", "--paginate"],
+      "code": 1,
+      "json": {
+        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
+        "status": "403"
+      }
+    },
+    {
+      "step": "land/merge/1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/pulls/42"],
+      "call": 1,
+      "json": {
+        "number": 42,
+        "html_url": "https://github.com/acme/widgets/pull/42",
+        "node_id": "PR_kwDOexample",
+        "state": "open",
+        "merged": false,
+        "merge_commit_sha": null,
+        "title": "Add the widget",
+        "body": "Adds the widget.\n\nCloses #41.",
+        "head": {
+          "ref": "feature/41-widget",
+          "sha": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789"
+        },
+        "base": {
+          "ref": "main"
+        }
+      }
+    },
+    {
+      "step": "land/merge/1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "argvPrefix": [
+        "gh",
+        "api",
+        "-X",
+        "PUT",
+        "repos/acme/widgets/pulls/42/merge",
+        "-f",
+        "merge_method=squash",
+        "-f",
+        "sha=1b2c3d4e5f60718293a4b5c6d7e8f90123456789"
+      ],
+      "json": {
+        "sha": "9e8d7c6b5a49382716051f2e3d4c5b6a79881726",
+        "merged": true,
+        "message": "Pull Request successfully merged"
+      }
+    },
+    {
+      "step": "land/merge/1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "argvPrefix": ["gh", "api", "repos/acme/widgets/pulls/42"],
+      "call": 2,
+      "json": {
+        "number": 42,
+        "html_url": "https://github.com/acme/widgets/pull/42",
+        "node_id": "PR_kwDOexample",
+        "state": "closed",
+        "merged": true,
+        "merge_commit_sha": "9e8d7c6b5a49382716051f2e3d4c5b6a79881726",
+        "title": "Add the widget",
+        "body": "Adds the widget.\n\nCloses #41.",
+        "head": {
+          "ref": "feature/41-widget",
+          "sha": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789"
+        },
+        "base": {
+          "ref": "main"
+        }
+      }
+    }
+  ],
+  "unmatched": "error",
+  "commands": "fixture"
+}

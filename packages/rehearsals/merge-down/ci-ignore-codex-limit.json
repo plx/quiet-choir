@@ -1,0 +1,32 @@
+{
+  "input": {
+    "pr": 42,
+    "repo": "acme/widgets",
+    "parentEpic": 7,
+    "ci": "ignore",
+    "codex": "always",
+    "maxCodexRounds": 1
+  },
+  "expect": {
+    "status": "merged",
+    "rounds": 2,
+    "codexReviewsRequested": 1,
+    "fixes": [
+      {
+        "key": "finding:cx1-F1",
+        "status": "fixed"
+      }
+    ],
+    "gate": {
+      "round": 2,
+      "head": "1b2c3d4e5f60718293a4b5c6d7e8f90123456789",
+      "ci": "not-consulted"
+    },
+    "blocked": null,
+    "notes": [
+      "GitHub CI was not consulted (ci: 'ignore'); the local check suite and the reviewers gated the merge",
+      "retargeted to main with no new head to push, so CI was not re-triggered against the new base",
+      "Codex round limit reached after round 1 (latest findings minor); the last fixes were gated on the local check suite only"
+    ]
+  }
+}
