@@ -484,6 +484,105 @@ it('takes only CLAUDE.local.md from the main checkout around a nested linked wor
   ]);
 });
 
+describe('skills, commands and agent definitions', () => {
+  /** One skill, command and agent definition below `directory`, each named after `name`. */
+  const extensions = (directory: string, name: string): Record<string, string> => ({
+    [`${directory}/skills/${name}/SKILL.md`]: '',
+    [`${directory}/commands/${name}.md`]: '',
+    [`${directory}/agents/${name}.md`]: '',
+  });
+  const recorded = (scope: string, directory: string, name: string): string[] => [
+    `${scope}:skill:${directory}/skills/${name}/SKILL.md`,
+    `${scope}:command:${directory}/commands/${name}.md`,
+    `${scope}:agent-definition:${directory}/agents/${name}.md`,
+  ];
+
+  it('records those of the user, and of the project from the Git root down to cwd', async () => {
+    await files({
+      ...extensions('config', 'user'),
+      ...extensions('above/.claude', 'above'),
+      'above/repo/.git/HEAD': '',
+      ...extensions('above/repo/.claude', 'root'),
+      ...extensions('above/repo/mid/.claude', 'mid'),
+      ...extensions('above/repo/mid/pkg/.claude', 'cwd'),
+      ...extensions('above/repo/mid/pkg/below/.claude', 'below'),
+    });
+    const found = await detect({ cwd: at('above/repo/mid/pkg') });
+    expect(names(found)).toEqual([
+      ...recorded('user', 'config', 'user'),
+      ...recorded('project', 'above/repo/.claude', 'root'),
+      ...recorded('project', 'above/repo/mid/.claude', 'mid'),
+      ...recorded('project', 'above/repo/mid/pkg/.claude', 'cwd'),
+    ]);
+    expect(names(await detect({ cwd: at('above/repo/mid/pkg'), inherit: false }))).toEqual([]);
+  });
+
+  it('records one level of skills, and commands and agents at any level', async () => {
+    await files({
+      'repo/.git/HEAD': '',
+      'repo/.claude/skills/one/SKILL.md': '',
+      'repo/.claude/skills/one/inner/SKILL.md': '',
+      'repo/.claude/skills/SKILL.md': '',
+      'repo/.claude/commands/group/deep/run.md': '',
+      'repo/.claude/commands/notes.txt': '',
+      'repo/.claude/agents/group/deep/helper.md': '',
+      'repo/.claude/agents/notes.txt': '',
+      'far/SKILL.md': '',
+      'far/agent.md': '',
+    });
+    await link('far', 'repo/.claude/skills/two');
+    await link('far/agent.md', 'repo/.claude/agents/linked.md');
+    expect(names(await detect({ cwd: at('repo') }))).toEqual([
+      'project:skill:repo/.claude/skills/one/SKILL.md',
+      'project:skill:repo/.claude/skills/two/SKILL.md',
+      'project:command:repo/.claude/commands/group/deep/run.md',
+      'project:agent-definition:repo/.claude/agents/group/deep/helper.md',
+      'project:agent-definition:repo/.claude/agents/linked.md',
+    ]);
+  });
+
+  it('walks to the filesystem root outside Git, but stops below the home directory', async () => {
+    await files({
+      ...extensions('top/.claude', 'top'),
+      ...extensions('top/home/.claude', 'home'),
+      ...extensions('top/home/mid/.claude', 'mid'),
+      'top/home/mid/dir/file': '',
+    });
+    const cwd = at('top/home/mid/dir');
+    expect(names(await detect({ cwd, home: at('top/home') }))).toEqual(
+      recorded('project', 'top/home/mid/.claude', 'mid'),
+    );
+    // The default configuration directory is HOME/.claude, so its files are the user's.
+    expect(
+      names(await detect({ cwd, home: at('top/home'), configDir: at('top/home/.claude') })),
+    ).toEqual([
+      ...recorded('user', 'top/home/.claude', 'home'),
+      ...recorded('project', 'top/home/mid/.claude', 'mid'),
+    ]);
+    expect(names(await detect({ cwd }))).toEqual([
+      ...recorded('project', 'top/.claude', 'top'),
+      ...recorded('project', 'top/home/.claude', 'home'),
+      ...recorded('project', 'top/home/mid/.claude', 'mid'),
+    ]);
+  });
+
+  it('takes a directory that a linked worktree lacks from the main checkout', async () => {
+    await files({
+      'main/.git/worktrees/tree/commondir': '../..\n',
+      ...extensions('main/.claude', 'main'),
+      ...extensions('main/pkg/.claude', 'main-pkg'),
+      'tree/.git': `gitdir: ${at('main/.git/worktrees/tree')}\n`,
+      'tree/.claude/agents/notes.txt': '',
+      'tree/pkg/.claude/skills/pkg/SKILL.md': '',
+    });
+    expect(names(await detect({ cwd: at('tree/pkg') }))).toEqual([
+      'project:skill:main/.claude/skills/main/SKILL.md',
+      'project:command:main/.claude/commands/main.md',
+      'project:skill:tree/pkg/.claude/skills/pkg/SKILL.md',
+    ]);
+  });
+});
+
 describe('added directories', () => {
   const added = {
     'add/.claude/skills/one/SKILL.md': 'SECRET-SKILL-CANARY',
@@ -493,6 +592,7 @@ describe('added directories', () => {
     'add/.claude/commands/run.md': '',
     'add/.claude/commands/group/sub.md': '',
     'add/.claude/commands/notes.txt': '',
+    'add/.claude/agents/helper.md': '',
     'add/skills/other/SKILL.md': '',
     'add/CLAUDE.md': '@import.md',
     'add/import.md': '',
@@ -504,11 +604,12 @@ describe('added directories', () => {
     'parent/second/.claude/skills/two/SKILL.md': '',
     'work/file': '',
   };
-  const skills = [
+  const extensions = [
     'project:skill:add/.claude/skills/.dot/SKILL.md',
     'project:skill:add/.claude/skills/one/SKILL.md',
     'project:command:add/.claude/commands/group/sub.md',
     'project:command:add/.claude/commands/run.md',
+    'project:agent-definition:add/.claude/agents/helper.md',
     'project:skill:parent/second/.claude/skills/two/SKILL.md',
   ];
   const shared = [
@@ -518,15 +619,15 @@ describe('added directories', () => {
   ];
   const addDirs = ['../add', '../parent/second'];
 
-  it('records skills and commands for an inherit call, resolved against cwd', async () => {
+  it('records skills, commands and agents for an inherit call, resolved against cwd', async () => {
     await files(added);
     await files({ 'far/linked/SKILL.md': '' });
     await link('far/linked', 'add/.claude/skills/zlinked');
     const found = await detect({ cwd: at('work'), addDirs });
     expect(names(found)).toEqual([
-      ...skills.slice(0, 2),
+      ...extensions.slice(0, 2),
       'project:skill:add/.claude/skills/zlinked/SKILL.md',
-      ...skills.slice(2),
+      ...extensions.slice(2),
     ]);
     expect(JSON.stringify(found)).not.toContain('SECRET-SKILL-CANARY');
     expect(names(await detect({ cwd: at('work') }))).toEqual([]);
@@ -535,7 +636,7 @@ describe('added directories', () => {
   it('adds CLAUDE.md and rule files only with the opt-in', async () => {
     await files(added);
     expect(names(await detect({ cwd: at('work'), addDirs, addedClaudeMd: true }))).toEqual([
-      ...skills,
+      ...extensions,
       ...shared,
       'project:claude-md:add/CLAUDE.local.md',
     ]);
@@ -550,17 +651,34 @@ describe('added directories', () => {
 });
 
 describe('limits', () => {
-  it('lists 64 files of each sort and counts the rest', async () => {
-    const rule = (index: number): string =>
-      `repo/.claude/rules/${String(index).padStart(3, '0')}.md`;
-    await files(Object.fromEntries(Array.from({ length: 66 }, (_, index) => [rule(index), ''])));
-    await files({ 'repo/CLAUDE.md': '@notes.md', 'repo/notes.md': '' });
+  it('lists 64 files of each sort per scope and counts the rest', async () => {
+    const many = (count: number, path: (name: string) => string): Record<string, string> =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [path(String(index).padStart(3, '0')), '']),
+      );
+    await files({
+      ...many(66, (name) => `repo/.claude/rules/${name}.md`),
+      ...many(65, (name) => `config/skills/${name}/SKILL.md`),
+      ...many(67, (name) => `config/agents/${name}.md`),
+      'repo/CLAUDE.md': '@notes.md',
+      'repo/notes.md': '',
+      'repo/.claude/skills/own/SKILL.md': '',
+    });
     const found = await detect({ cwd: at('repo') });
-    expect(names(found)).toHaveLength(66);
+    expect(names(found)).toHaveLength(64 * 3 + 3);
     expect(names(found)).toContain('project:claude-md:repo/notes.md');
+    expect(names(found)).toContain('project:skill:repo/.claude/skills/own/SKILL.md');
+    // Only a warning about project files names the cwd, so a run keeps one for the user's files.
+    const user = [
+      'Claude may load 1 more user skill file than the 64 recorded.',
+      'Claude may load 3 more user agent definition files than the 64 recorded.',
+    ];
     expect(found.warnings).toEqual([
-      `Claude may load 2 more rule files for ${at('repo')} than the 64 recorded.`,
+      ...user,
+      `Claude may load 2 more project rule files for ${at('repo')} than the 64 recorded.`,
     ]);
+    await files({ 'other/file': '' });
+    expect((await detect({ cwd: at('other') })).warnings).toEqual(user);
   });
 
   it('stops looking up imports after 1000 paths', async () => {

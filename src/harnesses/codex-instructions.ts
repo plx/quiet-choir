@@ -4,10 +4,10 @@ import type { InstructionSource } from '../harness-kit.js';
 import { Collector, kindOf, maxListed, SkillBudget, userHomeOf } from './instruction-files.js';
 
 /*
- * Discovery rules measured against codex-cli 0.157.1 (2026-10-05) and re-measured on 0.160.0
- * (2026-10-06, which added the skill roots and memories below) with the zero-cost fake-API probe in
- * test/harness-isolation-contract.mjs. Restricted calls pass --ignore-user-config, which skips
- * config.toml, so only Codex's built-in defaults apply:
+ * Discovery rules measured against codex-cli 0.157.1, 0.160.0, 0.165.0, 0.172.0 and 0.180.0
+ * (2026-12-24) with the zero-cost fake-API probe in test/harness-isolation-contract.mjs; all of them
+ * load the same files. Restricted calls pass --ignore-user-config, which skips config.toml, so only
+ * Codex's built-in defaults apply:
  *
  * - User level: CODEX_HOME/AGENTS.override.md if present, otherwise CODEX_HOME/AGENTS.md.
  * - User skills: SKILL.md files under CODEX_HOME/skills and under $HOME/.agents/skills (the child's
@@ -17,6 +17,10 @@ import { Collector, kindOf, maxListed, SkillBudget, userHomeOf } from './instruc
  *   the SKILL.md files under its .agents/skills. With no .git entry, only cwd is read. cwd alone
  *   also contributes the SKILL.md files under its .codex/skills; the same directory at the Git root
  *   or above it is not read.
+ *
+ * Codex lists each skill to the model by name and path, and up to 0.172.0 also by the description in
+ * its SKILL.md; 0.180.0 omits descriptions by default (features.omit_skill_descriptions). The skill
+ * is offered either way, so it is recorded either way.
  *
  * Skill roots are searched down to six directory levels below the root (a skill seven levels down
  * did not load), skipping names that start with a dot; Codex writes its own bundled skills to

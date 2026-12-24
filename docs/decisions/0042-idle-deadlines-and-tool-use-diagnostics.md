@@ -13,6 +13,9 @@
 - Amended by #540: a Codex `tool_search` item is not counted. It only finds a deferred MCP tool, and
   the `mcp_tool_call` that follows is the call. `mcp_tool_call` and `web_search` now have captured
   fixtures, from codex-cli 0.160.0, in `test/fixtures/harness-tools/`.
+- Amended by #882: codex-cli 0.180.0 shows a tool without an item type of its own as a `tool_call`
+  item that names the tool. Such an item counts, unless the tool is `tool_search`. The fixtures are
+  now from 0.180.0 and include such an item.
 
 ## Context
 

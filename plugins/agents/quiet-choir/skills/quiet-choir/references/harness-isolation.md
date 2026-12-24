@@ -36,37 +36,39 @@ worktree snapshotting runs outside the agent and does not require the agent to c
 
 `inherit` is an explicit trust decision. `cwd` selects project `.claude`/`.codex` inputs, and an
 inherit call also loads skills, commands and agent definitions from the `.claude` directory of each
-`addDirs` directory; the run records the skills and commands, as described below. Headless Claude
-skips the workspace trust dialog and can execute project hooks in never-trusted directories. Do not
-point inherited calls at untrusted checkouts. `tools: []` alone does not suppress inherited MCP or
-hooks. Custom providers normally stored in `config.toml` need explicit `config` or an inherited
-role. `harnessProfile` selects a native profile from the same skipped `config.toml`, so restricted
-mode rejects it; select `inherit` or configure the equivalent settings through `config`.
+`addDirs` directory; the run records them, as described below. Headless Claude skips the workspace
+trust dialog and can execute project hooks in never-trusted directories. Do not point inherited
+calls at untrusted checkouts. `tools: []` alone does not suppress inherited MCP or hooks. Custom
+providers normally stored in `config.toml` need explicit `config` or an inherited role.
+`harnessProfile` selects a native profile from the same skipped `config.toml`, so restricted mode
+rejects it; select `inherit` or configure the equivalent settings through `config`.
 
 Codex instruction boundary. Unlike restricted Claude, restricted Codex still loads instruction
 files. `--ignore-user-config` skips `config.toml` and `--ignore-rules` skips execpolicy rules, but
-Codex 0.160.0 still reads the user's `CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`, which replaces
-it unless empty or whitespace-only; blank files contribute nothing), the descriptions of skills
-under `CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md`
-and the skills under `.agents/skills` in each directory from the nearest Git root down to `cwd`
-(only `cwd` when no `.git` entry exists), and the skills under `cwd`'s own `.codex/skills` (not
-those of its parents), as well as managed layers. A skill is a `SKILL.md` file anywhere up to six
-directory levels below a skill root, skipping names that start with a dot, including one nested
-inside another skill's directory. Results can therefore depend on who runs the workflow. The run
-records these files as paths and SHA-256 digests, never contents. User-level files, including
-`$HOME/.agents/skills` (`HOME` from the child environment), are detected once per run invocation and
-recorded under `harnesses.<name>.instructionSources`; the run warns once about them and again if
-they change on resume. Project files are detected once per distinct resolved `cwd`, isolation mode,
-env edits and `addDirs` (including each runtime-owned worktree), before the first live call there,
-and recorded in the run's `projectInstructions` list (at most 128 entries, oldest dropped; the first
-detection for a harness and `cwd` in a run invocation replaces its entry, so a resume refreshes it,
-and later detections there add their files to it). Up to 64 skill files are listed per detection;
-the rest are counted, in the user-level warning or in a run warning for project skills.
-`configuration doctor` names the user-level files. None of it enters step identity or replay. Codex
-memories (`CODEX_HOME/memories/memory_summary.md`) do not load by default; they load only when
-`features.memories` is enabled through explicit `config` or an inherited `config.toml`, so they are
-not detected. That key, like other inherit-mode config keys such as `project_doc_max_bytes`, is not
-modelled.
+Codex 0.180.0 still reads the user's `CODEX_HOME/AGENTS.md` (or `AGENTS.override.md`, which replaces
+it unless empty or whitespace-only; blank files contribute nothing), the skills under
+`CODEX_HOME/skills` and `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and the
+skills under `.agents/skills` in each directory from the nearest Git root down to `cwd` (only `cwd`
+when no `.git` entry exists), and the skills under `cwd`'s own `.codex/skills` (not those of its
+parents), as well as managed layers. A skill is a `SKILL.md` file anywhere up to six directory
+levels below a skill root, skipping names that start with a dot, including one nested inside another
+skill's directory. Codex lists each skill to the model by name and path; the model reads the file
+when it uses the skill. Codex 0.172.0 and older also list its description; 0.180.0 does so only when
+`config` sets `features.omit_skill_descriptions` to `false`. Results can therefore depend on who
+runs the workflow. The run records these files as paths and SHA-256 digests, never contents.
+User-level files, including `$HOME/.agents/skills` (`HOME` from the child environment), are detected
+once per run invocation and recorded under `harnesses.<name>.instructionSources`; the run warns once
+about them and again if they change on resume. Project files are detected once per distinct resolved
+`cwd`, isolation mode, env edits and `addDirs` (including each runtime-owned worktree), before the
+first live call there, and recorded in the run's `projectInstructions` list (at most 128 entries,
+oldest dropped; the first detection for a harness and `cwd` in a run invocation replaces its entry,
+so a resume refreshes it, and later detections there add their files to it). Up to 64 skill files
+are listed per detection; the rest are counted, in the user-level warning or in a run warning for
+project skills. `configuration doctor` names the user-level files. None of it enters step identity
+or replay. Codex memories (`CODEX_HOME/memories/memory_summary.md`) do not load by default; they
+load only when `features.memories` is enabled through explicit `config` or an inherited
+`config.toml`, so they are not detected. That key, like other inherit-mode config keys such as
+`project_doc_max_bytes`, is not modelled.
 
 Codex plugin sync. `codex exec` normally starts a background Git sync of OpenAI's curated plugins:
 it contacts github.com, clones into `CODEX_HOME/.tmp` and outlives the Codex process. Restricted
@@ -82,9 +84,10 @@ records nothing (one opt-in for added directories is below). An `inherit` call l
 own, and the run records them in `projectInstructions` by path and digest, never contents.
 `CliHarness` detects them once per distinct `cwd`, isolation mode, env edits and `addDirs`, before
 the first live call. Inherit is an explicit trust decision, so the run adds no warning for them;
-`configuration doctor` names the first five that an inherit call would load in its `cwd` and counts
-the rest. They stay outside step identity and replay. The rules were measured on Claude 2.1.283 and
-2.1.357:
+`configuration doctor` names the first five `CLAUDE.md`, rule, import and memory files that an
+inherit call would load in its `cwd`, and counts the rest and the skills, commands and agent
+definitions. They stay outside step identity and replay. The rules were measured on Claude 2.1.283
+and 2.1.357:
 
 - **User files** (`scope: 'user'`): `CLAUDE.md` (kind `claude-md`) and every `.md` file below
   `rules/` (kind `rule`) in Claude's configuration directory. That is `CLAUDE_CONFIG_DIR` when set
@@ -105,18 +108,28 @@ the rest. They stay outside step identity and replay. The rules were measured on
 - **Auto-memory** (kind `memory`, scope `user`): `projects/<project>/memory/MEMORY.md` in the
   configuration directory. `<project>` comes from the path of the main checkout, or of `cwd` outside
   Git. The files it names do not load.
-- **Added directories** (`scope: 'project'`): `.claude/skills/<name>/SKILL.md` (kind `skill`) and
-  every `.md` file below `.claude/commands/` (kind `command`) in each `addDirs` directory.
+- **Skills, commands and agent definitions**: `skills/<name>/SKILL.md` (kind `skill`, one level
+  deep) and every `.md` file below `commands/` (kind `command`) and `agents/` (kind
+  `agent-definition`). The user's are in the configuration directory (`scope: 'user'`). The
+  project's (`scope: 'project'`) are in `.claude` of `cwd` and of every directory above it up to the
+  Git root, or outside Git up to the filesystem root, but not of `HOME` or a directory above `HOME`.
+  When the root of a linked worktree has no `.claude/skills`, `.claude/commands` or
+  `.claude/agents`, Claude reads that directory of the main checkout instead. Each `addDirs`
+  directory adds the ones in its own `.claude` (`scope: 'project'`).
 
-At most 64 files each of rules, skills, commands and imports are listed per detection; a run warning
-counts the rest. For these files detection errs toward recording, so it also lists some that Claude
-skips:
+At most 64 files each of rules, skills, commands, agent definitions and imports are listed per scope
+and detection; a run warning counts the rest, and names the `cwd` only for project files. For these
+files detection errs toward recording, so it also lists some that Claude skips:
 
 - a file named by an `@path` in code, in an HTML comment or in other text that Claude does not read
   as an import, because detection does not parse Markdown;
 - a rule whose `paths` value is not clearly a list of patterns;
 - imports of images and other file types that Claude does not read as text, files over 4 MiB, and
   skills with `disable-model-invocation`;
+- skills, commands and agent definitions that the call has no tool for: Claude lists skills and
+  commands only to a call with the `Skill` tool, and agent definitions only to one with the `Task`
+  tool. A prompt that starts with `/name` and the `agent` option load one without the tool;
+- a skill, command or agent definition that another one with the same name hides;
 - `~/.claude` files when `HOME` is above `cwd` and `CLAUDE_CONFIG_DIR` is set elsewhere (2.1.357
   skips them);
 - any `CLAUDE.md`, rule or import when `cwd` is below Claude's own temporary directory
@@ -124,11 +137,11 @@ skips:
 
 Other inputs of an `inherit` call are not detected and can load without a record:
 
-- the user's and the project's own skills and commands;
-- agent definitions of the user, the project and `addDirs` directories, a selected output style, and
-  what enabled plugins add;
-- `CLAUDE.md` and rule files of `addDirs` directories when a settings file turns them on (see
-  below);
+- what only a settings file turns on, because the run reads no Claude settings: the output style
+  that `outputStyle` selects, and `CLAUDE.md` and rule files of `addDirs` directories (see below);
+- `AGENTS.md` and `.claude/AGENTS.md` in `cwd` and the directories above it, which Claude loads when
+  none of these directories has a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`;
+- what enabled plugins add;
 - imports from outside `cwd` that the user approved for the project, and managed policy files;
 - the auto-memory index when the project path is longer than 200 characters or a setting moves it.
 
@@ -136,11 +149,11 @@ The `claudeMdExcludes` setting is not read either, so files that it excludes are
 rule can also be missed when its frontmatter is invalid YAML in an unusual way.
 
 Added directories. Restricted Claude loads no `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`,
-`.claude/rules` file, `.claude/skills` skill or `.claude/commands` command from an `addDirs`
-directory: none reaches the request, and the skill and command are absent from the init listing.
-This holds for static `addDirs` and call-site `addDirs` alike, which are the same `--add-dir`
-argument. The directory only extends the file tools' reach. It is not a trust decision about its
-contents, so the run records nothing for it. Claude's native opt-in
+`.claude/rules` file, `.claude/skills` skill, `.claude/commands` command or `.claude/agents`
+definition from an `addDirs` directory: none reaches the request, and the skill, command and agent
+are absent from the init listing. This holds for static `addDirs` and call-site `addDirs` alike,
+which are the same `--add-dir` argument. The directory only extends the file tools' reach. It is not
+a trust decision about its contents, so the run records nothing for it. Claude's native opt-in
 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` (`1`, `true`, `yes` or `on`) is not blocked, only
 gated: with it, even restricted Claude loads the added directory's `CLAUDE.md`, `.claude/CLAUDE.md`
 and `.claude/rules` files, and an inherit call also its `CLAUDE.local.md`. A host-exported value is
@@ -222,19 +235,19 @@ inherited mode if a CLI rejects the flags.
 
 ## Verified native behavior
 
-Claude 2.1.283, 2.1.290, 2.1.293, 2.1.314, 2.1.335 and 2.1.357 and Codex 0.157.1 and 0.160.0 were
-checked on Linux using fresh homes, dummy credentials, and local fake APIs. The tests verified
-inherited hook suppression, explicit opt-ins, file boundaries, and Codex provider configuration. For
-restricted Codex they also recorded that user and project `AGENTS.md` and user skill descriptions
-reach the request, how `AGENTS.override.md` takes precedence, and that discovery runs from the Git
-root down to `cwd`. With `instructions: 'none'` none of those, and no skill description from any
-root, reached the request, and the real `CODEX_HOME` stayed unchanged; a prompt that names a skill
-as `$skill-name` still loaded its body until `skills.config` disabled the file. On 0.160.0 they
+Claude 2.1.283, 2.1.290, 2.1.293, 2.1.314, 2.1.335 and 2.1.357 and Codex 0.157.1, 0.160.0, 0.165.0,
+0.172.0 and 0.180.0 were checked on Linux using fresh homes, dummy credentials, and local fake APIs.
+The tests verified inherited hook suppression, explicit opt-ins, file boundaries, and Codex provider
+configuration. For restricted Codex they also recorded that user and project `AGENTS.md` and the
+list of user skills reach the request, how `AGENTS.override.md` takes precedence, and that discovery
+runs from the Git root down to `cwd`. With `instructions: 'none'` none of those, and no skill from
+any root, reached the request, and the real `CODEX_HOME` stayed unchanged; a prompt that names a
+skill as `$skill-name` still loaded its body until `skills.config` disabled the file. They also
 recorded the skill roots above and that memories load only with `features.memories`. For Claude they
 confirmed that every file an inherit call loaded in the tested layouts is one the run records, and
-that restricted Claude loads no instruction file, rule, skill or command from an `addDirs`
-directory. Two asserted positive controls keep that from passing vacuously: the native opt-in loads
-the added `CLAUDE.md`, and inherit lists the added skill. Earlier zero-cost invalid-model probes
-support retained Claude subscription authentication; they are not successful inference or fresh
-account-availability checks. Managed policy and future native versions can change the effective
-boundary.
+that restricted Claude loads no instruction file, rule, skill, command or agent definition from an
+`addDirs` directory. Two asserted positive controls keep that from passing vacuously: the native
+opt-in loads the added `CLAUDE.md`, and inherit lists the added skill and agent definition. Earlier
+zero-cost invalid-model probes support retained Claude subscription authentication; they are not
+successful inference or fresh account-availability checks. Managed policy and future native versions
+can change the effective boundary.

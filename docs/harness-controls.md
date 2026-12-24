@@ -159,9 +159,11 @@ too-small deadline turns `'transient'` retries into repeated failures.
 Each attempt's `diagnostics.toolUses` counts tool calls from the parsed stream (not from the lossy
 progress events): Claude assistant `tool_use` blocks by ID, without the `StructuredOutput` tool that
 carries structured output, and distinct Codex `command_execution`, `file_change`, `mcp_tool_call`
-and `web_search` items, counted from the header when the parser skips an oversized line. A Codex
+and `web_search` items, counted from the header when the parser skips an oversized line. Codex
+0.180.0 also shows a `tool_call` item for each tool without an item type of its own, such as
+`view_image`, and that counts too; older versions show nothing for those tools. A Codex
 `tool_search`, which only finds a deferred MCP tool, does not count; the call that follows does. The
-`mcp_tool_call` and `web_search` item shapes are pinned by the captures in
+`mcp_tool_call`, `tool_call` and `web_search` item shapes are pinned by the captures in
 `test/fixtures/harness-tools/`. A skipped oversized Claude assistant line leaves a zero count
 unknown (`null`). When the entry's `expectsToolUse` is true and a completed attempt reports
 `toolUses: 0`, the step records a `no-tool-use` warning, which the completed `agent.finished` event
@@ -186,7 +188,7 @@ quiet-choir configuration doctor --harness codex --codex-home /path/to/.codex --
 The exported `probeHarnessContracts(options)` runs the same checks for CI. It returns five checks
 per requested provider: tested version, exact adapter argv, hidden/plumbing flags, enum drift and
 inherited defaults. `testedHarnessVersions` is the contract-tested range, currently Claude
-2.1.283..2.1.357 and Codex 0.157.1..0.160.0 (minimum and maximum are inclusive and may differ).
+2.1.283..2.1.357 and Codex 0.157.1..0.180.0 (minimum and maximum are inclusive and may differ).
 
 The version check grades what `--version` reports. Inside the range is `PASS`. Outside it but on the
 same major.minor as a bound (an untested patch, such as one above the maximum) is `WARN`. Another
@@ -199,24 +201,30 @@ Exact-argv probes use a nonexistent Claude model (404, zero cost), or for Codex 
 nonexistent model (`quiet-choir-nonexistent-<uuid>`) and an invalid effort. Codex passes when the
 server rejects either one first: a 400 with the supported effort list, or a 400 or 404 naming the
 exact sentinel model with not-found wording (the API error code `model_not_found`, or
-`does not exist` in the message). A Codex signed in with a ChatGPT account is refused in other
-words, `The '<sentinel>' model is not supported when using Codex with a ChatGPT account.`, which
-Codex prints without a status; that sentence passes too, and the check names the sign-in. After a
-model rejection the effort list is unavailable, so the Codex enums check reports `WARN` (enum drift
+`does not exist` in the message). Codex 0.180.0 prints the 404 as the server's sentence without a
+status; only that whole sentence about the sentinel passes. A Codex signed in with a ChatGPT account
+is refused in other words,
+`The '<sentinel>' model is not supported when using Codex with a ChatGPT account.`, which Codex
+prints without a status; that sentence passes too, and the check names the sign-in. After a model
+rejection the effort list is unavailable, so the Codex enums check reports `WARN` (enum drift
 unverified; nothing was spent) and `--strict` fails it. The Codex probe passes
 `features.plugins=false`, as restricted calls do: otherwise `codex exec` starts a background
 curated-plugin git sync (contacting github.com) that outlives the leader in its process group and
 would be reaped with a process warning, which fails the check. Other process warnings still fail it.
-The probes exercise all applicable typed flags through the production argument builder, with
-representative permission/effort choices. Codex's probe layers an empty native profile over
-temporary private copies of user config/auth files, sends the sentinel through the adapter's
-`--model` option (the doctor fails closed if the argv does not carry it), and removes those copies
-afterward. It does not modify user profile files. The inherited-defaults check reads selected native
-or legacy profile defaults separately. Project/managed layers can still change actual defaults; this
-inspection is not an effective-config resolver.
+Three stderr notices are expected and ignored: the deprecation notices of 0.180.0 for the
+`model_reasoning_effort` and `web_search` config keys, which the adapter keeps because 0.160.0 and
+older lack the `--effort` and `--web-search` flags, and the notice that Codex puts no helper
+binaries below the temporary directory, where the probe keeps its private `CODEX_HOME`. The probes
+exercise all applicable typed flags through the production argument builder, with representative
+permission/effort choices. Codex's probe layers an empty native profile over temporary private
+copies of user config/auth files, sends the sentinel through the adapter's `--model` option (the
+doctor fails closed if the argv does not carry it), and removes those copies afterward. It does not
+modify user profile files. The inherited-defaults check reads selected native or legacy profile
+defaults separately. Project/managed layers can still change actual defaults; this inspection is not
+an effective-config resolver.
 
 The exact-argv probe runs whenever the binary answered `--version`, whatever the version grade, and
-is reported independently of it. Authentication, transport, unknown flags, any stderr warning,
+is reported independently of it. Authentication, transport, unknown flags, any other stderr warning,
 nonzero reported tokens/cost, or an unexpected response fail the check. No ordinary agent task is
 used. `zeroInference` means every attempted exact-argv probe proved a pre-inference rejection; a
 probe skipped because the binary never answered `--version` is not a passing check.
@@ -272,10 +280,11 @@ invocation replaces the entry, and later ones add their files to it, deduplicate
 (at most 128 entries, oldest dropped), and adds its warnings to `harnessWarnings`; a rejection
 becomes one warning and never fails the call. `CliHarness` reports Codex project `AGENTS.md` and
 skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`, rule,
-import and auto-memory files it loads and the skills and commands of its `addDirs`. A restricted
-Claude call reports nothing, unless its own environment makes Claude load `CLAUDE.md` files from
-`addDirs`. A source's `kind` is `agents`, `agents-override`, `skill`, `claude-md`, `rule`, `command`
-or `memory`. The adapter's `metadata` reports only user-level Codex files. See
+import and auto-memory files it loads and the skills, commands and agent definitions of the user,
+the project and its `addDirs`. A restricted Claude call reports nothing, unless its own environment
+makes Claude load `CLAUDE.md` files from `addDirs`. A source's `kind` is `agents`,
+`agents-override`, `skill`, `claude-md`, `rule`, `command`, `memory` or `agent-definition`. The
+adapter's `metadata` reports only user-level Codex files. See
 [harness isolation](harness-isolation.md) for the discovery rules and
 [process lifecycle](process-lifecycle.md) for adapter migration and orphan recovery.
 

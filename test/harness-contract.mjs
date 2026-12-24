@@ -25,7 +25,12 @@ const selected = process.argv
 /** Asserts the web-search tool that each `webSearch` mode offers; it has no capture to refresh. */
 const webSearchModes = 'codex-web-search-modes';
 const scenarios = tools
-  ? ['codex-mcp-tool-success', 'codex-web-search-success', webSearchModes]
+  ? [
+      'codex-mcp-tool-success',
+      'codex-tool-call-success',
+      'codex-web-search-success',
+      webSearchModes,
+    ]
   : usage
     ? ['codex-usage-success']
     : [
@@ -127,11 +132,16 @@ function jsonLines(text) {
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line));
 }
-/** The sorted event/item-type pairs a Codex JSONL stream contains. */
+/**
+ * The sorted event/item-type pairs a Codex JSONL stream contains, without `tool_call` items: older
+ * versions in the tested range show none, so `assertToolCapture` checks those that are there.
+ */
 function toolShape(stdout) {
   return [
     ...new Set(
-      jsonLines(stdout).map((entry) => `${entry.type}${entry.item ? `:${entry.item.type}` : ''}`),
+      jsonLines(stdout)
+        .filter((entry) => entry.item?.type !== 'tool_call')
+        .map((entry) => `${entry.type}${entry.item ? `:${entry.item.type}` : ''}`),
     ),
   ].sort();
 }
@@ -140,6 +150,9 @@ async function assertToolCapture(name, result, api) {
   const entries = jsonLines(result.stdout);
   const items = (event, type) =>
     entries.filter((entry) => entry.type === event && entry.item?.type === type);
+  const generic = entries.filter((entry) => entry.item?.type === 'tool_call');
+  const genericShape = generic.map((entry) => `${entry.type} ${entry.item.tool}`);
+  let toolUses = 1;
   if (name === 'codex-mcp-tool-success') {
     const [started, ...moreStarted] = items('item.started', 'mcp_tool_call');
     const [completed, ...moreCompleted] = items('item.completed', 'mcp_tool_call');
@@ -154,9 +167,16 @@ async function assertToolCapture(name, result, api) {
     assert.equal(completed.item.status, 'completed');
     // Also under --refresh, which skips the comparison with the checked-in item types.
     assert(
-      !entries.some((entry) => entry.item?.type?.startsWith('tool_search')),
-      `${name}: the stream now has a tool_search item; check that codexToolItems in src/harnesses/stream.ts should still leave it out`,
+      !entries.some((entry) => entry.item?.type?.startsWith('tool_search')) &&
+        genericShape.every((shape) => shape === 'item.completed tool_search'),
+      `${name}: the tool search has a new item shape; check that isCodexTool in src/harnesses/stream.ts still leaves it out`,
     );
+  } else if (name === 'codex-tool-call-success') {
+    // Codex 0.180.0 shows a tool without an item type of its own; older versions show nothing.
+    if (generic.length) {
+      assert.deepEqual(genericShape, ['item.started view_image', 'item.completed view_image']);
+      assert.equal(generic[0].item.id, generic[1].item.id, `${name}: pair ids differ`);
+    } else toolUses = 0;
   } else {
     const completed = items('item.completed', 'web_search');
     assert.equal(completed.length, 1, `${name}: expected one web_search item.completed`);
@@ -171,7 +191,7 @@ async function assertToolCapture(name, result, api) {
       `${name}: the request did not offer live web search (web_search = "live")`,
     );
   }
-  // The built stream parser must count the capture as exactly one tool use.
+  // The built stream parser must count the capture's one visible tool call.
   const parser = new HarnessStream('codex', false, 16 * 1024 * 1024, {
     signal: new AbortController().signal,
     runId: 'contract',
@@ -181,7 +201,7 @@ async function assertToolCapture(name, result, api) {
   });
   await parser.stdout(Buffer.from(result.stdout));
   await parser.finish();
-  assert.equal(parser.diagnostics('')['toolUses'], 1, `${name}: HarnessStream toolUses`);
+  assert.equal(parser.diagnostics('')['toolUses'], toolUses, `${name}: HarnessStream toolUses`);
 }
 /**
  * Send one restricted call per `webSearch` mode and compare the search tool each request offers. The
@@ -286,6 +306,14 @@ try {
         // Top-level keys must precede the first table. These calls inherit the user configuration,
         // where Codex would sync its curated plugins from github.com; this keeps them on loopback.
         `model_provider = "fixture"\nmodel = "gpt-5.5"\n${name === 'codex-web-search-success' ? 'web_search = "live"\n' : ''}[features]\nplugins = false\n[model_providers.fixture]\nname = "Local contract API"\nbase_url = "${api.url}/v1"\nwire_api = "responses"\nenv_key = "QUIET_CHOIR_FAKE_API_KEY"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 2\n${name === 'codex-mcp-tool-success' ? `[mcp_servers.fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(mcpServerPath)}]\n` : ''}`,
+      );
+    if (name === 'codex-tool-call-success')
+      await writeFile(
+        join(cwd, 'image.png'),
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          'base64',
+        ),
       );
     const structured =
       name.includes('structured') ||

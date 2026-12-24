@@ -22,13 +22,13 @@ message carries further tool calls; an MCP tool (`mcp__server__tool`) has none, 
 names it, and neither has `StructuredOutput` in a structured call, because its input is the result.
 Codex targets are a `command_execution` command (one `bash`/`zsh`/`sh` `-c` or `-lc` wrapper is
 stripped), a `file_change`'s first path with ` (+N more)` for further files, an `mcp_tool_call`'s
-`server/tool`, or a `web_search` query. A target keeps only its first line, with control characters
-and whitespace runs collapsed, and is at most 80 code points: a path keeps its tail after a leading
-`…`, anything else its head before a trailing `…`. An http(s) URL loses its userinfo, query and
-fragment. File contents, edit strings, prompts, MCP arguments and command output are never read, but
-the first 80 characters of a command can appear, so an inline secret there can reach the progress
-line. Progress stays lossy stderr/`onEvent` output and is never journaled. Lines without a usable
-target keep their plain summary.
+`server/tool`, the tool that a `tool_call` item names, or a `web_search` query. A target keeps only
+its first line, with control characters and whitespace runs collapsed, and is at most 80 code
+points: a path keeps its tail after a leading `…`, anything else its head before a trailing `…`. An
+http(s) URL loses its userinfo, query and fragment. File contents, edit strings, prompts, MCP
+arguments and command output are never read, but the first 80 characters of a command can appear, so
+an inline secret there can reach the progress line. Progress stays lossy stderr/`onEvent` output and
+is never journaled. Lines without a usable target keep their plain summary.
 
 Claude reports `thinking_tokens` status lines about once a second while it thinks. They read
 `Claude: thinking (~N tokens)` (or `Claude: thinking` without an estimate), and a burst of

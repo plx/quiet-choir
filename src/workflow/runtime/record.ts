@@ -866,7 +866,16 @@ const stepSchema = z
 /** One recorded instruction source, as a path and digest. @internal */
 export const instructionSourceSchema = z.object({
   scope: z.enum(['user', 'project']),
-  kind: z.enum(['agents', 'agents-override', 'skill', 'claude-md', 'rule', 'command', 'memory']),
+  kind: z.enum([
+    'agents',
+    'agents-override',
+    'skill',
+    'claude-md',
+    'rule',
+    'command',
+    'memory',
+    'agent-definition',
+  ]),
   path: z.string(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
 });
@@ -1420,9 +1429,11 @@ export function withProjectInstructions(
  * `command` and `memory`, in `harnesses` and `projectInstructions`.
  * Revision 27 changed only nested shapes: the Codex role option `webSearch` in `capabilities`
  * (#781), and the optional `unrecognizedTools` of a `grant` in `recoveryCause` (#780).
+ * Revision 28 (#883) changed only a nested shape: the instruction source kind `agent-definition`,
+ * in `harnesses` and `projectInstructions`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 27;
+export const SUPPORTED_SCHEMA_REVISION = 28;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

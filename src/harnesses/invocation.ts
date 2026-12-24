@@ -173,6 +173,8 @@ export function planInvocation(
         'skills.include_instructions=false',
       );
     if (options.harnessProfile !== undefined) args.push('--profile', options.harnessProfile);
+    // Codex 0.180.0 asks on stderr for --effort and --web-search instead of these two keys. It still
+    // applies the keys, and 0.160.0 and older have no such flags.
     if (options.effort !== undefined)
       args.push('--config', `model_reasoning_effort=${JSON.stringify(options.effort)}`);
     if (options.networkAccess !== undefined)

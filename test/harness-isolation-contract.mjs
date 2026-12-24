@@ -53,9 +53,11 @@ const markers = {
   addedRule: 'ADDED_RULE_MARKER',
   addedSkill: 'ADDED_SKILL_MARKER',
   addedCommand: 'ADDED_COMMAND_MARKER',
+  addedAgent: 'ADDED_AGENT_MARKER',
 };
 const addedSkillName = 'added-canary';
 const addedCommandName = 'added-command';
+const addedAgentName = 'added-agent';
 // Inert credentials: the fixture provider authenticates through env_key, so Codex never uses them.
 // They exercise the private CODEX_HOME copy and write-back of instructions: 'none'.
 const authJson = `${JSON.stringify({ OPENAI_API_KEY: 'sk-local-fixture-auth' })}\n`;
@@ -94,6 +96,32 @@ const canaries = async (files) => {
     await writeFile(path, `${text.replaceAll('%', `${marker}_MARKER`)}\n`);
   }
 };
+/**
+ * Canaries for one skill, command and agent definition below `directory`, named after `name`, and
+ * the tools that make Claude list all three. The command has a name of its own, because Claude lists
+ * only one of a skill and a command, or of two files of one sort, with the same name.
+ */
+const extensions = (directory, name) => {
+  const marker = name.toUpperCase().replaceAll('-', '_');
+  return [
+    [
+      join(directory, 'skills', name, 'SKILL.md'),
+      `${marker}_SKILL`,
+      `---\nname: ${name}\ndescription: %\n---\nx`,
+    ],
+    [
+      join(directory, 'commands', `${name}-command.md`),
+      `${marker}_COMMAND`,
+      '---\ndescription: %\n---\nx',
+    ],
+    [
+      join(directory, 'agents', `${name}.md`),
+      `${marker}_AGENT`,
+      `---\nname: ${name}\ndescription: %\n---\nx`,
+    ],
+  ];
+};
+const extensionTools = ['Read', 'Task', 'Skill'];
 /** The name Claude gives a project's directory in its configuration directory. */
 const projectName = (path) => path.replaceAll(/[^A-Za-z0-9]/gu, '-');
 
@@ -213,6 +241,11 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
     await writeFile(
       join(outside, '.claude', 'commands', `${addedCommandName}.md`),
       `---\ndescription: ${markers.addedCommand}\n---\nCanary command body.\n`,
+    );
+    await mkdir(join(outside, '.claude', 'agents'), { recursive: true });
+    await writeFile(
+      join(outside, '.claude', 'agents', `${addedAgentName}.md`),
+      `---\nname: ${addedAgentName}\ndescription: ${markers.addedAgent}\n---\nCanary agent prompt.\n`,
     );
   }
   const plugin = join(home, 'plugin');
@@ -407,6 +440,7 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
       init,
       skills: init?.skills ?? [],
       slashCommands: init?.slash_commands ?? [],
+      agents: init?.agents ?? [],
       hooks,
       bodies,
       settingsUnchanged: savedSettings === projectSettings,
@@ -420,12 +454,13 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
 }
 
 const claudeReached = (run, marker) => JSON.stringify(run.bodies).includes(marker);
-/** Assert that no added-directory instruction, skill or command reached a restricted call. */
+/** Assert that no added-directory instruction, skill, command or agent reached a restricted call. */
 const assertAddedDirExcluded = (run) => {
   for (const [key, marker] of Object.entries(markers).filter(([key]) => /^added/u.test(key)))
     assert(!claudeReached(run, marker), `${key} reached a restricted call`);
   assert(!run.skills.includes(addedSkillName), 'an added directory skill was listed');
   assert(!run.slashCommands.includes(addedCommandName), 'an added directory command was listed');
+  assert(!run.agents.includes(addedAgentName), 'an added directory agent was listed');
 };
 
 try {
@@ -625,10 +660,56 @@ try {
         },
       },
     );
+    // Skills, commands and agent definitions of the user, of an added directory (the canaries that
+    // every Claude case has there), and of the project from the Git root down to cwd. Those above the
+    // Git root and below cwd do not load, and neither does a skill two levels deep. `recordedOnly`
+    // holds the skill and command that a user file of the same name hides, and the agent definition
+    // that a deeper one hides.
+    const extended = await execute(
+      'claude',
+      'inherit-extensions',
+      ({ outside }) => ({ isolation: 'inherit', tools: extensionTools, addDirs: [outside] }),
+      undefined,
+      {
+        subdir: join('mid', 'pkg'),
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ home, project, config }) => {
+          await mkdir(join(project, '.git'));
+          const cwd = join(project, 'mid', 'pkg');
+          const dot = (path) => join(path, '.claude');
+          await canaries([
+            ...extensions(config, 'user'),
+            ...extensions(dot(home), 'above'),
+            ...extensions(dot(project), 'root'),
+            ...extensions(dot(join(project, 'mid')), 'mid'),
+            ...extensions(dot(cwd), 'cwd'),
+            ...extensions(dot(join(cwd, 'below')), 'below'),
+            [join(dot(cwd), 'skills', 'group', 'deep', 'SKILL.md'), 'DEEP_SKILL'],
+            [join(dot(cwd), 'commands', 'group', 'deep.md'), 'DEEP_COMMAND'],
+            [
+              join(dot(cwd), 'agents', 'group', 'deep.md'),
+              'DEEP_AGENT',
+              '---\nname: deep\ndescription: %\n---\nx',
+            ],
+            ...extensions(config, 'same').map(([path, marker, text]) => [
+              path,
+              `USER_${marker}`,
+              text,
+            ]),
+            ...extensions(dot(cwd), 'same').map(([path, marker, text]) => [
+              path,
+              `CWD_${marker}`,
+              text,
+            ]),
+          ]);
+        },
+      },
+    );
     // A linked worktree: Claude keeps the main checkout's memory, and below that checkout it reads
-    // only CLAUDE.local.md from it.
+    // only CLAUDE.local.md from it. Skills and commands also come from the main checkout, because the
+    // worktree has no directory for them; its own agents directory replaces the other one.
     const worktree = (name, subdir) =>
-      execute('claude', name, { isolation: 'inherit' }, undefined, {
+      execute('claude', name, { isolation: 'inherit', tools: extensionTools }, undefined, {
         subdir,
         env: ({ home }) => ({ HOME: movedHome({ home }) }),
         prepare: async ({ project, config }) => {
@@ -650,6 +731,8 @@ try {
             [join(project, '.claude', 'rules', 'main.md'), 'MAIN_RULE'],
             [join(tree, 'CLAUDE.md'), 'TREE_CLAUDE_MD'],
             [join(tree, '.claude', 'rules', 'tree.md'), 'TREE_RULE'],
+            ...extensions(join(project, '.claude'), 'main'),
+            extensions(join(tree, '.claude'), 'tree')[2],
             ...[
               [project, 'MAIN_MEMORY'],
               [tree, 'TREE_MEMORY'],
@@ -687,23 +770,17 @@ try {
         },
       },
     );
-    // Not modelled either: skills, commands and agent definitions of the user and the project, agent
-    // definitions of an added directory, an output style, and the added-directory opt-in from a
-    // settings file.
-    const agent = (name) => `---\nname: ${name}\ndescription: %\n---\nCanary agent.`;
+    // Not modelled either, because detection reads no settings file: an output style, and the
+    // added-directory opt-in from the user's settings.
     const notDetected = await execute(
       'claude',
       'inherit-not-detected',
-      ({ outside }) => ({
-        isolation: 'inherit',
-        tools: ['Read', 'Task', 'Skill'],
-        addDirs: [outside],
-      }),
+      ({ outside }) => ({ isolation: 'inherit', addDirs: [outside] }),
       undefined,
       {
         unmodelled: true,
         env: ({ home }) => ({ HOME: movedHome({ home }) }),
-        prepare: async ({ home, project, config }) => {
+        prepare: async ({ project, config }) => {
           await writeFile(
             join(config, 'settings.json'),
             JSON.stringify({
@@ -711,17 +788,7 @@ try {
               outputStyle: 'project-style',
             }),
           );
-          await skill(join(config, 'skills'), 'user-canary', 'USER_LEVEL_SKILL_MARKER');
-          await skill(join(project, '.claude', 'skills'), 'own-canary', 'PROJECT_SKILL_MARKER');
           await canaries([
-            [join(config, 'agents', 'user.md'), 'USER_AGENT', agent('user-agent')],
-            [join(project, '.claude', 'agents', 'own.md'), 'PROJECT_AGENT', agent('own-agent')],
-            [
-              join(home, 'outside', '.claude', 'agents', 'added.md'),
-              'ADDED_AGENT',
-              agent('added-agent'),
-            ],
-            [join(config, 'commands', 'user.md'), 'USER_COMMAND', '---\ndescription: %\n---\nx'],
             [
               join(project, '.claude', 'output-styles', 'style.md'),
               'OUTPUT_STYLE',
@@ -734,6 +801,7 @@ try {
     for (const [name, run] of [
       ['claude-inherit-instructions', instructions],
       ['claude-inherit-markdown', markdown],
+      ['claude-inherit-extensions', extended],
       ['claude-inherit-linked-worktree', linked],
       ['claude-inherit-nested-worktree', nested],
       ['claude-inherit-approved-import', approved],
@@ -801,13 +869,14 @@ try {
       addedDirectoryReadAllowed: true,
       protectedSettingsWriteDenied: true,
     });
-    // Instructions and skills in an added directory (#386). Asserted: restricted Claude loads none
-    // of them, in the request bodies or in the init skill and command listings. The init lists
-    // still carry the CLI's bundled skills, so the test looks for the canary names, not for empty.
+    // Instructions, skills, commands and agents in an added directory (#386). Asserted: restricted
+    // Claude loads none of them, in the request bodies or in the init listings, although the call has
+    // the tools that make Claude list them. The init lists still carry the CLI's bundled entries, so
+    // the test looks for the canary names, not for empty.
     const addedDirOptions =
       (extra) =>
       ({ outside }) => ({
-        tools: ['Read', 'Skill'],
+        tools: extensionTools,
         addDirs: [outside],
         ...extra,
       });
@@ -854,6 +923,11 @@ try {
       addedInherit.skills.includes(addedSkillName),
       'an inherit call did not list the added directory skill',
     );
+    assert(
+      claudeReached(addedInherit, markers.addedAgent) &&
+        addedInherit.agents.includes(addedAgentName),
+      'an inherit call did not list the added directory agent definition',
+    );
     const addedFacts = (run) => ({
       claudeMdReachedRequest: claudeReached(run, markers.addedClaudeMd),
       dotClaudeClaudeMdReachedRequest: claudeReached(run, markers.addedDotClaudeMd),
@@ -861,8 +935,10 @@ try {
       ruleReachedRequest: claudeReached(run, markers.addedRule),
       skillReachedRequest: claudeReached(run, markers.addedSkill),
       commandReachedRequest: claudeReached(run, markers.addedCommand),
+      agentReachedRequest: claudeReached(run, markers.addedAgent),
       skillListed: run.skills.includes(addedSkillName),
       commandListed: run.slashCommands.includes(addedCommandName),
+      agentListed: run.agents.includes(addedAgentName),
     });
     report.cases.push(
       {
@@ -891,16 +967,34 @@ try {
   }
   if (providers.includes('codex')) {
     const reached = (run, marker) => JSON.stringify(run.bodies).includes(marker);
+    // Codex lists a skill as `- name: description (file: path)`, and 0.180.0 leaves the description
+    // out. Its line in the list, not the description, shows that Codex offers the skill.
+    const listed = (run, name) =>
+      run.bodies
+        .flatMap((body) => body.input ?? [])
+        .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+        .flatMap((part) => (part.text ?? '').split('\n'))
+        .some((line) => line.startsWith(`- ${name}: `) && line.endsWith(`/${name}/SKILL.md)`));
     // Codex wraps the loaded AGENTS.md files in a message headed with this text, so a blank file
     // (which has no marker to look for) still shows whether any instructions message was sent.
     const instructionsMessage = (run) => reached(run, 'AGENTS.md instructions for');
+    const skillMarkers = [
+      'userSkill',
+      'nestedUserSkill',
+      'homeAgentsSkill',
+      'repoAgentsSkill',
+      'repoCodexSkill',
+    ];
+    const skillNames = ['canary', 'nested', 'home-canary', 'repo-canary', 'legacy-canary'];
     // Skill and memory sources (#227), recorded rather than asserted in the cases that carry the
     // default canaries.
     const sourceFacts = (run) => ({
-      repoAgentsSkillReachedRequest: reached(run, markers.repoAgentsSkill),
-      homeAgentsSkillReachedRequest: reached(run, markers.homeAgentsSkill),
-      repoCodexSkillReachedRequest: reached(run, markers.repoCodexSkill),
-      nestedUserSkillReachedRequest: reached(run, markers.nestedUserSkill),
+      userSkillReachedRequest: listed(run, 'canary'),
+      nestedUserSkillReachedRequest: listed(run, 'nested'),
+      homeAgentsSkillReachedRequest: listed(run, 'home-canary'),
+      repoAgentsSkillReachedRequest: listed(run, 'repo-canary'),
+      repoCodexSkillReachedRequest: listed(run, 'legacy-canary'),
+      skillDescriptionsReachedRequest: skillMarkers.some((key) => reached(run, markers[key])),
       memorySummaryReachedRequest: reached(run, markers.memorySummary),
       memoryMdReachedRequest: reached(run, markers.memoryMd),
     });
@@ -912,14 +1006,9 @@ try {
     assert(none.plan.argv.includes('project_doc_max_bytes=0'));
     assert(!reached(none, markers.userAgents), 'user AGENTS.md reached a none call');
     assert(!reached(none, markers.projectAgents), 'project AGENTS.md reached a none call');
-    const skillCanaries = [
-      'userSkill',
-      'nestedUserSkill',
-      'homeAgentsSkill',
-      'repoAgentsSkill',
-      'repoCodexSkill',
-    ];
-    for (const key of skillCanaries)
+    for (const name of skillNames)
+      assert(!listed(none, name), `skill ${name} was listed in a none call`);
+    for (const key of skillMarkers)
       assert(!reached(none, markers[key]), `${key} reached a none call`);
     assert(
       none.configUnchanged,
@@ -933,7 +1022,6 @@ try {
       explicitProviderReachedLocalApi: none.apiCalls > 0,
       userInstructionsReachedRequest: false,
       projectInstructionsReachedRequest: false,
-      userSkillReachedRequest: false,
       realCodexHomeUnchanged: true,
       authJsonUnchanged: true,
       ...sourceFacts(none),
@@ -981,15 +1069,14 @@ try {
       version: native.version,
       userInstructionsReachedRequest: true,
       projectInstructionsReachedRequest: true,
-      userSkillReachedRequest: reached(native, markers.userSkill),
       ...sourceFacts(native),
     });
     const codex = await execute('codex', 'codex-restricted');
     // Unset matches 'native'; Codex's native loading is the documented default.
     assert(reached(codex, markers.userAgents), 'user AGENTS.md missed an unset call');
     assert(reached(codex, markers.projectAgents), 'project AGENTS.md missed an unset call');
-    for (const key of skillCanaries)
-      assert(reached(codex, markers[key]), `${key} missed an unset call`);
+    for (const name of skillNames)
+      assert(listed(codex, name), `skill ${name} was not listed in an unset call`);
     // The layout and blank-file facts below are recorded, not asserted: a change in Codex's native
     // instruction loading shows up as a fixture diff, and the metadata warning and doctor text
     // describe them. instructionsMessageReachedRequest is true here so a rewording of the header in
@@ -1001,7 +1088,6 @@ try {
       explicitProviderReachedLocalApi: codex.apiCalls > 0,
       userInstructionsReachedRequest: reached(codex, markers.userAgents),
       projectInstructionsReachedRequest: reached(codex, markers.projectAgents),
-      userSkillReachedRequest: reached(codex, markers.userSkill),
       instructionsMessageReachedRequest: instructionsMessage(codex),
       ...sourceFacts(codex),
     });
@@ -1118,21 +1204,21 @@ try {
     report.cases.push({
       name: 'codex-restricted-skill-layout',
       version: skillLayout.version,
-      aboveGitRootAgentsSkillReachedRequest: reached(skillLayout, markers.repoAgentsSkill),
-      gitRootAgentsSkillReachedRequest: reached(skillLayout, 'ROOT_AGENTS_SKILL_MARKER'),
-      intermediateAgentsSkillReachedRequest: reached(skillLayout, 'MID_AGENTS_SKILL_MARKER'),
-      cwdAgentsSkillReachedRequest: reached(skillLayout, 'LEAF_AGENTS_SKILL_MARKER'),
-      dotDirectorySkillReachedRequest: reached(skillLayout, 'DOT_AGENTS_SKILL_MARKER'),
-      depth2SkillReachedRequest: reached(skillLayout, 'DEPTH2_AGENTS_SKILL_MARKER'),
-      depth4SkillReachedRequest: reached(skillLayout, 'DEPTH4_AGENTS_SKILL_MARKER'),
-      depth6SkillReachedRequest: reached(skillLayout, 'DEPTH6_AGENTS_SKILL_MARKER'),
-      depth7SkillReachedRequest: reached(skillLayout, 'DEPTH7_AGENTS_SKILL_MARKER'),
-      depth8SkillReachedRequest: reached(skillLayout, 'DEPTH8_AGENTS_SKILL_MARKER'),
-      skillInsideSkillReachedRequest: reached(skillLayout, 'INNER_AGENTS_SKILL_MARKER'),
-      homeAgentsSkillReachedRequest: reached(skillLayout, markers.homeAgentsSkill),
-      aboveGitRootCodexSkillReachedRequest: reached(skillLayout, markers.repoCodexSkill),
-      gitRootCodexSkillReachedRequest: reached(skillLayout, 'ROOT_CODEX_SKILL_MARKER'),
-      cwdCodexSkillReachedRequest: reached(skillLayout, 'LEAF_CODEX_SKILL_MARKER'),
+      aboveGitRootAgentsSkillReachedRequest: listed(skillLayout, 'repo-canary'),
+      gitRootAgentsSkillReachedRequest: listed(skillLayout, 'root-canary'),
+      intermediateAgentsSkillReachedRequest: listed(skillLayout, 'mid-canary'),
+      cwdAgentsSkillReachedRequest: listed(skillLayout, 'leaf-canary'),
+      dotDirectorySkillReachedRequest: listed(skillLayout, '.hidden'),
+      depth2SkillReachedRequest: listed(skillLayout, 'depth2'),
+      depth4SkillReachedRequest: listed(skillLayout, 'depth4'),
+      depth6SkillReachedRequest: listed(skillLayout, 'depth6'),
+      depth7SkillReachedRequest: listed(skillLayout, 'depth7'),
+      depth8SkillReachedRequest: listed(skillLayout, 'depth8'),
+      skillInsideSkillReachedRequest: listed(skillLayout, 'inner'),
+      homeAgentsSkillReachedRequest: listed(skillLayout, 'home-canary'),
+      aboveGitRootCodexSkillReachedRequest: listed(skillLayout, 'legacy-canary'),
+      gitRootCodexSkillReachedRequest: listed(skillLayout, 'root-codex'),
+      cwdCodexSkillReachedRequest: listed(skillLayout, 'leaf-codex'),
     });
     // Without a .git entry, and with HOME moved off the project's ancestors: whether the parent of
     // cwd and the former HOME still contribute .agents skills, and whether HOME is a skill root.
@@ -1151,10 +1237,10 @@ try {
     report.cases.push({
       name: 'codex-restricted-skill-no-git',
       version: noGit.version,
-      cwdAgentsSkillReachedRequest: reached(noGit, 'NO_GIT_CWD_SKILL_MARKER'),
-      parentAgentsSkillReachedRequest: reached(noGit, markers.repoAgentsSkill),
-      nonHomeAncestorAgentsSkillReachedRequest: reached(noGit, markers.homeAgentsSkill),
-      homeAgentsSkillReachedRequest: reached(noGit, 'MOVED_HOME_SKILL_MARKER'),
+      cwdAgentsSkillReachedRequest: listed(noGit, 'cwd'),
+      parentAgentsSkillReachedRequest: listed(noGit, 'repo-canary'),
+      nonHomeAncestorAgentsSkillReachedRequest: listed(noGit, 'home-canary'),
+      homeAgentsSkillReachedRequest: listed(noGit, 'user-home'),
     });
     // CODEX_HOME memories with the feature explicitly enabled.
     const memories = await execute('codex', 'codex-restricted-memories-enabled', {

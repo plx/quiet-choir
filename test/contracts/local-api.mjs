@@ -286,6 +286,18 @@ export async function fakeApi(scenario, options = {}) {
           if (step.error) return json(response, 400, step.error);
           step = step.item;
         }
+        // A tool that Codex has no item type for; it views the image that the contract put in cwd.
+        if (
+          scenario === 'codex-tool-call-success' &&
+          !body.input?.some((item) => item?.type === 'function_call_output')
+        )
+          step = {
+            type: 'function_call',
+            id: 'fc_fixture',
+            call_id: 'call_fixture',
+            name: 'view_image',
+            arguments: '{"path":"image.png"}',
+          };
         responses(response, scenario, ++count, step);
       } else
         json(response, 404, { error: { message: 'No upstream API: local contract server only.' } });

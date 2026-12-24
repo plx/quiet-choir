@@ -66,6 +66,26 @@
 - Settle a failed `ctx.exec.json` call whose output holds a number that a record cannot keep, such
   as `-0.0` or `1e999` (#884). With `onError: 'return'`, the run stopped with a checkpoint problem.
   The call now settles without `parsed`; the start and end of the output stay in the error.
+- Record the skills, commands and agent definitions that an `inherit` Claude call can load (#883).
+  `projectInstructions` listed only the skills and commands of `addDirs` directories. It now also
+  lists those of the user and of the project, from the Git root down to `cwd`, and the agent
+  definitions of all three. For a linked worktree without such a directory it lists the ones of the
+  main checkout, as Claude reads them. The 64-file limit now counts user and project files apart, so
+  a large set of user skills does not push out the project's, and a warning about more than 64 user
+  files no longer names the `cwd`, so a run saves it once. `configuration doctor` counts the skills,
+  commands and agent definitions after the files that it names. The public `InstructionSource.kind`
+  gains `agent-definition`. That is record schema revision 28: older records read and resume
+  unchanged, and an older build refuses a record that holds the new kind. The run still reads no
+  Claude settings, so an output style that they select has no record. Step identity does not change.
+- Accept codex-cli 0.180.0: the tested Codex range is now 0.157.1..0.180.0 (#882; amends ADRs 0040
+  and 0042). `configuration doctor` accepts the bare sentence that 0.180.0 prints for an unknown
+  model. Its Codex argv check ignores three stderr notices that say nothing about the contract: the
+  deprecation of the `model_reasoning_effort` and `web_search` config keys, and the refusal to put
+  helper binaries below the temporary directory. The last one failed the check on Linux with every
+  Codex version. The adapter keeps the two config keys, because older versions lack the new flags.
+  `diagnostics.toolUses` counts the new `tool_call` items, such as `view_image`, but not
+  `tool_search`. Codex 0.180.0 still offers every recorded skill, now by name and path without its
+  description.
 - Never save a step callback's own `AbortError` as a `cancelled` item of an `onError: 'return'` map
   (#878; amends ADR 0008). When a nested map reported it, the outer item settled as `cancelled`; the
   outer map now rejects, as it does without the nested map and as a settled child does. When the

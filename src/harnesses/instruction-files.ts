@@ -22,8 +22,8 @@ export const maxListed = 64;
 
 /**
  * Directory levels below a skill root that are searched for SKILL.md files. Measured against
- * codex-cli 0.160.0 (contract case codex-restricted-skill-layout): a skill directory six levels
- * below the root loads, one seven levels below does not. @internal
+ * codex-cli 0.157.1 to 0.180.0 (contract case codex-restricted-skill-layout): a skill directory six
+ * levels below the root loads, one seven levels below does not. @internal
  */
 export const maxSkillDepth = 6;
 
