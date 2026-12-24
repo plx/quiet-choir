@@ -1354,15 +1354,13 @@ export default defineWorkflow({
     // to the gated head (never auto-merge or a merge queue) are one step. Every attempt of it, a
     // retry's or a resumed run's included, rereads the guards right before the merge, so a merge
     // never rests on reads checkpointed before an earlier attempt failed.
-    const landed = await landMerge(ctx, ctx.id('land', 'merge', head), {
-      repo,
+    const landed = await landMerge(gh, ctx.id('land', 'merge', head), {
       pr: A.pr,
       head,
       base: DEF,
-      viewer: info.viewer,
       requiredChecks: A.requiredChecks,
-      ...(A.mergeMethod === 'squash' ? {} : { method: A.mergeMethod }),
-      ...(IGNORE_CI ? { ignoreCi: true as const } : {}),
+      method: A.mergeMethod,
+      ignoreCi: IGNORE_CI,
     });
     if (!landed.merged) return blocked('land', landed.reason);
     const mergeCommit = landed.mergeCommit ?? 'unknown';

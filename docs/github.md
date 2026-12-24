@@ -661,7 +661,7 @@ checks, so the rehearsal suspends.
 | `pr.create(id, { head, base, title, body, draft? })`        | Every pull request for the head, any base (`gh api --paginate .../pulls?head=OWNER:HEAD&state=all`); the marker is searched across bases, open ones narrowed to the base; `POST repos/O/R/pulls`                                                                            | `{ number, url, nodeId, state, created }`                                                                  |
 | `pr.edit(id, { number, expectHead, title?, body?, base? })` | `GET repos/O/R/pulls/N`; `PATCH` of the same path with the fields that differ                                                                                                                                                                                               | `{ number, edited, reason, head, changed }`                                                                |
 | `pr.close(id, { number, comment? })`                        | `GET repos/O/R/pulls/N`; with `comment`, every comment and `POST .../issues/N/comments`; `PATCH repos/O/R/pulls/N` with `state: 'closed'`                                                                                                                                   | `{ number, state, acted, comment }`                                                                        |
-| `pr.merge(id, { number, sha, method?, base? })`             | `GET repos/O/R/pulls/N`; `PUT .../pulls/N/merge -f merge_method=METHOD -f sha=SHA`; after a merge, the pull request until it reports merged; after a refusal, the pull request once; [stacks](#merging) differ                                                              | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
+| `pr.merge(id, { number, sha, method?, base?, guards? })`    | `GET repos/O/R/pulls/N`; its [`guards`](#merging); `PUT .../pulls/N/merge -f merge_method=METHOD -f sha=SHA`; after a merge, the pull request until it reports merged; after a refusal, the pull request once; [stacks](#merging) differ                                    | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
 | `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | Every workflow run of the commit (`gh api --paginate --slurp .../actions/runs?head_sha=SHA`); `POST .../actions/runs/ID/rerun-failed-jobs` per run; the runs until each rerun shows                                                                                         | `{ rerun, skipped, confirmed }`                                                                            |
 
 Each write is exactly one `ctx.step` under your ID, so it leaves one step record, and a completed
@@ -779,7 +779,7 @@ Every op names its class in the table below:
 | `pr.create`                   | Reconciled: lists every pull request for the head in any state and into any base, returns the one carrying the marker (even if retargeted), else an open one into the base (whoever opened it, unchanged), and posts only when there is neither, so a step never opens a second pull request even after its first was closed.                                                                                                                                                                                                                                                                                                    | GitHub allows one open pull request per head and base: one opened by someone else between the list and the `POST` makes GitHub answer 422 and fails the attempt, and the retry returns it. The list is assumed to show a new pull request at once. A marker edited out, for example by a `pr.edit` body, before the step completes defeats it. Same-repository heads only.                                                                                                                                                                                                                               |
 | `pr.edit`                     | Conditional (check-then-act): reads the pull request and sends one `PATCH` with the fields that differ, only when it is open and its head is `expectHead`; after a committed edit nothing differs, so a retry sends nothing.                                                                                                                                                                                                                                                                                                                                                                                                     | No `If-Match`: a push or an edit by someone else between the read and the `PATCH` is not detected, and a concurrent change to the same field is overwritten.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `pr.close`                    | Conditional (check-then-act): reads the pull request and closes it only while it is open; otherwise returns `acted: false` with its state and no write. The optional comment is reconciled and posted before the close. One merged between the read and the `PATCH` is reported as `merged`.                                                                                                                                                                                                                                                                                                                                     | The head is not checked: commits pushed since the caller looked do not stop the close.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `pr.merge`                    | Conditional (atomic): the `PUT` carries `sha`, and GitHub merges only while the head is that SHA. Reconciled by its read: merged at `sha` returns the merge commit with no second `PUT`; merged at another head throws. The asynchronous merge of a stacked pull request is pinned the same way and requested only for the lowest open one.                                                                                                                                                                                                                                                                                      | Readiness (base branch, review threads, alerts, checks) is the caller's; GitHub enforces only branch protection. A merge at `sha` by someone else also returns `merged: true` (with `acted: false`). A merge GitHub accepted but never reported within 20 reads throws, and the retry finds it. A change to the stack between its read and the asynchronous request is not detected.                                                                                                                                                                                                                     |
+| `pr.merge`                    | Conditional (atomic): the `PUT` carries `sha`, and GitHub merges only while the head is that SHA. Reconciled by its read: merged at `sha` returns the merge commit with no second `PUT`; merged at another head throws. The asynchronous merge of a stacked pull request is pinned the same way and requested only for the lowest open one.                                                                                                                                                                                                                                                                                      | Readiness that no `base` or `guards` names is the caller's; GitHub enforces only branch protection. The guards are read just before the `PUT`, not with it, so a thread or a check that changes in between is not seen. A merge at `sha` by someone else also returns `merged: true` (with `acted: false`). A merge GitHub accepted but never reported within 20 reads throws, and the retry finds it. A change to the stack between its read and the asynchronous request is not detected.                                                                                                              |
 | `checks.rerunFailed`          | Conditional (check-then-act) on the attempt baseline: a run in `attempts` is rerun only when it is a completed failure at exactly its baseline, any other run when it is a completed failure at or below `attempt`; a run past its baseline was rerun already (by this step before a crash, by someone else or by an earlier round) and is skipped.                                                                                                                                                                                                                                                                              | A rerun of the same run started by someone else between the list and the `POST` is not detected; GitHub refuses to rerun a running workflow with an HTTP error, which fails the attempt, and the retry skips the run. A run not in `attempts` and below the scalar baseline that this step reran before a crash and that failed again before the retry is rerun again; a run in `attempts` is never rerun twice, so list every run whose attempt differs from `attempt`. Only conclusion `failure` is rerun, not `cancelled` or `timed_out`. Confirmation is best effort.                                |
 
 Reactions, and comment edits and deletions, are not provided; run through `ctx.exec` or a step of
@@ -857,9 +857,9 @@ merged one returns `acted: false` and its `state` (`closed` or `merged`) with no
 
 ### Merging
 
-`pr.merge(id, { number, sha, method?, base? })` merges at exactly the full head SHA `sha`, with
-`method` `squash` (default), `merge` or `rebase`. `base`, when given, is the base branch the merge
-expects. It reads the pull request first:
+`pr.merge(id, { number, sha, method?, base?, guards? })` merges at exactly the full head SHA `sha`,
+with `method` `squash` (default), `merge` or `rebase`. `base`, when given, is the base branch the
+merge expects. It reads the pull request first:
 
 | Read or response                                      | Result                                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------- |
@@ -891,9 +891,8 @@ request, which would land it later without your checks. Unlike the other writes,
 in argv rather than on stdin: both are validated tokens (a method name and a 40-character SHA),
 never free text, and the SHA stays visible in the process listing and the rehearsal report. After
 GitHub accepts the merge, the step reads the pull request until it reports merged, at most 20 reads
-3 seconds apart with the first at once, as `merge-down-pr`'s land loop does, so a following read
-sees it merged; if it never does, the step throws, and the retry finds the merge. Cancelling the run
-stops the wait.
+3 seconds apart with the first at once, so a following read sees it merged; if it never does, the
+step throws, and the retry finds the merge. Cancelling the run stops the wait.
 
 A pull request in a GitHub-native stack merges only through the asynchronous endpoint (#747): the
 synchronous `PUT` answers 403 ("Use the asynchronous merge endpoint instead"). An asynchronous merge
@@ -910,9 +909,29 @@ closed, moved or retargeted. Any other answer (an HTTP error, an unknown status)
 read, as does a request still pending after the polls, so the step's retry asks again; a 409 that
 names a pending request polls that request.
 
-Readiness is the caller's policy: check the base branch with `pr.view`, and the review threads, open
-alerts and checks with [`waitChecks` and `waitReview`](#waits) (or `pr.reviewThreads` and
-`codeScanning.alerts`) on the same `sha` before merging; see the [land example](#land-example).
+`guards` names what else must hold right before the merge. Every attempt reads it again, so a retry
+or a resume never merges on what an earlier attempt read:
+
+| Guard                                      | Refuses with                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks: true` or `{ required: ['NAME'] }` | `reason: 'checks'`, a `state` and the names in `checks`: `failure` or `pending` checks of `sha`, `missing` required ones, or `stale` when GitHub still reports the checks of another commit |
+| `threads: true`                            | `reason: 'threads'` and the `threads` that are unresolved and whose last comment is not the authenticated viewer's                                                                          |
+| `alerts: true`                             | `reason: 'alerts'` and the open code-scanning `alerts` on `refs/pull/N/merge`                                                                                                               |
+
+The guards are read in that order after the pull request, and the first one that does not hold ends
+the step with `merged: false`, without a merge; its `message` says what it found in one line. A pull
+request already merged at `sha` returns before them. Checks count by the rules of
+[`summarizeChecks`](#reads). A commit without checks passes unless a name is required, and so does a
+repository without code scanning. A guard does not wait: a pending check refuses, and an analysis
+that has not run yet has no alerts, so wait with [`waitChecks` and `waitReview`](#waits) first. A
+read that fails fails the attempt, so pass a `retry`. A refusal is a result like any other: to try
+again later, merge under a new ID. An asynchronous merge that an earlier attempt requested is not
+withdrawn when a guard refuses the next attempt. A guard with any other name throws before the step
+opens, and so does a `guards` object that asks for nothing.
+
+Any other readiness is the caller's policy. Without `guards`, so are the review threads, the open
+alerts and the checks: read them on the same `sha` before merging. See the
+[land example](#land-example).
 
 ### Rerunning failed runs
 
@@ -1073,8 +1092,9 @@ export default defineWorkflow({
 ## Land example
 
 When the gate says `land` or `fix-ci`, this step merges at the gated head or reruns the failed runs,
-once per round. The gate already checked CI, the reviewers, untriaged threads and open alerts on
-`sha`; `base` is the branch it must still target, which every attempt of the merge checks again.
+once per round. The gate already waited for CI and the reviewers on `sha`. Every attempt of the
+merge checks again that the pull request still targets `base`, that no check is red or pending, and
+that no thread or alert has come in since.
 
 ```ts
 import { defineWorkflow, z } from 'quiet-choir';
@@ -1105,7 +1125,12 @@ export default defineWorkflow({
       );
       return rerun.rerun.length ? 'rerun' : 'blocked';
     }
-    const merge = await gh.pr.merge(ctx.id('merge', sha), { number: pr, sha, base }, policy);
+    const guards = { checks: true, threads: true, alerts: true };
+    const merge = await gh.pr.merge(
+      ctx.id('merge', sha),
+      { number: pr, sha, base, guards },
+      policy,
+    );
     if (merge.merged) return 'landed';
     return merge.reason === 'head-moved' ? 'restart' : 'blocked';
   },

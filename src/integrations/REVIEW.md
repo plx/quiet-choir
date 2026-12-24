@@ -20,6 +20,8 @@ merges, duplicate writes or a wait that never ends, so check the failure paths f
   behavior change without a version bump is Important.
 - A merge `PUT` (`merge` or `merge-async`) without `sha`, or a rerun not pinned to the head it was
   decided for.
+- A guard of `pr.merge` read outside the attempt that merges, or one that lets the merge through
+  when its read failed, was incomplete or was of another commit than `sha`.
 - A `merge-async` request that is not the fallback for GitHub's 403 on a stacked pull request, that
   asks for anything but `direct_merge`, or that is sent without a fresh read showing the pull
   request to be the lowest open one of its stack. It merges every open pull request below it.

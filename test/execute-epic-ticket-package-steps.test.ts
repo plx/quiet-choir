@@ -117,8 +117,11 @@ afterEach(async () => {
 });
 
 /** Run `body` as a one-off workflow with its cwd in `cwd` and return its output. */
-async function inWorkflow<T>(cwd: string, body: (ctx: WorkflowContext) => Promise<T>): Promise<T> {
-  const run = await runWorkflow(
+const inWorkflow = async <T>(cwd: string, body: (ctx: WorkflowContext) => Promise<T>): Promise<T> =>
+  (await workflowRun(cwd, body)).output as T;
+/** Run `body` as a workflow in `cwd`. */
+function workflowRun(cwd: string, body: (ctx: WorkflowContext) => Promise<unknown>) {
+  return runWorkflow(
     defineWorkflow({
       name: 'epic-ticket-steps',
       version: '1',
@@ -134,7 +137,6 @@ async function inWorkflow<T>(cwd: string, body: (ctx: WorkflowContext) => Promis
       processRunner: new NodeProcessRunner(),
     },
   );
-  return run.output as T;
 }
 
 const sh = (cwd: string, ...args: string[]): string =>
@@ -452,6 +454,19 @@ describe('verify, runCheck and publish', () => {
       failedStep: 'foreign worktree',
       error: `the worktree is on epic-7/8-other-ticket, not ${BRANCH}`,
     });
+  });
+
+  it('runCheck keeps its step identity, apart from merge-down’s check (#685)', async () => {
+    // Nothing can be made below /dev/null, so the step settles as a failed check at once.
+    const input = { workdir: '/dev/null/worktree', dir: '/dev/null/state', label: 'impl-1' };
+    const { steps, output } = await workflowRun('/', (ctx) =>
+      runCheck(ctx, 'check', { ...input, branch: BRANCH, command: 'npm run check' }),
+    );
+    expect(output).toMatchObject({ passed: false, head: null, failedStep: null });
+    // Another value would make a resume refuse every completed check. The version gives a new one.
+    expect(steps['check']?.fingerprint).toBe(
+      'b3502b7e22d4d62e4290538a378d535f2a96e61bb9b69377006dda54b7507a84',
+    );
   });
 
   it('publish pushes only the checked head, and skips a push that already happened', async () => {

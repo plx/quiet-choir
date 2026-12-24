@@ -5,6 +5,8 @@
   by a version constant, not by its source; see the amendment below.
 - Amended by #799 on 2026-12-24 ([ADR 0007](0007-durable-failure-outcomes.md)): no pattern tolerates
   a `rate-limit` or `overloaded` failure; see the last section.
+- Amended by #685: step mechanics that two packages share stay in a package; see the amendment
+  below.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -158,3 +160,14 @@ with a `fallback` and for the older `tolerantPanel` too.
 The list is fixed, and no pattern takes an option for it. A workflow that prefers a smaller panel to
 a waiting run writes its own settled map. The constant in `pattern-kit.ts` is the one owner of the
 list. The mapper versions stay as they are, because the saved outcomes and steps do not change.
+
+## Amendment: shared step mechanics stay in a package (#685, 2026-12)
+
+`execute-epic-ticket` uses merge-down's command wrappers, `npm` provisioning and check-suite step.
+They are not promoted to `std`. The library composes context methods, and these run inside one step,
+on a `StepContext`. Only two related packages use them, and one runs the other as its child, so the
+import adds no dependency.
+
+What the original text rejects is a copy that drifts, and that still holds: a package imports such a
+helper and passes in what differs, as `checkSuite` takes the step's version and the rule for whose
+worktree it is. When a package that does not need merge-down wants the same step, promote it.

@@ -1,15 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { readRun, runWorkflow, stepId, type WorkflowContext } from '../src/index.js';
 import {
   github,
   IncompleteCollectionError,
   parseGithubRepo,
   type GithubClient,
+  type GithubGuardedPrMergeResult,
+  type GithubPrMergeGuards,
+  type GithubPrMergeResult,
   type GithubWritePolicy,
 } from '../src/integrations/github.js';
+import { summarizeChecks } from '../src/integrations/github-model.js';
 import {
   ASYNC_MERGE_DELAY_MS,
   ASYNC_MERGE_POLLS,
@@ -21,6 +25,7 @@ import {
   type GithubWriteOps,
 } from '../src/integrations/github-writes.js';
 import {
+  checksRefusal,
   createDecision,
   editChanges,
   githubMarker,
@@ -50,6 +55,7 @@ import {
   REPO,
   repository,
   useGithubFake,
+  VIEWER,
   type FakeCall,
   type RehearsedCommands,
 } from './github-fake.js';
@@ -82,6 +88,14 @@ interface FakeRun {
   readonly conclusion: string | null;
   readonly run_attempt: number;
 }
+interface FakeThread {
+  readonly isResolved: boolean;
+  readonly comments: readonly {
+    readonly author: { readonly login: string; readonly __typename: string };
+    readonly body: string;
+    readonly url: string;
+  }[];
+}
 interface FakeState {
   readonly pulls: Record<string, FakePull>;
   readonly runs: Record<string, FakeRun>;
@@ -99,6 +113,16 @@ interface FakeState {
   readonly runsPages?: readonly (readonly number[])[];
   readonly branches?: Record<string, string>;
   readonly rerunConclusion?: string;
+  readonly checks?: readonly {
+    readonly name: string;
+    readonly status?: string;
+    readonly conclusion?: string | null;
+  }[];
+  readonly checksSha?: string;
+  readonly threads?: Record<string, FakeThread>;
+  readonly alerts?: Record<string, object>;
+  readonly alertsError?: { readonly message: string; readonly status: number };
+  readonly afterMergeError?: Partial<FakeState>;
 }
 
 const harness = useGithubFake('choir-github-pr-writes-');
@@ -246,6 +270,24 @@ const crashCases: Readonly<Record<string, CrashCase>> = {
         head: HEAD,
         acted: false,
       });
+    },
+    writes: ['PUT pulls/9/merge'],
+  },
+  'pr.merge guarded': {
+    label: 'pr.merge',
+    seed: () => ({ pulls: pull(9), checks: [{ name: 'test' }] }),
+    crash: 'PUT pulls/9/merge',
+    op: (gh, policy) =>
+      gh.pr.merge(
+        'write',
+        { number: 9, sha: HEAD, guards: { checks: true, threads: true, alerts: true } },
+        policy,
+      ),
+    check: (state, _marker, output) => {
+      expect(state.pulls['9']).toMatchObject({ merged: true, merge_commit_sha: MERGE_COMMIT_9 });
+      expect(output).toMatchObject({ merged: true, mergeCommit: MERGE_COMMIT_9, acted: false });
+      // The first attempt read the checks and the threads. The second found the merge first.
+      expect(state.calls.filter((call) => call.argv.includes('graphql'))).toHaveLength(2);
     },
     writes: ['PUT pulls/9/merge'],
   },
@@ -824,6 +866,230 @@ describe('pr.merge', { timeout: 30_000 }, () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// Guards of pr.merge (#679)
+
+describe('pr.merge guards', { timeout: 30_000 }, () => {
+  const all: GithubPrMergeGuards = { checks: true, threads: true, alerts: true };
+  const comment = (login: string, body: string) => ({
+    author: { login, __typename: 'User' },
+    body,
+    url: `https://github.com/${REPO}/pull/9#discussion_r1`,
+  });
+  const asked = { isResolved: false, comments: [comment('octo-human', '**Why** seven?')] };
+  const answered = {
+    isResolved: false,
+    comments: [...asked.comments, comment(VIEWER, 'It is prime.')],
+  };
+  const alert = { number: 3, state: 'open', path: 'src/a.ts', rule: 'js/xss' };
+  /** What a call reads or writes, in short. */
+  const label = (call: FakeCall): string => {
+    const argv = call.argv.join(' ');
+    if (argv.includes('statusCheckRollup')) return 'checks';
+    if (argv.includes('reviewThreads(')) return 'threads';
+    if (argv.includes('viewer {')) return 'viewer';
+    if (argv.includes('code-scanning/alerts?')) return 'alerts';
+    return route(call) ?? 'pull';
+  };
+  /** Merge pull request 9 at HEAD with `guards`; what came of it, and each call's label. */
+  async function merge(seed: Partial<FakeState>, guards = all, policy: GithubWritePolicy = {}) {
+    const { runner, state } = await fake({ pulls: pull(9), ...seed });
+    const result = await outcome(runner, 'guarded', (ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD, guards }, policy),
+    );
+    const after = await state();
+    return { ...result, after, calls: after.calls.map(label) };
+  }
+
+  it('reads every guard right before the merge, and merges when all hold', async () => {
+    const { output, calls, after } = await merge({
+      checks: [{ name: 'test' }, { name: 'lint', conclusion: 'SKIPPED' }],
+      threads: { PRRT_done: { ...asked, isResolved: true } },
+      alerts: { 3: { ...alert, state: 'dismissed' } },
+    });
+    expect(output).toMatchObject({ merged: true, mergeCommit: MERGE_COMMIT_9, acted: true });
+    expect(calls).toEqual(['pull', 'checks', 'threads', 'alerts', 'PUT pulls/9/merge', 'pull']);
+    expect(after.calls[3]?.argv.at(-1)).toBe(
+      `repos/${REPO}/code-scanning/alerts?ref=refs%2Fpull%2F9%2Fmerge&state=open&per_page=100`,
+    );
+  });
+
+  it('reads only the guards given', async () => {
+    const seed = {
+      checks: [{ name: 'test', conclusion: 'FAILURE' }],
+      threads: { PRRT_a: asked },
+    };
+    const { output, calls } = await merge(seed, { checks: false, alerts: true });
+    expect(output).toMatchObject({ merged: true });
+    expect(calls).toEqual(['pull', 'alerts', 'PUT pulls/9/merge', 'pull']);
+  });
+
+  const refusals: Readonly<
+    Record<string, { seed: Partial<FakeState>; guards?: GithubPrMergeGuards; refused: object }>
+  > = {
+    'a failed check': {
+      seed: { checks: [{ name: 'lint' }, { name: 'test', conclusion: 'FAILURE' }] },
+      refused: {
+        reason: 'checks',
+        state: 'failure',
+        checks: ['test'],
+        message: 'failed checks: test',
+      },
+    },
+    'a pending check': {
+      seed: { checks: [{ name: 'test', status: 'QUEUED', conclusion: null }] },
+      refused: {
+        reason: 'checks',
+        state: 'pending',
+        checks: ['test'],
+        message: 'pending checks: test',
+      },
+    },
+    'a required check that is not there': {
+      seed: { checks: [{ name: 'lint' }] },
+      guards: { checks: { required: ['lint', 'test', 'build'] } },
+      refused: {
+        reason: 'checks',
+        state: 'missing',
+        checks: ['test', 'build'],
+        message: 'required checks missing: test, build',
+      },
+    },
+    'the checks of another commit': {
+      seed: { checks: [{ name: 'test' }], checksSha: OTHER },
+      refused: {
+        reason: 'checks',
+        state: 'stale',
+        checks: [],
+        message: `the checks are those of ${OTHER}, not ${HEAD}`,
+      },
+    },
+    'an unanswered thread': {
+      seed: { threads: { PRRT_a: answered, PRRT_b: asked } },
+      refused: {
+        reason: 'threads',
+        threads: [
+          {
+            id: 'PRRT_b',
+            path: 'src/a.ts',
+            line: 3,
+            author: 'octo-human',
+            title: 'Why seven?',
+            url: asked.comments[0]?.url,
+          },
+        ],
+        message: 'unanswered review threads: PRRT_b (octo-human: Why seven?)',
+      },
+    },
+    'an open alert': {
+      seed: { alerts: { 3: alert } },
+      refused: {
+        reason: 'alerts',
+        alerts: [
+          {
+            number: 3,
+            rule: 'js/xss',
+            severity: 'error',
+            path: 'src/a.ts',
+            line: 7,
+            message: '',
+            state: 'open',
+            url: `https://github.com/${REPO}/security/code-scanning/3`,
+          },
+        ],
+        message: 'open code-scanning alerts: #3 js/xss src/a.ts:7',
+      },
+    },
+  };
+  it.each(Object.keys(refusals))('returns %s as data, without a merge', async (name) => {
+    const testCase = refusals[name];
+    if (!testCase) throw new Error(name);
+    const { output, after } = await merge(testCase.seed, testCase.guards);
+    expect(output).toEqual({ merged: false, number: 9, head: HEAD, ...testCase.refused });
+    expect(writes(after)).toEqual([]);
+  });
+
+  it('reads the viewer when a thread is unresolved, and passes one the viewer answered', async () => {
+    const { output, calls } = await merge({ threads: { PRRT_a: answered } }, { threads: true });
+    expect(output).toMatchObject({ merged: true });
+    expect(calls).toEqual(['pull', 'threads', 'viewer', 'PUT pulls/9/merge', 'pull']);
+  });
+
+  it('passes a commit without checks and a repository without code scanning', async () => {
+    const alertsError = { status: 403, message: 'Code scanning is not enabled.' };
+    const { output } = await merge({ alertsError });
+    expect(output).toMatchObject({ merged: true });
+  });
+
+  it('fails the attempt, without a merge, when a guard cannot be read', async () => {
+    const { error, after } = await merge({ alertsError: { status: 404, message: 'Not Found' } });
+    expect(String(error)).toContain('Not Found');
+    expect(writes(after)).toEqual([]);
+  });
+
+  // Each guard holds in the first attempt, whose PUT fails, and not in the second.
+  const changes: Readonly<Record<string, Partial<FakeState>>> = {
+    checks: { checks: [{ name: 'test', conclusion: 'FAILURE' }] },
+    threads: { threads: { PRRT_late: asked } },
+    alerts: { alerts: { 3: alert } },
+  };
+  it.each(Object.keys(changes))(
+    'reads the %s again in a retry, which refuses what changed since',
+    async (guard) => {
+      const { output, after } = await merge(
+        {
+          checks: [{ name: 'test' }],
+          mergeError: { message: 'Server Error', status: '502' },
+          afterMergeError: changes[guard] ?? {},
+        },
+        all,
+        { retry: { maxAttempts: 2, delayMs: 1 } },
+      );
+      expect(output).toMatchObject({ merged: false, reason: guard });
+      expect(writes(after)).toEqual(['PUT pulls/9/merge']);
+      expect(after.pulls['9']?.merged).toBe(false);
+    },
+  );
+
+  it('reads the guards again on a resume', async () => {
+    const { runner, state } = await fake({
+      pulls: pull(9),
+      mergeError: { message: 'Server Error', status: '502' },
+      afterMergeError: { threads: { PRRT_late: asked } },
+    });
+    const workflow = definition((ctx) =>
+      client(ctx).pr.merge('merge', { number: 9, sha: HEAD, guards: all }),
+    );
+    const options = { ...setup('resumed'), processRunner: runner };
+    await expect(runWorkflow(workflow, options)).rejects.toThrow('Server Error');
+    const resumed = await runWorkflow(workflow, { ...options, resume: true });
+    expect(resumed.output).toMatchObject({ merged: false, reason: 'threads' });
+    expect(writes(await state())).toEqual(['PUT pulls/9/merge']);
+  });
+
+  it.each([
+    [
+      { state: 'closed', merged: true, merge_commit_sha: 'd'.repeat(40) },
+      { merged: true, acted: false },
+    ],
+    [{ head_sha: OTHER }, { merged: false, reason: 'head-moved', head: OTHER }],
+  ] as const)('settles from the pull request before any guard: %o', async (overrides, expected) => {
+    const { output, calls } = await merge({
+      pulls: pull(9, overrides),
+      threads: { PRRT_a: asked },
+    });
+    expect(output).toMatchObject(expected);
+    expect(calls).toEqual(['pull']);
+  });
+
+  it('types a guard refusal only for a merge with guards', () => {
+    const plain = (gh: GithubClient) => gh.pr.merge('a', { number: 9, sha: HEAD });
+    const guarded = (gh: GithubClient) => gh.pr.merge('b', { number: 9, sha: HEAD, guards: all });
+    expectTypeOf(plain).returns.resolves.toEqualTypeOf<GithubPrMergeResult>();
+    expectTypeOf(guarded).returns.resolves.toEqualTypeOf<GithubGuardedPrMergeResult>();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
 // pr.edit (a5)
 
 describe('pr.edit', () => {
@@ -1211,6 +1477,27 @@ describe('arguments and requests', () => {
       'merge base': (gh) => gh.pr.merge('w', { number: 9, sha: HEAD, base: 'a:b' }),
       'merge method': (gh) =>
         gh.pr.merge('w', { number: 9, sha: HEAD, method: as('fast-forward') }),
+      'merge guards none': (gh) => gh.pr.merge('w', { number: 9, sha: HEAD, guards: {} }),
+      'merge guards off': (gh) =>
+        gh.pr.merge('w', { number: 9, sha: HEAD, guards: { checks: false } }),
+      'merge guards null': (gh) => gh.pr.merge('w', { number: 9, sha: HEAD, guards: as(null) }),
+      'merge guards threads': (gh) =>
+        gh.pr.merge('w', { number: 9, sha: HEAD, guards: { checks: true, threads: as('yes') } }),
+      'merge guards alerts': (gh) =>
+        gh.pr.merge('w', { number: 9, sha: HEAD, guards: { checks: true, alerts: as(null) } }),
+      'merge guards checks': (gh) =>
+        gh.pr.merge('w', { number: 9, sha: HEAD, guards: { alerts: true, checks: as({}) } }),
+      'merge guards required': (gh) =>
+        gh.pr.merge('w', { number: 9, sha: HEAD, guards: { checks: { required: [''] } } }),
+      // A variable, as in the land example: the compiler does not refuse the misspelled guard.
+      'merge guards unknown': (gh) => {
+        const guards = { checks: true, thread: true, alerts: true };
+        return gh.pr.merge('w', { number: 9, sha: HEAD, guards });
+      },
+      'merge guards unknown check option': (gh) => {
+        const guards = { checks: { required: ['test'], optional: ['lint'] } };
+        return gh.pr.merge('w', { number: 9, sha: HEAD, guards });
+      },
       'rerun sha': (gh) => gh.checks.rerunFailed('w', { sha: 'main' }),
       'rerun attempt': (gh) => gh.checks.rerunFailed('w', { sha: HEAD, attempt: 0 }),
       'rerun attempts array': (gh) => gh.checks.rerunFailed('w', { sha: HEAD, attempts: as([]) }),
@@ -1334,6 +1621,23 @@ describe('pure rules', () => {
     expect(mergeFailure({ status: '405' }, view({}), HEAD)).toBe('not-mergeable');
     for (const status of ['403', '404', '422', undefined])
       expect(mergeFailure({ status }, view({}), HEAD)).toBe('unknown');
+  });
+
+  it('refuse the checks of a head that moved after the first read as head-moved', () => {
+    const read = { number: 9, state: 'OPEN', checks: summarizeChecks([]) };
+    const at = { number: 9, sha: HEAD };
+    expect(checksRefusal(at, { ...read, headRefOid: OTHER, rollupOid: OTHER }, [])).toEqual({
+      merged: false,
+      number: 9,
+      reason: 'head-moved',
+      head: OTHER,
+      message: null,
+    });
+    expect(checksRefusal(at, { ...read, headRefOid: HEAD, rollupOid: HEAD }, [])).toBeNull();
+    expect(checksRefusal(at, { ...read, headRefOid: HEAD, rollupOid: null }, [])).toMatchObject({
+      state: 'stale',
+      message: `the checks are those of no commit, not ${HEAD}`,
+    });
   });
 
   it('decide a create: marked in any state first, then open, else create', () => {

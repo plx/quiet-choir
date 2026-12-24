@@ -34,10 +34,11 @@ execute-epic-ticket.quiet-choir/
 
 The package imports `quiet-choir`, `quiet-choir/github` and `quiet-choir/std`, and the merge-down
 package: its `merge-down-pr` workflow (the landing child), its `MergeDownInput` contract, and its
-generic helpers (`plain`, `stripAnsi`, `tail`, `failedStep`, `dirtyTreeLog`, `renderIssue`,
-`resolveRepo`, the `run` and `git` command wrappers and `provisionDependencies`). They are compiler
-dependencies of this package, so they are fingerprinted with it. Its `tsconfig.json` maps the
-quiet-choir specifiers to `../../src` with `paths`, as merge-down's does.
+generic helpers (`plain`, `stripAnsi`, `renderIssue`, `resolveRepo`, the `run` and `git` command
+wrappers and the check-suite step `checkSuite`). They stay in merge-down, which this package needs
+anyway, rather than in `std` (#685). They are compiler dependencies of this package, so they are
+fingerprinted with it. Its `tsconfig.json` maps the quiet-choir specifiers to `../../src` with
+`paths`, as merge-down's does.
 
 ## Run a ticket with the package
 
@@ -337,19 +338,10 @@ merge-down's were, with the TypeScript parser: every template literal whose sour
 one line, with its substitutions.
 
 The package is about 18% longer than the native pair, and much of `lib/` is reused rather than
-written: the command wrappers, dependency provisioning, the check-log helpers and the issue renderer
-come from the merge-down package. The relay protocol is gone; the port spells out what the native
-JavaScript left implicit: Zod contracts for every agent and step result and the record (358 lines in
-`contracts.ts`), typed prompt parameters (125 lines in `prompts.ts`), the roster's tools and limits,
-versioned step definitions, and Prettier's formatting of typed TypeScript. The prose grew by the
-GitHub texts that were string literals in the script (the decision, split and close-split comments,
-the follow-up epic body and section) and by the headless shell rules every agent now reads.
-
-## API follow-ups
-
-Awkwardness met in the port, filed with this change under the follow-up epic, or extending existing
-issues:
-
-| Gap                                                                                                     | ADR       | Issue |
-| ------------------------------------------------------------------------------------------------------- | --------- | ----- |
-| Package mechanics (command wrappers, the check-suite runner) are imported across packages, not in `std` | 0063/0065 | #685  |
+written: the command wrappers, the check-suite step and the issue renderer come from the merge-down
+package. The relay protocol is gone; the port spells out what the native JavaScript left implicit:
+Zod contracts for every agent and step result and the record (358 lines in `contracts.ts`), typed
+prompt parameters (125 lines in `prompts.ts`), the roster's tools and limits, versioned step
+definitions, and Prettier's formatting of typed TypeScript. The prose grew by the GitHub texts that
+were string literals in the script (the decision, split and close-split comments, the follow-up epic
+body and section) and by the headless shell rules every agent now reads.

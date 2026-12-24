@@ -9,7 +9,10 @@
 // GitHub's sha check answers 409), `mergeError` answers the PUT with that error body and exit 1,
 // a pull request with `mergeable: false` answers 405, and `mergeLag` makes that many reads after a
 // merge still report the pull request unmerged. HTTP errors print GitHub's body on stdout and exit
-// 1, as gh does. A seeded `rerunConclusion` makes a rerun POST leave the run completed at the next
+// 1, as gh does. `afterMergeError` holds state fields that change when `mergeError` was answered, such
+// as `threads` for one opened meanwhile. The merge guards read `threads`, `alerts`, and `checks`: the
+// check runs of the last commit, which is `checksSha` when that is not the head. `alertsError`
+// answers the alert list with that error body. A seeded `rerunConclusion` makes a rerun POST leave the run completed at the next
 // attempt with that conclusion (a rerun that failed again at once) instead of queued.
 // `mergeBeforeClose` merges a pull request when the PATCH that closes it arrives. A pull request
 // with `stacked: true` is in a native stack (#747) onto `stackBase` (default main; null reports no
@@ -169,6 +172,54 @@ function main() {
           },
         },
       ]);
+    }
+    if (query.includes('statusCheckRollup')) {
+      const pull = state.pulls?.[variables.number];
+      if (!pull) fail('Could not resolve to a PullRequest');
+      const nodes = (state.checks ?? []).map((check) => ({
+        __typename: 'CheckRun',
+        status: 'COMPLETED',
+        conclusion: 'SUCCESS',
+        detailsUrl: null,
+        checkSuite: null,
+        ...check,
+      }));
+      const statusCheckRollup = nodes.length
+        ? { state: 'SUCCESS', contexts: { pageInfo: { hasNextPage: false }, nodes } }
+        : null;
+      const commit = { oid: state.checksSha ?? pull.head_sha, statusCheckRollup };
+      reply({
+        data: {
+          repository: {
+            pullRequest: {
+              number: pull.number,
+              state: pull.state.toUpperCase(),
+              headRefOid: pull.head_sha,
+              commits: { nodes: [{ commit }] },
+            },
+          },
+        },
+      });
+    }
+    if (query.includes('reviewThreads(')) {
+      const nodes = Object.entries(state.threads ?? {}).map(([id, thread]) => ({
+        id,
+        isResolved: thread.isResolved,
+        isOutdated: false,
+        path: 'src/a.ts',
+        line: 3,
+        originalLine: 3,
+        comments: {
+          pageInfo: { hasNextPage: false },
+          nodes: thread.comments.map((comment) => ({
+            databaseId: 1,
+            createdAt: '2026-10-03T00:00:00Z',
+            ...comment,
+          })),
+        },
+      }));
+      const reviewThreads = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+      reply([{ data: { repository: { pullRequest: { reviewThreads } } } }]);
     }
     if (query.includes('viewer {'))
       reply({
@@ -398,6 +449,21 @@ function main() {
       state_reason: issue.state_reason,
     });
   }
+  if (path === 'code-scanning/alerts' && method === 'GET') {
+    const { alertsError } = state;
+    if (alertsError) httpError(alertsError.status, alertsError.message);
+    reply(
+      Object.values(state.alerts ?? {})
+        .filter((alert) => alert.state === params.get('state'))
+        .map((alert) => ({
+          number: alert.number,
+          state: alert.state,
+          html_url: `${host}/${repo}/security/code-scanning/${alert.number}`,
+          rule: { id: alert.rule, severity: 'error' },
+          most_recent_instance: { location: { path: alert.path, start_line: 7 } },
+        })),
+    );
+  }
   if ((match = /^code-scanning\/alerts\/(\d+)$/.exec(path))) {
     const alert = state.alerts?.[match[1]];
     if (!alert) fail('Not Found (HTTP 404)');
@@ -563,6 +629,7 @@ function main() {
     if (state.mergeError) {
       const error = state.mergeError;
       state.mergeError = null;
+      Object.assign(state, state.afterMergeError);
       httpError(error.status ?? 'unknown', error.message, error);
     }
     if (pull.merged || pull.state !== 'open') httpError(405, 'Pull Request is not mergeable');

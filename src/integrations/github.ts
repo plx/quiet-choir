@@ -54,6 +54,7 @@ import {
   repoInfoRead,
   reviewsRestRead,
   reviewThreadsRead,
+  untriagedThreads,
   type GithubCodeScanning,
   type GithubCodeScanningState,
   type GithubIssue,
@@ -91,7 +92,6 @@ import {
   reviewNoteSchema,
   reviewTimeout,
   staleFromCompare,
-  untriagedThreads,
   validateReviewers,
   verdicts,
   waitChecksValueSchema,
@@ -120,6 +120,8 @@ import type {
   GithubAlertDismissResult,
   GithubCommentOptions,
   GithubCommentResult,
+  GithubGuardedPrMergeOptions,
+  GithubGuardedPrMergeResult,
   GithubIssueCloseOptions,
   GithubIssueCreateOptions,
   GithubIssueCreateResult,
@@ -214,6 +216,8 @@ export type {
   GithubAlertDismissResult,
   GithubCommentOptions,
   GithubCommentResult,
+  GithubGuardedPrMergeOptions,
+  GithubGuardedPrMergeResult,
   GithubIssueCloseOptions,
   GithubIssueCloseReason,
   GithubIssueCreateOptions,
@@ -236,6 +240,8 @@ export type {
   GithubPrEditField,
   GithubPrEditOptions,
   GithubPrEditResult,
+  GithubPrMergeGuardRefusal,
+  GithubPrMergeGuards,
   GithubPrMergeMethod,
   GithubPrMergeOptions,
   GithubPrMergeRefusal,
@@ -245,6 +251,7 @@ export type {
   GithubRerunFailedResult,
   GithubThreadReplyOptions,
   GithubThreadReplyResult,
+  GithubUnansweredThread,
   GithubWorkflowRunRef,
 } from './github-write-model.js';
 export type {
@@ -630,8 +637,13 @@ export interface GithubPullRequestWrites {
    * into another base returns `base-changed`; every attempt reads again, so a retry never merges
    * one retargeted meanwhile. A refused `PUT` reads again and returns `head-moved` (HTTP 409),
    * `not-mergeable` (HTTP 405, with GitHub's message) or throws for anything else. After a merge
-   * it reads until GitHub reports it merged, up to 20 reads 3 seconds apart. Other readiness
-   * (review threads, alerts) is the caller's to check.
+   * it reads until GitHub reports it merged, up to 20 reads 3 seconds apart.
+   *
+   * With `guards`, every attempt that would merge first reads what they name, right before the
+   * merge, and the first guard that does not hold returns `merged: false` with its name as the
+   * `reason` and what it found: failed, pending or missing `checks`, unanswered review `threads`,
+   * or open `alerts`. A pull request already merged at `sha` returns before them. A read that fails
+   * fails the attempt. Any other readiness is the caller's to check.
    *
    * GitHub refuses that `PUT` with HTTP 403 for a pull request in a native stack. The lowest open
    * one, which targets the base of the stack, then merges with `PUT .../merge-async`, the same
@@ -640,6 +652,12 @@ export interface GithubPullRequestWrites {
    * result, with its message. A stack GitHub does not report, an HTTP error or a merge still
    * pending after the polls throws.
    */
+  merge(
+    id: string,
+    args: GithubGuardedPrMergeOptions,
+    policy?: GithubWritePolicy,
+  ): Promise<GithubGuardedPrMergeResult>;
+  /** Merge without guards: whether the pull request is ready is the caller's to check. */
   merge(
     id: string,
     args: GithubPrMergeOptions,
@@ -1426,7 +1444,7 @@ function githubWaits(
                 status: aggregateReview(by.map((verdict) => verdict.status)),
                 headRefOid: view.headRefOid,
                 by,
-                untriagedThreads: untriagedThreads(threads, info.viewer),
+                untriagedThreads: untriagedThreads(threads, info.viewer).map((thread) => thread.id),
                 openAlerts: openAlertNumbers(settled),
               },
             };

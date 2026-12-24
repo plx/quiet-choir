@@ -20,10 +20,9 @@ runs. Flag any non-runtime file added under a package root.
 - An agent given a way to write to GitHub or push. Rosters deny `Bash(git push:*)` and allow only
   read-only `gh` subcommands. GitHub writes go through `quiet-choir/github` or the package's
   versioned steps, never through an agent.
-- A merge that is not the single `land/merge` step: guards reread on every attempt, then the REST
-  `PUT pulls/N/merge` with `sha` set to the gated head, or, only when GitHub answers that with its
-  403 for a stacked pull request, `PUT pulls/N/merge-async` with the same `sha` and
-  `merge_action=direct_merge`. Never auto-merge or a merge queue, and never a merge decided on
+- A merge that is not the single `land/merge` step: `pr.merge` of `quiet-choir/github` with `sha`
+  set to the gated head, `base` to the default branch, and the `checks` (unless `ci` is `ignore`),
+  `threads` and `alerts` `guards`. Never auto-merge or a merge queue, and never a merge decided on
   guards read in an earlier step.
 - A head published without a passing check suite at that exact head from a clean tree, or a push
   that is not `--force-with-lease` against the recorded tip.

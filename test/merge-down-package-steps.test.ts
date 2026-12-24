@@ -25,7 +25,6 @@ import {
   type WorkflowContext,
 } from '../src/index.js';
 import { github, type GithubClient } from '../src/integrations/github.js';
-import { parseGithubRepo, prHeadRead } from '../src/integrations/github-model.js';
 import { shimGit } from './git-shim.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
@@ -99,20 +98,34 @@ const { wasStacked } = await lib<{
 }>('prepare');
 const { landMerge } = await lib<{
   landMerge: (
-    ctx: WorkflowContext,
+    gh: GithubClient,
     id: string,
     input: {
-      repo: string;
       pr: number;
       head: string;
       base: string;
-      viewer: string;
       requiredChecks: readonly string[];
-      method?: 'merge' | 'rebase';
-      ignoreCi?: true;
+      method: 'squash' | 'merge' | 'rebase';
+      ignoreCi: boolean;
     },
   ) => Promise<unknown>;
 }>('land');
+const client = (ctx: WorkflowContext): GithubClient => github(ctx, { repo: 'acme/widgets' });
+/** The REST read of pull request 42 at `head`, onto the stack base `main`. */
+const pullRead = (head: string, base: string, merged: boolean): string =>
+  JSON.stringify({
+    number: 42,
+    html_url: 'https://github.com/acme/widgets/pull/42',
+    node_id: 'PR_42',
+    title: 'Add the widget',
+    body: null,
+    state: merged ? 'closed' : 'open',
+    merged,
+    merge_commit_sha: merged ? 'mmm' : null,
+    head: { ref: 'feature', sha: head },
+    base: { ref: base },
+    stack: { base: { ref: 'main' } },
+  });
 const { localCodexReview, REVIEW_SCRIPT } = await lib<{
   REVIEW_SCRIPT: string;
   localCodexReview: (
@@ -248,6 +261,20 @@ describe('runCheck', () => {
         'worktree belongs to another run (on merge-down/package/pr-2); re-run this PR from the start',
     });
     await expect(readFile(ran, 'utf8')).rejects.toThrow();
+  });
+
+  it('keeps its step identity, apart from the ticket package’s check (#685)', async () => {
+    // Nothing can be made below /dev/null, so the step settles as a failed check at once.
+    const input = { workdir: '/dev/null/worktree', dir: '/dev/null/state', label: 'check-0' };
+    const run = await runWorkflow(
+      definition((ctx) => runCheck(ctx, 'check', { ...input, pr: 1, command: 'npm run check' })),
+      { ...setup(), cwd: '/' },
+    );
+    expect(run.output).toMatchObject({ passed: false, head: null, failedStep: null });
+    // Another value would make a resume refuse every completed check. The version gives a new one.
+    expect(run.steps['check']?.fingerprint).toBe(
+      '8d88b5256ff4055d83e651a08c9874a59407b619bd5a27fd0ece330b1ac1fe04',
+    );
   });
 });
 
@@ -642,14 +669,12 @@ describe('remoteHead', () => {
 describe('landMerge on a GitHub stack (#747)', () => {
   const head = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
   const input = {
-    repo: 'acme/widgets',
     pr: 42,
     head,
     base: 'main',
-    viewer: 'merge-bot',
     requiredChecks: [] as readonly string[],
     method: 'merge' as const,
-    ignoreCi: true as const,
+    ignoreCi: true,
   };
 
   /**
@@ -666,14 +691,7 @@ describe('landMerge on a GitHub stack (#747)', () => {
     await mkdir(bin);
     const flag = join(real, 'merged');
     const calls = join(real, 'calls');
-    const pull = (merged: boolean) =>
-      JSON.stringify({
-        state: merged ? 'closed' : 'open',
-        merged,
-        merge_commit_sha: merged ? 'mmm' : null,
-        head: { sha: head },
-        base: { ref: base },
-      });
+    const pull = (merged: boolean) => pullRead(head, base, merged);
     const threads = JSON.stringify([
       {
         data: {
@@ -727,7 +745,7 @@ describe('landMerge on a GitHub stack (#747)', () => {
     await fakeStackGh(undefined, { failures: 3 });
     await expect(
       runWorkflow(
-        definition((ctx) => landMerge(ctx, 'land', input)),
+        definition((ctx) => landMerge(client(ctx), 'land', input)),
         setup(),
       ),
     ).rejects.toThrow('did not accept the asynchronous merge');
@@ -736,22 +754,22 @@ describe('landMerge on a GitHub stack (#747)', () => {
   it('retries the asynchronous request after an HTTP error', async () => {
     const calls = await fakeStackGh(undefined, { failures: 1 });
     const landed = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land', input)),
+      definition((ctx) => landMerge(client(ctx), 'land', input)),
       setup(),
     );
-    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm' });
     expect((await requests(calls)).filter((line) => line.includes('merge-async'))).toHaveLength(2);
   });
 
   it('refuses a stacked PR above the lowest open one, without a merge of either kind', async () => {
     const calls = await fakeStackGh(undefined, { base: 'feature-below' });
     const landed = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land', input)),
+      definition((ctx) => landMerge(client(ctx), 'land', input)),
       setup(),
     );
     expect(landed.output).toEqual({
       merged: false,
-      reason: 'base is feature-below, expected main',
+      reason: 'the PR no longer targets main',
     });
     expect(await requests(calls)).toEqual([]);
   });
@@ -761,7 +779,7 @@ describe('landMerge on a GitHub stack (#747)', () => {
     async (status) => {
       const calls = await fakeStackGh(undefined, { status });
       const landed = await runWorkflow(
-        definition((ctx) => landMerge(ctx, 'land', input)),
+        definition((ctx) => landMerge(client(ctx), 'land', input)),
         setup(),
       );
       expect(landed.output).toEqual({
@@ -777,20 +795,20 @@ describe('landMerge on a GitHub stack (#747)', () => {
   it('polls the pending request a 409 names', async () => {
     const calls = await fakeStackGh('{"status":"409","message":"pending","details":{"uuid":"u1"}}');
     const landed = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land', input)),
+      definition((ctx) => landMerge(client(ctx), 'land', input)),
       setup(),
     );
-    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm' });
     expect(await readFile(calls, 'utf8')).toContain('merge-async/u1');
   });
 
   it('merges a stacked PR asynchronously at the gated head with the merge method', async () => {
     const calls = await fakeStackGh();
     const landed = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land', input)),
+      definition((ctx) => landMerge(client(ctx), 'land', input)),
       setup(),
     );
-    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm', acted: true });
+    expect(landed.output).toEqual({ merged: true, mergeCommit: 'mmm' });
     const log = await readFile(calls, 'utf8');
     expect(log).toContain('merge_method=merge');
     expect(log).toContain('merge_action=direct_merge');
@@ -802,12 +820,12 @@ describe('landMerge on a GitHub stack (#747)', () => {
 describe('landMerge', () => {
   const head = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
   const input = {
-    repo: 'acme/widgets',
     pr: 42,
     head,
     base: 'main',
-    viewer: 'merge-bot',
     requiredChecks: [] as readonly string[],
+    method: 'squash' as const,
+    ignoreCi: false,
   };
 
   /** A fake `gh` that answers the landing reads and counts merge PUTs in `<real>/puts`. */
@@ -819,14 +837,7 @@ describe('landMerge', () => {
   }): Promise<string> {
     const bin = join(real, 'bin');
     await mkdir(bin);
-    const pull = (merged: boolean) =>
-      JSON.stringify({
-        state: merged ? 'closed' : 'open',
-        merged,
-        merge_commit_sha: merged ? 'mmm' : null,
-        head: { sha: head },
-        base: { ref: 'main' },
-      });
+    const pull = (merged: boolean) => pullRead(head, 'main', merged);
     const run = (name: string, conclusion = 'SUCCESS') => ({
       __typename: 'CheckRun',
       name,
@@ -887,7 +898,7 @@ describe('landMerge', () => {
         '#!/bin/sh',
         `case "$*" in`,
         `  *"-X PUT"*) echo put >> '${puts}'; echo "$*" >> '${puts}.args'; echo '{"merged":true,"sha":"mmm"}';;`,
-        `  *"commits(last: 1)"*) echo "$*" > '${puts}.head'; echo '${rollupBody}';;`,
+        `  *"commits(last: 1)"*) echo '${rollupBody}';;`,
         `  *reviewThreads*) echo '${threads}';;`,
         `  *code-scanning*) echo '[]';;`,
         `  *) if [ -f '${puts}' ]; then echo '${pull(true)}'; else echo '${pull(false)}'; fi;;`,
@@ -902,7 +913,7 @@ describe('landMerge', () => {
   const land = async (requiredChecks: readonly string[]) =>
     (
       await runWorkflow(
-        definition((ctx) => landMerge(ctx, 'land', { ...input, requiredChecks })),
+        definition((ctx) => landMerge(client(ctx), 'land', { ...input, requiredChecks })),
         setup(),
       )
     ).output;
@@ -921,7 +932,7 @@ describe('landMerge', () => {
     await rm(file);
     await rm(`${file}.args`);
     const merged = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land-merge', { ...input, method: 'merge' })),
+      definition((ctx) => landMerge(client(ctx), 'land-merge', { ...input, method: 'merge' })),
       { ...setup(), runId: 'test-merge' },
     );
     expect(merged.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
@@ -930,10 +941,10 @@ describe('landMerge', () => {
 
   it('refuses red CI at landing unless CI is ignored (#738)', async () => {
     const file = await fakeGh({ oid: head, checks: [], failed: ['macos'] });
-    expect(await land([])).toEqual({ merged: false, reason: 'CI is failure at landing: macos' });
+    expect(await land([])).toEqual({ merged: false, reason: 'failed checks: macos' });
     expect(await puts(file)).toBe('');
     const ignored = await runWorkflow(
-      definition((ctx) => landMerge(ctx, 'land-ignore', { ...input, ignoreCi: true })),
+      definition((ctx) => landMerge(client(ctx), 'land-ignore', { ...input, ignoreCi: true })),
       { ...setup(), runId: 'test-ignore' },
     );
     expect(ignored.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
@@ -958,16 +969,14 @@ describe('landMerge', () => {
       runs: [ran('CANCELLED', 1), ran('FAILURE', 2), ran('SUCCESS', 3)],
     });
     expect(await land(['test (26)'])).toMatchObject({ merged: true, mergeCommit: 'mmm' });
-    // The step's own copy of the head query stays the one the waits send.
-    const [, , ...argv] = prHeadRead(parseGithubRepo(input.repo), input.pr).argv;
-    expect(await puts(`${file}.head`)).toBe(`api ${argv.join(' ')}\n`);
+    expect(await puts(file)).toBe('put\n');
   });
 
   it('refuses a required check that is absent at landing, without merging', async () => {
     const file = await fakeGh({ oid: head, checks: ['Quality'] });
     expect(await land(['test (22)', 'Quality'])).toEqual({
       merged: false,
-      reason: 'required checks missing at landing: test (22)',
+      reason: 'required checks missing: test (22)',
     });
     expect(await puts(file)).toBe('');
   });
@@ -976,8 +985,19 @@ describe('landMerge', () => {
     const file = await fakeGh({ oid: head, checks: [] });
     expect(await land(['test (22)'])).toMatchObject({
       merged: false,
-      reason: 'required checks missing at landing: test (22)',
+      reason: 'required checks missing: test (22)',
     });
+    expect(await puts(file)).toBe('');
+  });
+
+  it('refuses a PR whose head moved, naming the new head', async () => {
+    const file = await fakeGh({ oid: head, checks: [] });
+    const gated = '9f8e7d6c5b4a39281706f5e4d3c2b1a099887766';
+    const moved = await runWorkflow(
+      definition((ctx) => landMerge(client(ctx), 'land', { ...input, head: gated })),
+      setup(),
+    );
+    expect(moved.output).toEqual({ merged: false, reason: `head moved to ${head}` });
     expect(await puts(file)).toBe('');
   });
 
@@ -986,7 +1006,7 @@ describe('landMerge', () => {
     const file = await fakeGh({ oid: other, checks: ['Quality'] });
     expect(await land([])).toEqual({
       merged: false,
-      reason: `CI rollup is for ${other}, not the gated head ${head}`,
+      reason: `the checks are those of ${other}, not ${head}`,
     });
     expect(await puts(file)).toBe('');
   });

@@ -159,6 +159,17 @@
   cap under the default capture, the error's `processResult` now keeps only the end of a stream, and
   under `capture: 'error'` it has an excerpt. Completed steps replay unchanged. The record schema
   revision is 29.
+- Let `pr.merge` of `quiet-choir/github` check that a pull request is ready right before it merges
+  (#679; amends ADR 0047). Pass `guards: { checks: true, threads: true, alerts: true }`, any of
+  them, or `checks: { required: ['NAME'] }`. Every attempt reads them again, so a retry or a resume
+  never merges on what an earlier attempt read. A failed, pending or missing check, an unanswered
+  review thread or an open code-scanning alert comes back as `merged: false`, with `checks`,
+  `threads` or `alerts` as the `reason` and what was found. A merge without `guards` does not
+  change. The merge-down package now lands with them instead of its own copy of the merge. Its land
+  step has another identity, so an unfinished run must finish on the older build. Two outcomes there
+  no longer end the run as `blocked`. An answer from GitHub that is no refusal, such as a 403 or a
+  502, fails the run, and a resume tries again. A PR merged at another head fails the run for good,
+  so start a new one if you still need it.
 - Resume a run at once after its cancelled `git worktree add` left a `.git` file without its
   registration (#899; amends ADR 0022). The resume stopped with
   `Interrupted worktree metadata is missing.` until someone ran `workflow clean`. The unfinished

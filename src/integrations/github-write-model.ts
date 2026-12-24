@@ -16,7 +16,12 @@ import {
   graphqlArgv,
   incomplete,
   INCOMPLETE_COLLECTION_PARAM,
+  untriagedThreads,
+  type GithubCodeScanning,
+  type GithubCodeScanningAlert,
+  type GithubPullRequestHead,
   type GithubRepo,
+  type GithubReviewThread,
 } from './github-model.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -1109,6 +1114,39 @@ export interface GithubPrMergeOptions {
    * `base-changed`, before the `PUT`, a pull request that now targets another base.
    */
   readonly base?: string;
+  /** See {@link GithubGuardedPrMergeOptions}, which gives `guards`. */
+  readonly guards?: undefined;
+}
+
+/**
+ * What must hold for `pr.merge` to merge, read again in every attempt right before the merge; at
+ * least one. They are checked in this order, and the first that does not hold refuses the merge.
+ */
+export interface GithubPrMergeGuards {
+  /**
+   * No check of `sha` failed or is pending, by the rules of {@link summarizeChecks}, and every name
+   * in `required` is among them. With `true`, or with nothing required, a commit without checks
+   * passes.
+   */
+  readonly checks?:
+    | boolean
+    | {
+        /** Names of the checks that must be on `sha`; may be empty. */
+        readonly required: readonly string[];
+      };
+  /** Every unresolved review thread has its last comment from the authenticated viewer. */
+  readonly threads?: boolean;
+  /**
+   * No code-scanning alert is open on `refs/pull/N/merge`. A repository without code scanning, or
+   * without an analysis yet, passes.
+   */
+  readonly alerts?: boolean;
+}
+
+/** Arguments of `pr.merge` with `guards`. */
+export interface GithubGuardedPrMergeOptions extends Omit<GithubPrMergeOptions, 'guards'> {
+  /** What must hold right before the merge; at least one. */
+  readonly guards: GithubPrMergeGuards;
 }
 
 /** Why `pr.merge` did not merge. */
@@ -1149,6 +1187,54 @@ export type GithubPrMergeResult =
       /** Why the merge was refused, in GitHub's words when it refused; null when a read did. */
       readonly message: string | null;
     };
+
+/** A review thread that refused a merge. */
+export type GithubUnansweredThread = Pick<
+  GithubReviewThread,
+  'id' | 'path' | 'line' | 'author' | 'title' | 'url'
+>;
+
+/** Why a guard of `pr.merge` did not let it merge; `reason` is the guard's name. */
+export type GithubPrMergeGuardRefusal = {
+  /**
+   * Not merged, and this attempt requested no merge. An asynchronous merge that an earlier attempt
+   * requested is not withdrawn, so GitHub may still merge.
+   */
+  readonly merged: false;
+  /** Pull request number. */
+  readonly number: number;
+  /** The head SHA the step observed, always `sha`. */
+  readonly head: string;
+  /** What the guard found, in one line. */
+  readonly message: string;
+} & (
+  | {
+      /** The `checks` guard refused. */
+      readonly reason: 'checks';
+      /**
+       * `failure` or `pending`: the named checks are. `missing`: the named required checks are
+       * not on the commit. `stale`: GitHub still reported the checks of another commit.
+       */
+      readonly state: 'failure' | 'pending' | 'missing' | 'stale';
+      /** The checks' names; empty for `stale`. */
+      readonly checks: readonly string[];
+    }
+  | {
+      /** The `threads` guard refused. */
+      readonly reason: 'threads';
+      /** The unresolved threads whose last comment is not the viewer's. */
+      readonly threads: readonly GithubUnansweredThread[];
+    }
+  | {
+      /** The `alerts` guard refused. */
+      readonly reason: 'alerts';
+      /** The open alerts. */
+      readonly alerts: readonly GithubCodeScanningAlert[];
+    }
+);
+
+/** Result of `pr.merge` with `guards`: also what a guard refused. */
+export type GithubGuardedPrMergeResult = GithubPrMergeResult | GithubPrMergeGuardRefusal;
 
 /** Arguments of `checks.rerunFailed`. */
 export interface GithubRerunFailedOptions {
@@ -1245,6 +1331,51 @@ export const prMergeResultSchema: z.ZodType<GithubPrMergeResult> = z.discriminat
     reason: z.enum(['head-moved', 'not-mergeable', 'closed', 'base-changed']),
     head: z.string(),
     message: z.string().nullable(),
+  }),
+]);
+
+const guardRefusal = z.object({
+  merged: z.literal(false),
+  number: issueNumber,
+  head: z.string(),
+  message: z.string(),
+});
+
+/** Step schema of `pr.merge` with `guards`. @internal */
+export const guardedPrMergeResultSchema: z.ZodType<GithubGuardedPrMergeResult> = z.union([
+  prMergeResultSchema,
+  guardRefusal.extend({
+    reason: z.literal('checks'),
+    state: z.enum(['failure', 'pending', 'missing', 'stale']),
+    checks: z.array(z.string()),
+  }),
+  guardRefusal.extend({
+    reason: z.literal('threads'),
+    threads: z.array(
+      z.object({
+        id: z.string(),
+        path: z.string(),
+        line: z.int().nullable(),
+        author: z.string(),
+        title: z.string(),
+        url: z.string().nullable(),
+      }),
+    ),
+  }),
+  guardRefusal.extend({
+    reason: z.literal('alerts'),
+    alerts: z.array(
+      z.object({
+        number: issueNumber,
+        rule: z.string().nullable(),
+        severity: z.string().nullable(),
+        path: z.string().nullable(),
+        line: z.int().nullable(),
+        message: z.string(),
+        state: z.string(),
+        url: z.string(),
+      }),
+    ),
   }),
 ]);
 
@@ -1615,6 +1746,83 @@ export function mergePrecheck(
   if (pull.state !== 'open') return 'closed';
   if (pull.head.sha !== sha) return 'head-moved';
   return base === null || pull.base.ref === base ? 'put' : 'base-changed';
+}
+
+/** What a guard refuses to merge: the pull request and its pinned head. @internal */
+export interface GuardedMerge {
+  /** Pull request number. */
+  readonly number: number;
+  /** The head SHA to merge. */
+  readonly sha: string;
+}
+
+/**
+ * What the `checks` guard finds in the pull request's head read, or null when it passes. The checks
+ * belong to the last commit, which a lagging read can show as another one than `sha`; such a read
+ * says nothing about `sha`, so it refuses. @internal
+ */
+export function checksRefusal(
+  { number, sha }: GuardedMerge,
+  read: GithubPullRequestHead,
+  required: readonly string[],
+): GithubGuardedPrMergeResult | null {
+  if (read.headRefOid !== sha)
+    return { merged: false, number, reason: 'head-moved', head: read.headRefOid, message: null };
+  const refused = (
+    state: 'failure' | 'pending' | 'missing' | 'stale',
+    checks: readonly string[],
+    message: string,
+  ) => ({ merged: false, number, head: sha, message, reason: 'checks', state, checks }) as const;
+  if (read.rollupOid !== sha)
+    return refused(
+      'stale',
+      [],
+      `the checks are those of ${read.rollupOid ?? 'no commit'}, not ${sha}`,
+    );
+  const { state, failed, pending, items } = read.checks;
+  if (state === 'failure') return refused(state, failed, `failed checks: ${failed.join(', ')}`);
+  if (state === 'pending') return refused(state, pending, `pending checks: ${pending.join(', ')}`);
+  const present = new Set(items.map((item) => item.name));
+  const missing = required.filter((name) => !present.has(name));
+  if (missing.length === 0) return null;
+  return refused('missing', missing, `required checks missing: ${missing.join(', ')}`);
+}
+
+/**
+ * What the `threads` guard finds: the unresolved threads whose last comment is not `viewer`'s, or
+ * null when it passes. @internal
+ */
+export function threadsRefusal(
+  { number, sha }: GuardedMerge,
+  read: readonly GithubReviewThread[],
+  viewer: string,
+): GithubPrMergeGuardRefusal | null {
+  const threads = untriagedThreads(read, viewer).map(({ id, path, line, author, title, url }) => ({
+    id,
+    path,
+    line,
+    author,
+    title,
+    url,
+  }));
+  if (threads.length === 0) return null;
+  const listed = threads.map(({ id, author, title }) => `${id} (${author}: ${title})`);
+  const message = `unanswered review threads: ${listed.join('; ')}`;
+  return { merged: false, number, head: sha, message, reason: 'threads', threads };
+}
+
+/** What the `alerts` guard finds in a read of the open alerts, or null when it passes. @internal */
+export function alertsRefusal(
+  { number, sha }: GuardedMerge,
+  { alerts }: GithubCodeScanning,
+): GithubPrMergeGuardRefusal | null {
+  if (alerts.length === 0) return null;
+  const listed = alerts.map(
+    (alert) =>
+      `#${String(alert.number)} ${String(alert.rule)} ${String(alert.path)}:${String(alert.line)}`,
+  );
+  const message = `open code-scanning alerts: ${listed.join('; ')}`;
+  return { merged: false, number, head: sha, message, reason: 'alerts', alerts };
 }
 
 /** What a refused PUT means after the pull request is read again. @internal */

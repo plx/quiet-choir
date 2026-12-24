@@ -11,7 +11,6 @@ import type {
   GithubCodeScanning,
   GithubPullRequestHead,
   GithubPullRequestState,
-  GithubReviewThread,
   RawPullRequestStateResponse,
 } from './github-model.js';
 
@@ -734,13 +733,6 @@ export function aggregateReview(
   if (statuses.includes('findings')) return 'findings';
   if (statuses.includes('error')) return 'error';
   return 'clean';
-}
-
-/** Unresolved threads whose last comment is not the viewer's: nobody has answered them. @internal */
-export function untriagedThreads(threads: readonly GithubReviewThread[], viewer: string): string[] {
-  return threads
-    .filter((thread) => !thread.isResolved && thread.lastAuthor !== viewer)
-    .map((thread) => thread.id);
 }
 
 /** Open alert numbers, or none when code scanning is unavailable. @internal */
