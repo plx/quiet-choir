@@ -444,12 +444,13 @@ Use `onError: 'return'` when a local, agent, command or file failure selects a f
 failures as `settled-failed`. Those outcomes replay without another call. Throwing remains the
 default; a caught throwing call may heal and change the replay path. Cancellation still rejects.
 
-A saved failure is final, so do not save one that only says "not now". With
-`throwOn: ['rate-limit', 'overloaded']` beside `onError: 'return'`, a used-up usage window or an
-overloaded provider fails the run instead of selecting the fallback, and `workflow resume` makes the
-call again. Agent calls, `ctx.step`, `ctx.decide`, `ctx.map` and `ctx.workflow` take it. The
-patterns of `quiet-choir/std` and the shipped packages set it. Leave it out when the fallback asks
-another provider.
+A saved failure is final, so do not save one that says nothing about the work. With
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` beside `onError: 'return'`, a used-up
+usage window, an overloaded provider or an expired login fails the run instead of selecting the
+fallback, and `workflow resume` makes the call again. Agent calls, `ctx.step`, `ctx.decide`,
+`ctx.map` and `ctx.workflow` take it. The patterns of `quiet-choir/std` and the shipped packages set
+this list, which is also `std.patterns.throwOn`. Leave it out when the fallback asks another
+provider.
 
 Use one ID with `retry: { maxAttempts: 3, delayMs: 100, on: ['transient'] }` for transient retries
 (`rate-limit`, `overloaded`, `timeout`). Retry policy can change on resume; `onError` is step
@@ -502,7 +503,7 @@ Pass `onError: 'return'` to retain every item's outcome, including mapper-body e
 const reviews = await ctx.map(
   'reviews',
   topics,
-  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+  { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded', 'authentication'] },
   (topic) => ctx.claude.text('review', { prompt: topic }),
 );
 const accepted = reviews.flatMap((review) => (review.ok ? [review.value.output] : []));

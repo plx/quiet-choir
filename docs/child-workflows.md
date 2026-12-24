@@ -75,7 +75,7 @@ const review = await ctx.workflow(
   'review',
   reviewer,
   { diff },
-  { onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+  { onError: 'return', throwOn: ['rate-limit', 'overloaded', 'authentication'] },
 );
 if (!review.ok) return { status: 'unreviewed', reason: review.error.message };
 ```

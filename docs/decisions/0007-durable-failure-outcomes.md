@@ -30,7 +30,8 @@ Amended by #24 on 2026-12-24 (the kinds `no-report` and `declined`; `declined` i
 schema failure is one `path: message` line per broken rule instead of Zod's JSON dump; a message
 that is already saved replays as it was). Amended by #23 on 2026-12-24 (an agent call does not retry
 what a new session would repeat, and Claude's structured-output failure is `schema`). Amended by
-#791 on 2026-12-24 (an expired or missing Codex login is `authentication`).
+#791 on 2026-12-24 (an expired or missing Codex login is `authentication`, which std and the
+packages do not save either).
 
 ## Context
 
@@ -621,3 +622,10 @@ codex-cli 0.157.1, 0.160.0 and 0.180.0 print the first sentence, with the three 
 refresh token and without one, against a loopback login server. The reason of another account and
 the second sentence were read in the programs, not printed. `Failed to refresh token: <status> ...`
 stays `unknown`: the login server failed, and the login may still be good.
+
+A login says nothing about the work, and an expired one fails every call until someone signs in
+again. So the shipped packages and every pattern of `quiet-choir/std` now list `authentication`
+beside `rate-limit` and `overloaded`. The list is public as `std.patterns.throwOn`
+([ADR 0068](0068-standard-library-scope.md)). `authentication` does not join `'transient'`: a retry
+in the same run would fail in the same way. The price is that a run stops when one provider is
+logged out, also when another still answers. A used-up window already does the same.

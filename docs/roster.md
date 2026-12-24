@@ -657,12 +657,12 @@ two loops in one workflow do not collide, and `prompts` replaces the default rev
 prompts. `std.patterns.tolerantPanel` (team `std.patterns.PanelTeam`, one `panelist` slot) asks the
 panelist about each item under `ctx.map(id, items, { concurrency, onError: 'return' })` as
 `<id>/<index>/answer`, optionally with a `schema`, and returns `{ quorum, answers, failed }`: a
-failed vote is journaled, so a resume does not retry it into a different quorum. A `rate-limit` or
-`overloaded` failure is not a vote; it fails the run, and a resume asks again. Its optional
-`version` is the map's `version`, a revision for the `prompt` function, the `schema` and the
-panelist's configuration, which the settled map's fingerprint does not show. Both check their team
-before any effect, so an unfilled slot throws `Team slot <name> is not filled.` instead of being
-journaled as a failed call.
+failed vote is journaled, so a resume does not retry it into a different quorum. A failure of a kind
+in `std.patterns.throwOn` (`rate-limit`, `overloaded` and `authentication`) is not a vote; it fails
+the run, and a resume asks again. Its optional `version` is the map's `version`, a revision for the
+`prompt` function, the `schema` and the panelist's configuration, which the settled map's
+fingerprint does not show. Both check their team before any effect, so an unfilled slot throws
+`Team slot <name> is not filled.` instead of being journaled as a failed call.
 
 `ReviewTeam.from(record)` is the one convenience. It picks the slot keys from any record that has
 them, so `ReviewTeam.from(ctx.roster)` fills a team whose roster entries use the slot names, and

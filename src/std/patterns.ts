@@ -8,9 +8,10 @@
  * Call a pattern with the context its team was bound from: an agent read from
  * `ctx.within(p).roster` keeps the `p/` prefix wherever it is called, so pass that same view.
  *
- * Where a pattern tolerates a failed call, the failure is saved, and a resume replays it. A
- * `rate-limit` or `overloaded` failure is never tolerated: it says "not now" and nothing about the
- * work, so it fails the run, and a resume makes the call again.
+ * Where a pattern tolerates a failed call, the failure is saved, and a resume replays it. A failure
+ * of a kind in {@link throwOn} is never tolerated: a used-up usage window, an overloaded provider
+ * and an expired login say nothing about the work, so it fails the run, and a resume makes the call
+ * again.
  *
  * Every result interface `XResult` has a Zod schema of the same name, so a workflow can return a
  * pattern's result as its output (`defineWorkflow({ output: std.patterns.GateResult, ... })`) and
@@ -32,7 +33,7 @@ import {
 } from '../index.js';
 import { Count, throwOn } from './pattern-kit.js';
 
-export type { CallDefaults } from './pattern-kit.js';
+export { throwOn, type CallDefaults } from './pattern-kit.js';
 export * from './panels.js';
 export * from './revise.js';
 export * from './select.js';
@@ -191,7 +192,7 @@ export function TolerantPanelResult<O = string>(
  * Ask `team.panelist` about every item and decide a quorum over the answers that succeeded. The
  * calls run under `ctx.map(id, items, { concurrency, onError: 'return', throwOn })`, so each whole
  * item outcome, failure included, is journaled: a failed vote stays failed on resume instead of
- * being retried into a different quorum. A `rate-limit` or `overloaded` failure is not a vote: it
+ * being retried into a different quorum. A failure of a kind in {@link throwOn} is not a vote: it
  * rejects, and a resume asks again. Cancellation, configuration and checkpoint failures reject too.
  * The settled map fingerprints the items but not the `prompt` function or the `schema`; set
  * `version` to refuse replay after changing them.

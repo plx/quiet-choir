@@ -322,10 +322,11 @@ export interface AgentOptions {
   readonly onError?: ErrorMode | undefined;
   /**
    * With `onError: 'return'`, throw a final failure of these kinds instead of saving it, so the run
-   * fails and a resume calls the agent again. Use `['rate-limit', 'overloaded']` when "not now" must
-   * not take the workflow's fallback branch for good. A settled map or child around the call needs
-   * its own `throwOn`. It applies after the retries, is refused without `onError: 'return'`, and is
-   * policy, not replay identity: a failure that is already saved still replays.
+   * fails and a resume calls the agent again. Use `['rate-limit', 'overloaded', 'authentication']`
+   * (`std.patterns.throwOn` of `quiet-choir/std`) when a failure that says nothing about the work
+   * must not take the workflow's fallback branch for good. A settled map or child around the call
+   * needs its own `throwOn`. It applies after the retries, is refused without `onError: 'return'`,
+   * and is policy, not replay identity: a failure that is already saved still replays.
    */
   readonly throwOn?: readonly ErrorKindFilter[] | undefined;
   /**

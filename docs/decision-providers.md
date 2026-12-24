@@ -77,7 +77,8 @@ takes:
 - `questions`: at least one named question.
 
 `onError: 'return'` gives a `Settled` result instead of a rejection, as for any step, and
-`throwOn: ['rate-limit', 'overloaded']` keeps it from saving a 429 or 5xx as the final outcome.
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` keeps it from saving a 429, 5xx or 401 as
+the final outcome.
 
 ## Providers
 

@@ -62,10 +62,11 @@ node bin/run.js workflow execute packages/execute-epic-ticket.quiet-choir \
   every completed effect: the survey, agent calls, the check suite, the push, the PR and, inside the
   `land/` frame, every completed effect of the child. The survey is frozen within a run, which pins
   the candidate; a new run reads the epic again.
-- When an agent call fails because the usage window is used up (`rate-limit`) or the provider is
-  `overloaded`, here or in the landing child, the run fails there instead of ending `blocked`. Wait
-  for the window, then resume it with the same command, before you start another run on the same
-  `root`. Any other failure of an agent still ends in a status.
+- When an agent call fails because the usage window is used up (`rate-limit`), the provider is
+  `overloaded` or the login has expired (`authentication`), here or in the landing child, the run
+  fails there instead of ending `blocked`. Wait for the window or sign in again, then resume it with
+  the same command, before you start another run on the same `root`. Any other failure of an agent
+  still ends in a status.
 - Read the record with `node bin/run.js workflow inspect <run-id> --json` (the run's `output`). The
   human `inspect` view shows the landing child in its workflow tree as
   `land: merge-down-pr@1 completed`.

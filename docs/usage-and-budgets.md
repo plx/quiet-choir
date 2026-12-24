@@ -309,7 +309,7 @@ percentages are the CLI's report at the end of that call, not a reservation.
 A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. A
 throwing call then fails the run, and `workflow resume` makes it again once the window is open. A
 call or map with `onError: 'return'` saves the failure for good, unless it sets
-`throwOn: ['rate-limit', 'overloaded']`
+`throwOn: ['rate-limit', 'overloaded', 'authentication']`
 ([ADR 0007](decisions/0007-durable-failure-outcomes.md#amendment-failures-that-must-not-be-saved-799)).
 With the gate below, the run waits for the window instead.
 

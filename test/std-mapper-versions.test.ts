@@ -1,6 +1,7 @@
 // What the settled maps and calls of every std pattern have in common. Each map is identified by a
 // versioned constant, not by the mapper's built source (#663), so a release that only reformats a
-// pattern does not refuse in-flight runs. And none saves a rate limit or an overload (#799).
+// pattern does not refuse in-flight runs. And none saves a failure that says nothing about the work
+// (#799, #791).
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
@@ -287,11 +288,19 @@ const failure = (kind: ErrorKind) =>
     stdout: '',
   });
 
+/** The kinds no pattern saves, with the newest first, so that every pattern's first call gets it. */
+const kinds = ['authentication', 'rate-limit', 'overloaded'] as const satisfies ErrorKind[];
+
+it('names the failures that no pattern saves in one public, frozen list', () => {
+  expect([...patterns.throwOn].sort()).toEqual([...kinds].sort());
+  expect(Object.isFrozen(patterns.throwOn)).toBe(true);
+});
+
 it.for([
   ...Object.entries(cases).map(([name, { run }]) => [name, run] as const),
   ...Object.entries(others),
 ])(
-  '%s fails the run when any of its calls is rate limited or overloaded, and a resume completes it',
+  '%s fails the run when one of its calls says nothing about the work, and a resume completes it',
   async ([name, run], { stateDir, runs }) => {
     const options = await setUp(name, stateDir);
     const healthy = new ScriptedHarness(answer);
@@ -299,7 +308,7 @@ it.for([
     const steps = healthy.ids();
     expect(steps.length).toBeGreaterThan(0);
     for (const [index, stepId] of steps.entries()) {
-      const kind = index % 2 === 0 ? 'rate-limit' : 'overloaded';
+      const kind = kinds[index % kinds.length] ?? 'authentication';
       let limited = true;
       const harness = new ScriptedHarness((request) => {
         if (limited && request.stepId === stepId) throw failure(kind);

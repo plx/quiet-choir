@@ -160,6 +160,14 @@
   `workflow inspect` shows each value and its source. With a fixture harness only flags and
   `RunOptions` count. The merge-down, execute-epic-ticket and epic-burndown packages ask for neither
   step. The new fields are record schema revision 34.
+- Fail the run, resumably, on an expired or missing login instead of saving it as the final failure
+  (#791; amends ADR 0007 and 0068). `authentication` joins `rate-limit` and `overloaded` in the
+  `throwOn` list of every pattern of `quiet-choir/std`, of `std.flow.waves` and `std.flow.each`, and
+  of the merge-down and execute-epic-ticket packages. When the login expired in the middle of a
+  panel, the missing answers were saved, and the run completed without them. Now sign in again and
+  resume the run. This also stops a run when only one of two providers is logged out. The list is
+  public as `std.patterns.throwOn`. Use it in your own workflows, or add `'authentication'` to the
+  lists you wrote.
 - Classify an expired or missing Codex login as `authentication` (#791; amends ADR 0007). When Codex
   cannot renew a ChatGPT login, it prints `Your access token could not be refreshed ...` or
   `Your authentication session could not be refreshed automatically. ...` without an HTTP status,

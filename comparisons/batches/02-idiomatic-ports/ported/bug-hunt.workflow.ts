@@ -1,5 +1,6 @@
 // Idiomatic rewrite of the pinned MIT upstream; see ../LICENSE and ../notes.json.
 import { defineWorkflow, z } from 'quiet-choir';
+import { patterns } from 'quiet-choir/std';
 import { readers } from './roster.js';
 import { Path, json } from './support.js';
 
@@ -79,7 +80,7 @@ export default defineWorkflow({
       const found = await round.map(
         'finders',
         panel,
-        { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+        { concurrency: 3, onError: 'return', throwOn: patterns.throwOn },
         (lens) =>
           round.roster.Reader.value('find', {
             schema: z.object({ bugs: z.array(Bug).max(20) }),
@@ -107,7 +108,7 @@ export default defineWorkflow({
         const results = await round.map(
           ctx.id('skeptics', index),
           Array.from({ length: votes }, (_, vote) => vote),
-          { concurrency: 3, onError: 'return', throwOn: ['rate-limit', 'overloaded'] },
+          { concurrency: 3, onError: 'return', throwOn: patterns.throwOn },
           (vote) =>
             round.roster.Reader.value('verify', {
               schema: z.object({ refuted: z.boolean(), reasoning: z.string().min(1) }),

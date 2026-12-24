@@ -170,8 +170,8 @@ usage lines. Only Claude reports windows; Codex attempts are unchanged.
 ### Gate on the windows
 
 A call that hits a used-up window fails with the kind `rate-limit`, from Claude and from Codex. Add
-`throwOn: ['rate-limit', 'overloaded']` to every call and settled map with `onError: 'return'`, so
-that this fails the run resumably instead of being saved
+`throwOn: ['rate-limit', 'overloaded', 'authentication']` to every call and settled map with
+`onError: 'return'`, so that this fails the run resumably instead of being saved
 ([failures that say "not now"](workflow-authoring.md#failures-that-say-not-now)). With the gate
 below, the run waits for the window instead.
 
