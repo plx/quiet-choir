@@ -44,7 +44,8 @@
   commit that the handle's snapshot records, so a failed step no longer leaves another one for the
   next step's snapshot. When the submodule does not have that commit, the run stops with a
   configuration error that says what to delete. No reset goes through a link into a submodule of the
-  main checkout. The one after the hook `worktree.created` did, and it deleted open edits there. In
+  main checkout. The one after the hook `worktree.created` did, and it deleted open edits there.
+  Such a link is now removed, with any version of Git; newer ones refused to reset the checkout. In
   a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
   handle fail.
 - Claim all completed work of an item that a `cancelSiblings` map with `onError: 'return'` cancels

@@ -275,7 +275,9 @@ branch stays where that effect left it, and the next effect starts at the handle
 on the branch. A submodule goes back to the commit that the snapshot records. If the submodule does
 not have that commit, the run stops with a configuration error: delete the directory that it names
 and resume. The runtime never goes through a link into a submodule of your main checkout, so work in
-progress there is safe when an effect, the hook or `worktrees.setup` links its directory.
+progress there is safe when an effect, the hook or `worktrees.setup` links its directory. The reset
+removes such a link. Only `worktrees.setup` can keep a submodule linked, because it runs again
+before every effect; a hook that links one gets a warning, and the directory is empty again.
 
 Local `StepContext.cwd` is the mapped execution directory; the handle's `path` is the repository
 root. Write through managed effects, not body code using `handle.path`: body code reruns and

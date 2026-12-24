@@ -511,8 +511,11 @@ not make the checkout again by itself, because that would lose the ignored files
 
 A checkout can lead to a submodule of the user's main checkout, through a link in the place of a
 directory or through a `.git` file. `worktrees.setup` and the hook are the usual authors of such a
-link. The runtime puts back only a submodule whose own checkout is inside this one. A link stays or
-goes as Git's own reset decides, and nothing is written behind it. A `.git` file that leads to a
+link. The runtime puts back only a submodule whose own checkout is inside this one. A reset removes
+a link in the place of a submodule or of a directory above it, and nothing is written behind it. Git
+cannot decide this: 2.43 leaves a link that leads to the recorded commit, and 2.56 refuses to reset
+while there is one above a submodule. So the hook cannot link a submodule and gets a warning;
+`worktrees.setup` can, because it runs again before every step. A `.git` file that leads to a
 repository at another commit is the configuration failure above. Every reset passes
 `--no-recurse-submodules`, because `submodule.recurse` in the user's configuration makes Git follow
 such a link, and fail in a new checkout whose submodules are empty.

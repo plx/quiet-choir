@@ -315,11 +315,10 @@ describe("a submodule of the user's main checkout", () => {
     expect(await at(theirs, 'rev-parse', 'main')).toBe(head);
     expect(await at(theirs, 'status', '--porcelain')).toBe(' M s.txt');
   });
-  const link = async (cwd: string) => {
-    await rm(join(cwd, 'vendor'), { recursive: true, force: true });
-    await symlink(join(repo, 'vendor'), join(cwd, 'vendor'));
+  const link = async (cwd: string, place = 'vendor') => {
+    await rm(join(cwd, place), { recursive: true, force: true });
+    await symlink(join(repo, place), join(cwd, place));
   };
-  const shellLink = () => `rm -rf vendor && ln -s '${join(repo, 'vendor')}' vendor`;
   /** What each effect finds in the place of the submodule, and the receipt of the last one. */
   const listing = async (ctx: WorkflowContext) => {
     const tree = await ctx.worktree('tree');
@@ -333,6 +332,8 @@ describe("a submodule of the user's main checkout", () => {
   const linked = ['s.txt\n', 's.txt\n'];
   const own = 'Worktree isolation sees committed files only';
 
+  // Git 2.43 leaves a link that leads to the recorded commit, and Git 2.56 refuses to reset with one,
+  // so each case is here with the user's submodule at that commit and at another one.
   it.for([false, true])(
     'keeps an open edit when `worktrees.setup` links its directory (ahead: %s)',
     async (ahead) => {
@@ -343,43 +344,55 @@ describe("a submodule of the user's main checkout", () => {
     },
   );
 
-  it('keeps an open edit when the hook links its directory', async () => {
-    const { output, warnings } = await run(listing, {}, {}, { 'worktree.created': shellLink() });
-    expect(output).toMatchObject({ found: linked, worktree: unchanged });
-    expect(warnings).toEqual([expect.stringContaining(own)]);
-  });
+  it.for([
+    ['vendor', false],
+    ['vendor', true],
+    ['vendor/sub', false],
+    ['vendor/sub', true],
+  ] as const)(
+    'is not linked by the hook, which gets a warning (link: %s, ahead: %s)',
+    async ([place, ahead]) => {
+      if (ahead) await goAhead();
+      const hook = `rm -rf ${place} && ln -s '${join(repo, place)}' ${place}`;
+      const { output, warnings } = await run(listing, {}, {}, { 'worktree.created': hook });
+      expect(output).toMatchObject({ found: ['', ''], worktree: unchanged });
+      expect(warnings).toEqual([
+        expect.stringContaining(own),
+        expect.stringContaining('worktree.created changed tracked files: vendor/sub. The runtime'),
+      ]);
+    },
+  );
 
-  it('is not linked by the hook when it has another commit', async () => {
-    await goAhead();
-    const { output, warnings } = await run(listing, {}, {}, { 'worktree.created': shellLink() });
-    expect(output).toMatchObject({ found: ['', ''], worktree: unchanged });
-    expect(warnings).toEqual([
-      expect.stringContaining(own),
-      expect.stringContaining('worktree.created changed tracked files: vendor/sub. The runtime'),
-    ]);
-  });
-
-  it('keeps an open edit when a failed attempt linked its directory', async () => {
-    const found: string[][] = [];
-    const { output } = await run(
-      async (ctx) => {
-        const tree = await ctx.worktree('tree');
-        const options = { prompt: 'x', worktree: tree, retry: { maxAttempts: 2 } };
-        return (await ctx.claude.text('agent', options)).worktree;
-      },
-      {
-        async agent(cwd, attempt) {
-          found.push(await readdir(join(cwd, 'vendor', 'sub')));
-          if (attempt === 2) return;
-          await link(cwd);
-          throw new Error('stopped halfway');
+  it.for([
+    ['vendor', false],
+    ['vendor', true],
+    ['vendor/sub', false],
+    ['vendor/sub', true],
+  ] as const)(
+    'keeps an open edit when a failed attempt linked its directory (link: %s, ahead: %s)',
+    async ([place, ahead]) => {
+      if (ahead) await goAhead();
+      const found: string[][] = [];
+      const { output } = await run(
+        async (ctx) => {
+          const tree = await ctx.worktree('tree');
+          const options = { prompt: 'x', worktree: tree, retry: { maxAttempts: 2 } };
+          return (await ctx.claude.text('agent', options)).worktree;
         },
-      },
-    );
-    // The second attempt has the empty directory of the submodule again, so no snapshot lacks it.
-    expect(found).toEqual([[], []]);
-    expect(output).toMatchObject(unchanged);
-  });
+        {
+          async agent(cwd, attempt) {
+            found.push(await readdir(join(cwd, 'vendor', 'sub')));
+            if (attempt === 2) return;
+            await link(cwd, place);
+            throw new Error('stopped halfway');
+          },
+        },
+      );
+      // The second attempt has the empty directory of the submodule again, so no snapshot lacks it.
+      expect(found).toEqual([[], []]);
+      expect(output).toMatchObject(unchanged);
+    },
+  );
 
   it('keeps an open edit when Git is told to go into submodules', async () => {
     await command('config', 'submodule.recurse', 'true');
