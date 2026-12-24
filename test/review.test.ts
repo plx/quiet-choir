@@ -1,0 +1,618 @@
+// The review call of a harness with a reviewer of its own (ADR 0072, #670): what the runtime checks
+// before anything is spent, what it saves, and what the Codex adapter makes of a real reply.
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, vi } from 'vitest';
+import {
+  CliHarness,
+  defineHarness,
+  defineRoster,
+  defineWorkflow,
+  FixtureHarness,
+  NodeProcessRunner,
+  readRun,
+  z,
+  type Harness,
+  type HarnessRequest,
+  type RunOptions,
+  type WorkflowContext,
+} from '../src/index.js';
+import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
+import type { ReviewAnswer } from '../src/workflow/runtime/review-model.js';
+import { WorktreeGit } from '../src/worktrees/git.js';
+import * as std from '../src/std/index.js';
+import { testInvocation } from './harness-invocation.js';
+import { it, type RunScope } from './setup/state-dir.js';
+
+// Every test drives real Git processes. measured: at most 1.7 s per case at a load average of 29 on 4 cores.
+vi.setConfig({ testTimeout: 15_000 });
+
+const runner = new NodeProcessRunner();
+const git = new WorktreeGit(runner);
+const fakeCodex = join(dirname(fileURLToPath(import.meta.url)), 'bin', 'fake-codex.mjs');
+
+let directory: string, repo: string, base: string, head: string;
+const command = (...args: string[]) => git.text(repo, args, testInvocation());
+const commit = async (message: string) => {
+  await command('add', '--all');
+  await command('commit', '-qm', message);
+  return command('rev-parse', 'HEAD');
+};
+
+it.beforeEach(async ({ cwd }) => {
+  directory = cwd;
+  repo = join(directory, 'repo');
+  await mkdir(repo);
+  await command('init', '-q', '-b', 'main');
+  await command('config', 'user.name', 'test');
+  await command('config', 'user.email', 'test@localhost');
+  await writeFile(join(repo, 'math.ts'), 'export const add = (a, b) => a + b;\n');
+  base = await commit('Add add');
+  await command('checkout', '-q', '-b', 'feature');
+  await writeFile(join(repo, 'math.ts'), 'export const add = (a, b) => a - b;\n');
+  head = await commit('Change add');
+});
+
+const clean: ReviewAnswer = {
+  verdict: 'pass',
+  verdictFrom: 'harness',
+  summary: 'Fine.',
+  findings: [],
+  complete: true,
+};
+/** Answers every call with `answer` and keeps the requests. */
+function reviewer(answer: unknown = clean, usage: Record<string, number> = { inputTokens: 5 }) {
+  const requests: HarnessRequest[] = [];
+  const harness: Harness = {
+    kind: 'fake',
+    invoke: (request) => {
+      requests.push(request);
+      return Promise.resolve({ text: JSON.stringify(answer), sessionId: 'thread', usage });
+    },
+  };
+  return { harness, requests };
+}
+const options = (harness: Harness, extra: Partial<RunOptions> = {}): RunOptions => ({
+  input: null,
+  runId: 'review',
+  cwd: repo,
+  stateDir: join(directory, 'state'),
+  processRunner: runner,
+  worktrees: { root: join(directory, 'caches') },
+  harness,
+  ...extra,
+});
+const workflow = (body: (ctx: WorkflowContext) => Promise<unknown>) =>
+  defineWorkflow({ name: 'review', version: '1', input: z.null(), output: z.unknown(), run: body });
+const saved = async (id = 'r') => {
+  const { steps } = await readRun({ stateDir: join(directory, 'state'), runId: 'review' });
+  return steps[id];
+};
+
+describe('the commits of a review', () => {
+  it('resolves target.base to the merge base and HEAD, and hands both to the adapter', async ({
+    runs,
+  }) => {
+    await command('checkout', '-q', 'main');
+    await writeFile(join(repo, 'other.ts'), 'main moved on\n');
+    await commit('Unrelated');
+    await command('checkout', '-q', 'feature');
+    const { harness, requests } = reviewer();
+    const { output } = await runs.run(
+      workflow((ctx) =>
+        ctx.codex.review('r', { target: { base: 'main' }, focus: 'Check add.', model: 'm' }),
+      ),
+      options(harness),
+    );
+    expect(output).toMatchObject({
+      output: { ...clean, reviewed: { from: base, to: head } },
+      sessionId: 'thread',
+      usage: { inputTokens: 5 },
+      diagnostics: { review: { base: 'main', from: base, to: head } },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      harness: 'codex',
+      cwd: repo,
+      options: { prompt: 'Check add.', model: 'm' },
+      review: { target: 'base', from: base, to: head, focus: 'Check add.', root: repo },
+    });
+    expect(requests[0]?.outputSchema).toMatchObject({
+      required: expect.arrayContaining(['verdict']) as unknown,
+    });
+    expect((await saved())?.request).toMatchObject({ model: 'm', promptPreview: 'Check add.' });
+  });
+
+  it('reviews one commit against its parent, and warns when the checkout is elsewhere', async ({
+    runs,
+  }) => {
+    await writeFile(join(repo, 'math.ts'), 'later\n');
+    const later = await commit('Later');
+    const { harness, requests } = reviewer();
+    await runs.run(
+      workflow(async (ctx) => {
+        await ctx.codex.review('there', { target: { commit: 'HEAD' } });
+        return ctx.codex.review('r', { target: { commit: head } });
+      }),
+      options(harness),
+    );
+    expect(requests.map(({ review }) => review)).toEqual([
+      { target: 'commit', from: head, to: later, focus: null, root: repo },
+      { target: 'commit', from: base, to: head, focus: null, root: repo },
+    ]);
+    expect((await saved('there'))?.warnings).toBeUndefined();
+    expect((await saved())?.warnings).toEqual([
+      expect.stringContaining(`covers ${head}, but the checkout is at ${later}`),
+    ]);
+  });
+
+  it('reviews the head of the call worktree, whatever the source checkout holds', async ({
+    runs,
+  }) => {
+    await command('checkout', '-q', 'main');
+    await writeFile(join(repo, 'math.ts'), 'uncommitted\n');
+    const { harness, requests } = reviewer();
+    const { output } = await runs.run(
+      workflow((ctx) =>
+        ctx.codex.review('r', {
+          target: { base: 'main' },
+          worktree: { base: head, access: 'read' },
+        }),
+      ),
+      options(harness),
+    );
+    expect(output).toMatchObject({
+      output: { reviewed: { from: base, to: head } },
+      worktree: { base: head, commit: null, files: [] },
+    });
+    // The paths of a finding are inside the checkout, so the adapter needs its root.
+    expect(requests[0]?.review?.root).toBe(requests[0]?.cwd);
+    expect(requests[0]?.cwd).not.toBe(repo);
+  });
+
+  it.for<
+    [string, () => Promise<unknown>, Parameters<WorkflowContext['codex']['review']>[1], string]
+  >([
+    [
+      'an unknown base',
+      () => Promise.resolve(),
+      { target: { base: 'nosuch' } },
+      'cannot resolve target.base nosuch to a commit',
+    ],
+    [
+      'an unknown commit',
+      () => Promise.resolve(),
+      { target: { commit: 'deadbeef' } },
+      'cannot resolve target.commit deadbeef to a commit',
+    ],
+    [
+      'an empty range',
+      () => Promise.resolve(),
+      { target: { base: 'feature' } },
+      'has nothing to look at',
+    ],
+    [
+      'commits that undo each other',
+      async () => {
+        await writeFile(join(repo, 'math.ts'), 'export const add = (a, b) => a + b;\n');
+        await commit('Undo');
+      },
+      { target: { base: 'main' } },
+      'has nothing to look at',
+    ],
+    [
+      'a changed tracked file',
+      () => writeFile(join(repo, 'math.ts'), 'uncommitted\n'),
+      { target: { base: 'main' } },
+      'the checkout has changed tracked files:  M math.ts. Commit them first, or pass a worktree.',
+    ],
+    [
+      'the first commit',
+      () => Promise.resolve(),
+      { target: { commit: 'main' } },
+      'compares it with its parent',
+    ],
+    [
+      'no common ancestor',
+      async () => {
+        await command('checkout', '-q', '--orphan', 'other');
+        await commit('Orphan');
+      },
+      { target: { base: 'main' } },
+      'no common ancestor',
+    ],
+  ])(
+    'refuses %s before anything is spent, also with onError: return',
+    async ([, prepare, call, message], { runs }) => {
+      await prepare();
+      const { harness, requests } = reviewer();
+      await expect(
+        runs.run(
+          workflow((ctx) => ctx.codex.review('r', { ...call, onError: 'return' })),
+          options(harness),
+        ),
+      ).rejects.toThrow(message);
+      expect(requests).toEqual([]);
+      const step = await saved();
+      expect(step?.status).toBe('failed');
+      expect(step?.attemptHistory).toMatchObject([{ errorKind: 'configuration', usage: null }]);
+    },
+  );
+
+  it('allows untracked files, which no reviewer looks at', async ({ runs }) => {
+    await writeFile(join(repo, 'notes.txt'), 'untracked\n');
+    const { harness } = reviewer();
+    const { output } = await runs.run(
+      workflow((ctx) => ctx.codex.review('r', { target: { base: 'main' } })),
+      options(harness),
+    );
+    expect(output).toMatchObject({ output: { verdict: 'pass' } });
+  });
+
+  it('needs a process runner and a Git working tree', async ({ runs, cwd }) => {
+    const { harness } = reviewer();
+    const without = options(harness);
+    Reflect.deleteProperty(without, 'processRunner');
+    const review = workflow((ctx) => ctx.codex.review('r', { target: { base: 'main' } }));
+    await expect(runs.run(review, without)).rejects.toThrow('requires RunOptions.processRunner');
+    const outside = join(cwd, 'outside');
+    await mkdir(outside);
+    await expect(
+      runs.run(review, options(harness, { cwd: outside, runId: 'outside' })),
+    ).rejects.toThrow('needs a Git working tree');
+  });
+});
+
+describe('what a review saves', () => {
+  it('replays on a resume after HEAD has moved, and refuses another target', async ({ runs }) => {
+    const { harness, requests } = reviewer();
+    let fail = true;
+    let target = 'main';
+    const review = workflow(async (ctx) => {
+      const { output } = await ctx.codex.review('r', { target: { base: target } });
+      if (fail) throw new Error('stop here');
+      return output;
+    });
+    await expect(runs.run(review, options(harness))).rejects.toThrow('stop here');
+    await writeFile(join(repo, 'math.ts'), 'later\n');
+    await commit('Later');
+    fail = false;
+    const { output } = await runs.run(review, options(harness, { resume: true }));
+    expect(output).toMatchObject({ reviewed: { from: base, to: head } });
+    expect(requests).toHaveLength(1);
+    target = 'main~0';
+    await expect(
+      runs.run(
+        workflow(async (ctx) => {
+          await ctx.codex.review('r', { target: { base: target } });
+          return ctx.codex.review('second', { target: { base: target } });
+        }),
+        options(harness, { resume: true, acceptCodeChange: true }),
+      ),
+    ).rejects.toThrow(/review/u);
+  });
+
+  it('keeps focus, target and an ordinary call apart in the step identity', async ({ runs }) => {
+    const { harness } = reviewer();
+    await runs.run(
+      workflow(async (ctx) => {
+        await ctx.codex.review('a', { target: { base: 'main' } });
+        await ctx.codex.review('b', { target: { base: 'main' }, focus: ' ' });
+        await ctx.codex.review('c', { target: { base: 'main' }, focus: 'Look here.' });
+        await ctx.codex.review('d', { target: { commit: 'feature' } });
+        return ctx.codex.text('e', { prompt: '' });
+      }),
+      options(harness),
+    );
+    const identity = async (id: string) => (await saved(id))?.identity;
+    expect(await identity('b')).toEqual(await identity('a'));
+    expect((await identity('c'))?.['prompt']).not.toBe((await identity('a'))?.['prompt']);
+    expect((await identity('c'))?.['review']).toBe((await identity('a'))?.['review']);
+    expect((await identity('d'))?.['review']).not.toBe((await identity('a'))?.['review']);
+    expect(await identity('e')).not.toHaveProperty('review');
+  });
+
+  it('saves a count of zero tokens as unknown', async ({ runs }) => {
+    const { harness } = reviewer(clean, { inputTokens: 0, outputTokens: 0 });
+    const { output } = await runs.run(
+      workflow(async (ctx) => {
+        const { usage } = await ctx.codex.review('r', { target: { base: 'main' } });
+        const { usage: text } = await ctx.codex.text('t', { prompt: 'x' });
+        return { usage, text };
+      }),
+      options(harness),
+    );
+    expect(output).toMatchObject({
+      usage: { inputTokens: null, outputTokens: null, completeness: 'unavailable' },
+      // Only a review is known to report zeros that mean nothing.
+      text: { inputTokens: 0, outputTokens: 0, completeness: 'reported' },
+    });
+  });
+
+  it('fails with kind schema when the adapter answers with no review', async ({ runs }) => {
+    const { harness, requests } = reviewer({ verdict: 'pass' });
+    const { output } = await runs.run(
+      workflow((ctx) =>
+        ctx.codex.review('r', {
+          target: { base: 'main' },
+          onError: 'return',
+          retry: { maxAttempts: 2, delayMs: 1, on: ['schema'] },
+        }),
+      ),
+      options(harness),
+    );
+    expect(output).toMatchObject({ ok: false, error: { kind: 'schema', attempts: 2 } });
+    expect(requests).toHaveLength(2);
+  });
+});
+
+describe('who can review', () => {
+  it('runs as a roster entry and as a bound agent, with their limits', async ({ runs }) => {
+    const { harness, requests } = reviewer();
+    const roster = defineRoster({
+      Native: { ...std.roles.CodexNativeReviewer, model: 'm' },
+    });
+    await runs.run(
+      defineWorkflow({
+        name: 'review',
+        version: '1',
+        input: z.null(),
+        output: z.unknown(),
+        roster,
+        async run(ctx) {
+          await ctx.within('a').roster.Native.review('r', { target: { base: 'main' } });
+          const bound = ctx.codex.bind({ model: 'n', effort: 'low', timeoutMs: 1000 });
+          return ctx.scope('b', () =>
+            bound.review('r', { target: { base: 'main' }, timeoutMs: 2 }),
+          );
+        },
+      }),
+      options(harness),
+    );
+    expect(requests.map(({ options }) => options)).toMatchObject([
+      { model: 'm', effort: 'high', sandbox: 'read-only', timeoutMs: 3_600_000 },
+      { model: 'n', effort: 'low', timeoutMs: 2 },
+    ]);
+    expect((await saved('a/r'))?.request).toMatchObject({ profile: 'Native' });
+  });
+
+  it('refuses a harness without a reviewer and names what to use instead', async ({ runs }) => {
+    const { harness, requests } = reviewer();
+    const echo = defineHarness({
+      name: 'echo',
+      revision: 1,
+      options: z.object({ prompt: z.string() }),
+      capabilities: { structuredOutput: 'native', review: 'none' },
+      access: () => 'read',
+    });
+    for (const [runId, pick] of [
+      ['claude', (ctx: WorkflowContext) => ctx.claude],
+      ['echo', (ctx: WorkflowContext) => ctx.agent('echo' as 'claude')],
+    ] as const) {
+      const untyped = (ctx: WorkflowContext) =>
+        (pick(ctx) as unknown as WorkflowContext['codex']).review('r', {
+          target: { base: 'main' },
+          onError: 'return',
+        });
+      await expect(
+        runs.run(
+          defineWorkflow({
+            name: 'review',
+            version: '1',
+            input: z.null(),
+            output: z.unknown(),
+            harnesses: [echo],
+            run: (ctx) => untyped(ctx),
+          }),
+          options(harness, { runId }),
+        ),
+      ).rejects.toThrow(
+        `harness ${runId} has no code review of its own. Ask an agent with a prompt instead, for example with the role std.roles.Reviewer.`,
+      );
+    }
+    expect(requests).toEqual([]);
+  });
+
+  it.for<[string, object, string]>([
+    ['a prompt', { prompt: 'x' }, 'takes no prompt'],
+    ['no target', { target: undefined }, 'target: expected { base } or { commit }'],
+    ['two targets', { target: { base: 'a', commit: 'b' } }, 'target: expected { base }'],
+    ['a focus that is no text', { focus: 1 }, 'focus must be text or a Prompt'],
+    ['inherited configuration', { isolation: 'inherit' }, "no isolation 'inherit'"],
+    ['images', { images: ['a.png'] }, 'takes no images'],
+    ['its own instructions', { config: { developer_instructions: 'x' } }, 'pass the text as focus'],
+    ['a second model', { config: { review_model: 'x' } }, 'set model'],
+  ])('refuses %s', async ([, extra, message], { runs }) => {
+    const { harness, requests } = reviewer();
+    const call = { target: { base: 'main' }, onError: 'return', ...extra };
+    await expect(
+      runs.run(
+        workflow((ctx) => ctx.codex.review('r', call as never)),
+        options(harness),
+      ),
+    ).rejects.toThrow(message);
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('fixtures and dry runs', () => {
+  const review = workflow(async (ctx) => {
+    const { output } = await ctx.codex.review('r', {
+      target: { base: 'main' },
+      worktree: { base: 'feature', access: 'read' },
+    });
+    return output;
+  });
+
+  it('answers a step from a fixture that is a review, saved ones included', async ({ runs }) => {
+    const answer = { ...clean, reviewed: { from: '0'.repeat(40), to: '0'.repeat(40) } };
+    const { output } = await runs.run(
+      review,
+      options(new FixtureHarness({ version: 1, calls: [{ step: 'r', output: answer as never }] })),
+    );
+    expect(output).toEqual({ ...clean, reviewed: { from: base, to: head } });
+  });
+
+  it('uses placeholder commits in a dry run outside a repository, and warns', async ({
+    runs,
+    cwd,
+  }) => {
+    const outside = join(cwd, 'outside');
+    await mkdir(outside);
+    const { output, steps } = await runs.run(
+      workflow((ctx) => ctx.codex.review('r', { target: { base: 'main' } })),
+      options(new RehearsalHarness({ kind: 'cli', config: {} } as never), {
+        cwd: outside,
+        rehearsal: {},
+      }),
+    );
+    expect(output).toMatchObject({ output: { reviewed: { from: '0'.repeat(40) } } });
+    expect(steps['r']?.warnings).toEqual([expect.stringContaining('in no Git working tree')]);
+  });
+
+  it('passes in a dry run without a fixture, and still checks the target', async ({ runs }) => {
+    const rehearse = (body: typeof review, runId: string) => {
+      const harness = new RehearsalHarness({ kind: 'cli', config: {} } as never);
+      return runs
+        .run(body, options(harness, { runId, rehearsal: {}, processRunner: runner }))
+        .then(({ output }) => ({ output, calls: harness.report(null).calls }));
+    };
+    const { output, calls } = await rehearse(review, 'dry');
+    expect(output).toMatchObject({
+      verdict: 'pass',
+      findings: [],
+      reviewed: { from: base, to: head },
+    });
+    expect(calls).toMatchObject([{ outputSource: 'synthesized', plan: { stdin: '' } }]);
+    expect(calls[0]?.plan?.argv.slice(-3)).toEqual(['review', '--base', base]);
+    await expect(
+      rehearse(
+        workflow((ctx) => ctx.codex.review('r', { target: { base: 'nosuch' } })),
+        'typo',
+      ),
+    ).rejects.toThrow('cannot resolve target.base nosuch');
+  });
+});
+
+describe('the Codex adapter', () => {
+  /** Run one review through the fake Codex, which replays a capture and its session files. */
+  async function codexReview(
+    runs: Pick<RunScope, 'run'>,
+    scenario: string,
+    call: object = {},
+    binary = fakeCodex,
+  ) {
+    await chmod(fakeCodex, 0o755);
+    const home = join(directory, 'codex-home');
+    await mkdir(home, { recursive: true });
+    await writeFile(join(home, 'auth.json'), '{"OPENAI_API_KEY":"fake"}');
+    await writeFile(join(home, 'AGENTS.md'), 'USER RULE\n');
+    const log = join(directory, 'log.jsonl');
+    vi.stubEnv('QUIET_CHOIR_FAKE_SCENARIO', scenario);
+    vi.stubEnv('QUIET_CHOIR_FAKE_LOG', log);
+    vi.stubEnv('CODEX_HOME', home);
+    try {
+      const { output } = await runs.run(
+        workflow((ctx) =>
+          ctx.codex.review('r', { target: { base: 'main' }, onError: 'return', ...call }),
+        ),
+        options(new CliHarness({ codexBinary: binary })),
+      );
+      const sent = await readFile(log, 'utf8').catch(() => '');
+      return {
+        result: output as { ok: boolean; value?: unknown; error?: unknown },
+        argv: sent ? (JSON.parse(sent) as { argv: string[]; stdin: string }) : undefined,
+      };
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  it.for(['codex-review-findings', 'codex-review-findings-0-157-1'])(
+    'reads the verdict, the findings and the tokens of %s from the session files',
+    async (scenario, { runs }) => {
+      const { result, argv } = await codexReview(runs, scenario, {
+        model: 'gpt-fake',
+        effort: 'high',
+        focus: 'Look at "add".\nTwice.',
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        value: {
+          output: {
+            verdict: 'fail',
+            verdictFrom: 'harness',
+            summary: 'The change breaks add.',
+            findings: [
+              {
+                title: 'Restore addition in add',
+                body: 'The function now subtracts.\nEvery caller breaks.',
+                file: 'math.ts',
+                line: 1,
+                endLine: 1,
+                severity: 'high',
+                preExisting: false,
+                native: { priority: 1, confidence_score: 0.9 },
+              },
+              { severity: 'medium', line: 2, endLine: 3 },
+            ],
+            complete: true,
+            reviewed: { from: base, to: head },
+          },
+          // Codex itself prints zeros.
+          usage: { inputTokens: 30, outputTokens: 9, costUsd: null, completeness: 'reported' },
+        },
+      });
+      expect(argv?.stdin).toBe('');
+      expect(argv?.argv).not.toContain('--ephemeral');
+      expect(argv?.argv).not.toContain('--output-schema');
+      expect(argv?.argv).toEqual(
+        expect.arrayContaining([
+          'read-only',
+          '--ignore-user-config',
+          'review_model="gpt-fake"',
+          'developer_instructions="Look at \\"add\\".\\nTwice."',
+        ]),
+      );
+      expect(argv?.argv.slice(-3)).toEqual(['review', '--base', base]);
+    },
+  );
+
+  it('returns a clean review as pass', async ({ runs }) => {
+    const { result, argv } = await codexReview(runs, 'codex-review-clean', {
+      target: { commit: 'feature' },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { output: { verdict: 'pass', verdictFrom: 'harness', findings: [] } },
+    });
+    expect(argv?.argv.slice(-3)).toEqual(['review', '--commit', head]);
+  });
+
+  it('fails with kind schema when the model answered in prose, and counts its tokens', async ({
+    runs,
+  }) => {
+    const { result } = await codexReview(runs, 'codex-review-prose');
+    expect(result).toMatchObject({ ok: false, error: { kind: 'schema' } });
+    expect((result.error as { message: string }).message).toContain('seems fine');
+    expect((await saved())?.attemptHistory).toMatchObject([
+      {
+        usage: { inputTokens: 10, outputTokens: 3 },
+        response: expect.stringContaining('fine') as unknown,
+      },
+    ]);
+  });
+
+  it('reports a used-up usage window as rate-limit, so throwOn stops the run and a resume asks again', async ({
+    runs,
+  }) => {
+    await expect(
+      codexReview(runs, 'codex-review-usage-limit', { throwOn: ['rate-limit'] }),
+    ).rejects.toThrow('hit your usage limit');
+    expect(await saved()).toMatchObject({
+      status: 'failed',
+      attemptHistory: [{ errorKind: 'rate-limit', usage: { completeness: 'unavailable' } }],
+    });
+  });
+});

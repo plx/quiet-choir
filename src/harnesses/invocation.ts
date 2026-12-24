@@ -8,9 +8,11 @@ import { checkAllowedTools } from '../harness-kit.js';
 import { tomlLiteral } from '../harness-kit.js';
 import { snapshotImages } from '../harness-kit.js';
 import { prepareCodexSchema } from './codex-schema.js';
+import { reviewOptionProblem } from '../workflow/runtime/options.js';
 import { resolveIsolation } from '../harness-kit.js';
 import { prepareCodexHome, type PrivateCodexHome } from './codex-home.js';
 import { claudeReportOptions, codexReportArgs } from './report-args.js';
+import { codexReviewCommand, codexReviewConfig } from './codex-review.js';
 
 /** Run pre-launch validation, rejecting as configuration rather than a settled effect failure. */
 function validate<T>(check: () => T): T {
@@ -52,8 +54,9 @@ export interface CliArgumentPlan {
   /** Private files to materialize immediately before spawning. */
   readonly artifacts: readonly CliPlanArtifact[];
   /**
-   * `'private'` when a Codex `instructions: 'none'` call runs against a fresh temporary CODEX_HOME
-   * holding only a copy of `auth.json`. Absent means the child uses the inherited CODEX_HOME.
+   * `'private'` when a Codex call with `instructions: 'none'`, or a Codex review, runs against a
+   * fresh temporary CODEX_HOME. It holds a copy of `auth.json` and, for a review with native
+   * instructions, of the user's AGENTS files. Absent means the child uses the inherited CODEX_HOME.
    */
   readonly codexHome?: 'private';
 }
@@ -157,6 +160,8 @@ export function planInvocation(
     }
   } else {
     const options = request.options;
+    const problem = request.review && reviewOptionProblem('codex', options);
+    if (problem !== undefined) throw new ConfigurationError(problem);
     args.push(
       'exec',
       '--json',
@@ -164,7 +169,8 @@ export function planInvocation(
       options.sandbox ?? 'read-only',
       '--config',
       'approval_policy="never"',
-      '--ephemeral',
+      // The verdict and the token count of a review are only in the session file (codex-review.ts).
+      ...(request.review ? [] : ['--ephemeral']),
       '--color',
       'never',
     );
@@ -198,7 +204,8 @@ export function planInvocation(
       args.push('--config', `${key}=${tomlLiteral(value)}`);
     if (reportDirectory !== undefined) args.push(...codexReportArgs(options, reportDirectory));
     if (options.skipGitRepoCheck) args.push('--skip-git-repo-check');
-    if (request.outputSchema !== null) {
+    if (request.review) args.push(...codexReviewConfig(request.review, options.model));
+    else if (request.outputSchema !== null) {
       const outputSchema = request.outputSchema;
       const plan = validate(() =>
         prepareCodexSchema(outputSchema, options.structuredOutput ?? 'compat'),
@@ -230,11 +237,12 @@ export function planInvocation(
     args.push('--add-dir', resolve(request.cwd, path));
   if (request.options.model !== undefined) args.push('--model', request.options.model);
   args.push(...(request.options.extraArgs ?? []));
-  if (request.harness === 'codex') args.push('--', '-');
+  if (request.harness === 'codex')
+    args.push(...(request.review ? codexReviewCommand(request.review) : ['--', '-']));
   return {
     argv: args,
     artifacts,
-    ...(request.harness === 'codex' && request.options.instructions === 'none'
+    ...(request.harness === 'codex' && (request.options.instructions === 'none' || request.review)
       ? { codexHome: 'private' as const }
       : {}),
   };
@@ -286,7 +294,9 @@ export async function materializeInvocation(
       // Never fall back to the inherited home: that would silently load user instructions.
       if (context.codexHome === undefined)
         throw new Error('A private CODEX_HOME plan requires the source CODEX_HOME for auth.json.');
-      home = await prepareCodexHome(context.codexHome);
+      home = await prepareCodexHome(context.codexHome, {
+        userInstructions: request.harness === 'codex' && request.options.instructions !== 'none',
+      });
     }
     const args = [...plan.argv];
     for (const artifact of plan.artifacts) {
@@ -300,7 +310,7 @@ export async function materializeInvocation(
     }
     const { harness, outputSchema, options } = request;
     const decode =
-      harness === 'codex' && outputSchema !== null
+      harness === 'codex' && outputSchema !== null && request.review === undefined
         ? validate(() => prepareCodexSchema(outputSchema, options.structuredOutput ?? 'compat'))
             .decode
         : (text: string): string => text;

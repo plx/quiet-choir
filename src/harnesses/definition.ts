@@ -52,6 +52,7 @@ export function defineHarness<
       effort: z.array(z.string().min(1)).optional(),
       sandbox: z.boolean().optional(),
       sessionResume: z.boolean().optional(),
+      review: z.enum(['native', 'none']).optional(),
     }),
     policy: z.array(z.string().min(1)).optional(),
     capabilityKeys: z.array(z.string().min(1)).optional(),

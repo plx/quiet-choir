@@ -245,7 +245,7 @@ it('runs a quarantined driver only for object computations, after the GIT_* scru
 });
 
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base --is-ancestor <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=no|normal --no-renames, ls-files --stage -z, ls-files --others -z -- <path>..., merge-base [--is-ancestor] <commit> <commit>, diff-tree -r -z --no-renames --diff-filter=A <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 it('runs exactly the merge checks and the index listings through a read-only driver, and no close variant', async () => {
   const run = vi.fn<ProcessRunner['run']>(() =>
@@ -295,7 +295,10 @@ it('runs exactly the merge checks and the index listings through a read-only dri
     // Without a path it would list every ignored file.
     ['ls-files', '--others', '-z', '--'],
     ['ls-files', '--others', '-z', 'lib', 'src'],
-    ['merge-base', 'main', 'release'],
+    ['merge-base', 'main'],
+    ['merge-base', '--fork-point', 'main'],
+    ['merge-base', '--all', 'main', 'release'],
+    ['merge-base', 'main', 'release', 'x'],
     ['merge-base', '--is-ancestor', 'main'],
     ['merge-base', '--is-ancestor', '--all', 'main'],
     ['merge-base', '--is-ancestor', 'main', 'release', 'x'],
@@ -318,6 +321,7 @@ it('runs exactly the merge checks and the index listings through a read-only dri
     ['ls-files', '--stage', '-z'],
     ['ls-files', '--others', '-z', '--', ':(literal)lib', ':(literal)src'],
     ['merge-base', '--is-ancestor', 'main', 'release'],
+    ['merge-base', 'main', 'release'],
     [...addedEntries, 'main', 'release'],
   ];
   for (const args of accepted) await readOnly.run(directory, args, invocation);

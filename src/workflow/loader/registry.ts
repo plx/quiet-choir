@@ -30,6 +30,7 @@ const metadata: z.ZodType<WorkflowDescription> = z.lazy(() =>
           effort: z.array(z.string()).optional(),
           sandbox: z.boolean().optional(),
           sessionResume: z.boolean().optional(),
+          review: z.enum(['native', 'none']).optional(),
         }),
         factory: z.boolean(),
         probe: z.boolean(),

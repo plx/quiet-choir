@@ -17,6 +17,11 @@
   still not a guarantee that results are independent of who runs a workflow: a prompt that contains
   `$skill-name` loads that skill's body from any of the three roots unless `skills.config` disables
   the file. The step identity is unchanged.
+- Amended by #670 on 2026-12-24: a Codex review runs in a private home too, because the adapter
+  reads the session files that Codex writes there
+  ([ADR 0072](0072-run-a-harness-review-as-a-call.md)). With `instructions: 'native'` that home also
+  holds copies of the user's `AGENTS.md` and `AGENTS.override.md`. The write-back and the lock are
+  the same.
 - Amended by #229: a lock file that is not a valid owner record (corrupt, or another user's file) is
   reclaimed once it is older than 60 s, instead of making every call wait out the timeout.
 

@@ -1,9 +1,9 @@
 import type {
-  AgentClient,
   AgentOptions,
   BindExcess,
   BindOptions,
   BoundOptionsOf,
+  ReviewingAgentClient,
   SelectBranch,
 } from './model.js';
 import { removedProfileSurface } from './configuration-error.js';
@@ -15,6 +15,8 @@ import { perCallOnlyKeys } from './per-call-keys.js';
 
 /** Keys only a call may set; `bind` rejects them. */
 const perCallOnly: ReadonlySet<string> = new Set(perCallOnlyKeys);
+/** Keys that only a `review` call sets; they take the place of its prompt (ADR 0072). */
+const reviewOnly: ReadonlySet<string> = new Set(['target', 'focus']);
 /** Keys both `bind` and a call may set; the only keys an agent bound over a client binds again. */
 const bothSides: ReadonlySet<string> = new Set(['addDirs', 'timeoutMs', 'idleTimeoutMs']);
 
@@ -50,6 +52,8 @@ interface Methods {
   readonly value: Call;
   readonly text: Call;
   readonly object: Call;
+  /** Present on every client; the runtime refuses it for a harness without a review. */
+  readonly review: Call;
 }
 
 function isOptions(value: unknown): value is Options {
@@ -195,16 +199,17 @@ function rebound(bound: Options, more: unknown, role: Role | undefined): Options
 /**
  * The options a raw call would spell: defined call values replace bound ones, addDirs append. The
  * top-level call options are read as `snapshot` reads bound ones, and `addDirs` is copied; other
- * call values (the schema, retry, onError) pass through as the caller gave them.
+ * call values (the schema, retry, onError) pass through as the caller gave them. `own` names the
+ * further keys that belong to the called method alone.
  */
-function merge(bound: Options, call: unknown): Options {
+function merge(bound: Options, call: unknown, own?: ReadonlySet<string>): Options {
   if (!isOptions(call)) throw new TypeError('Bound agent call options must be an object.');
   const merged: Record<string, unknown> = { ...bound };
   for (const [key, value] of entries(call, 'A bound agent call')) {
     if (value === undefined) continue;
     // Neither a bind nor a raw call takes the removed profile option (#726) either.
     if (key === 'profile') throw removedProfileSurface('bound-call');
-    if (!perCallOnly.has(key) && !bothSides.has(key))
+    if (!perCallOnly.has(key) && !bothSides.has(key) && own?.has(key) !== true)
       throw new TypeError(
         `A bound agent call cannot set ${key}; bind it instead, or call the harness client directly (ADR 0063).`,
       );
@@ -244,7 +249,7 @@ function layer(client: Methods, bound: Options, hooks: BindHooks, role?: Role): 
     (id, call) => {
       let merged: Options;
       try {
-        merged = merge(bound, call);
+        merged = merge(bound, call, method === 'review' ? reviewOnly : undefined);
       } catch (error) {
         const failure = error instanceof Error ? error : new TypeError(String(error));
         hooks.markFatal?.(failure);
@@ -257,6 +262,7 @@ function layer(client: Methods, bound: Options, hooks: BindHooks, role?: Role): 
     value: forward('value'),
     text: forward('text'),
     object: forward('object'),
+    review: forward('review'),
     bind: (more) =>
       layer(
         client,
@@ -275,15 +281,15 @@ function layer(client: Methods, bound: Options, hooks: BindHooks, role?: Role): 
  * over the both-sides keys only, and its calls and re-binds report errors through `hooks`. @internal
  */
 export function bindAgent<TOptions extends AgentOptions, const B extends BindOptions<TOptions>>(
-  client: AgentClient<TOptions>,
+  client: ReviewingAgentClient<TOptions>,
   options: B & BindExcess<B, TOptions>,
   hooks: BindHooks = {},
-): AgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>> {
+): ReviewingAgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>> {
   return layer(
     client as unknown as Methods,
     checked(hooks, () => snapshot(options)),
     hooks,
-  ) as unknown as AgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
+  ) as unknown as ReviewingAgentClient<BoundOptionsOf<SelectBranch<TOptions, B>, B>>;
 }
 
 /**

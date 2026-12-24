@@ -144,3 +144,4 @@ part of the documentation.
 - [0070: Prune settled leftover launch directories on request](0070-prune-leftover-launches-on-request.md)
 
 - [0071: Take typed answers through a report tool that checks them in the session](0071-answer-through-a-report-tool.md)
+- [0072: Run a harness's own code review as a call](0072-run-a-harness-review-as-a-call.md)

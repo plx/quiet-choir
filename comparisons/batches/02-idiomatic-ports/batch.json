@@ -17,7 +17,7 @@
   ],
   "apiSnapshot": {
     "package": "quiet-choir 0.0.0",
-    "sha256": "2fca7f642061d8b364c324f1af463c3b28181eb33fd8f341ae0549ace655509d",
+    "sha256": "ec55df86d9544b5256ee7e563d4e22dfb78e2fe335250ad89a23367b7aac7c02",
     "file": "src/workflow/runtime/model.ts",
     "description": "Validated against the quiet-choir API whose model file has this hash: typed harness registry, inline children, durable commands/files, worktrees, questions, settled maps and usage gates, plus the #65 recovery for owned interrupted worktree registrations. Both batches compile under the root strict settings; Batch 01 has 70 baseline fixtures and Batch 02 owns active primitive acceptance with a paired F1–F5 matrix. This model-file hash is provenance for that file, not the entire runtime; tests use the built checkout. Storage format 7 retains replay contract 6."
   }

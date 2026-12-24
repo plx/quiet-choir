@@ -17,6 +17,11 @@
 - Amended by #873 (§5): run-wide grants hold in every child (see the amendment below)
 - Amended by #745 (§1, §2, §4): `bind` can add allowed rules to a Claude entry (see the last
   section)
+- Amended by #670 on 2026-12-24: the client of a harness that declares `review: 'native'` has one
+  method with a result that is the same for every harness
+  ([ADR 0072](0072-run-a-harness-review-as-a-call.md)). It is the one deliberate exception to "no
+  cross-harness abstraction" in the bottom layer. `target` and `focus` belong to that call alone, so
+  neither `bind` nor a roster entry can set them
 - Builds on: [0011](0011-harness-controls-and-contracts.md) (typed harness controls),
   [0027](0027-typed-harness-registry-and-integration-helpers.md) (registered harnesses) and
   [0062](0062-type-call-site-adddirs-by-profile-roots.md) (literal inference in `defineWorkflow`)

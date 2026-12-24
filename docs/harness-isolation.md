@@ -193,6 +193,10 @@ with the later `last_refresh` wins and the call records a warning that names the
 contents. A missing `auth.json` (API-key or `env_key` providers) gives an empty private home and
 nothing is written back; a torn copy left by a killed child is never written back.
 
+A [Codex review](code-review.md#how-codex-runs-it) runs in such a private home as well, also with
+`instructions: 'native'`. Its home then holds copies of the user's `AGENTS.md` and
+`AGENTS.override.md` too. The skills under `CODEX_HOME` are not copied.
+
 The trade-off: calls lose guidance users may expect from their own or the project's `AGENTS.md` and
 skills. Supply instructions deliberately through the prompt or explicit, fingerprinted `config` such
 as `developer_instructions`.

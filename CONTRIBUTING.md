@@ -513,6 +513,13 @@ version before you widen the tested range: it covers what quiet-choir relies on 
 change silently, such as Codex's checksum of a trusted hook. Ordinary tests use
 `test/bin/report-agent.mjs`, a fake of both programs that starts the real helper.
 
+`npm run test:contract -- --review` lets Codex review a small change against a scripted model, in
+the private `CODEX_HOME` that a real review runs in, and captures its output with the session files
+that the adapter reads into `test/fixtures/harness-review/` (see its README). It is zero-cost like
+the others. It fails when the session files or the printed text change, when the focus or the
+`AGENTS.md` files no longer reach the reviewer, or when the reviewer can write. Run it before
+widening the tested Codex range.
+
 `npm run test:contract:isolation` additionally verifies restricted configuration, untrusted project
 hooks, explicit opt-ins, and file-tool boundaries against local fake APIs. It also uses fresh homes
 and dummy keys, and performs no upstream inference. See

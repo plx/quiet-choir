@@ -10,12 +10,15 @@ import type {
   ExecutionPolicy,
   HarnessInvocation,
   HarnessProcess,
+  HarnessResponse,
   JsonValue,
   ReportPort,
   ReportVerdict,
+  ReviewFinding,
 } from '../workflow/runtime/model.js';
 import type { AgentProgress } from '../workflow/runtime/agent-stream-model.js';
 import { errorKind } from '../workflow/runtime/step-error.js';
+import { reviewAnswerSchema } from '../workflow/runtime/review-schema.js';
 import { groupState } from '../processes/identity.js';
 
 /**
@@ -29,6 +32,11 @@ import { groupState } from '../processes/identity.js';
  * was told so, `accepted`, then ends; in `report-missing` it ends without a report; in
  * `report-subagent` only a subagent reports `accepted`; in `report-hang` it hands in `accepted` and
  * then keeps running until stopped; in `report-exit` it does so and then ends with a failure.
+ *
+ * The `review` scenarios run only with {@link HarnessConformanceOptions.review}, and their fixture's
+ * request has `review`. In `review` the fake reports the findings that the option lists, in
+ * `review-clean` it reports a clean change, in `review-unusable` it answers with something that is no
+ * review, and in `review-missing-usage` it answers as in `review` without saying what it used.
  */
 export type HarnessConformanceCase =
   | 'text'
@@ -48,7 +56,11 @@ export type HarnessConformanceCase =
   | 'report-missing'
   | 'report-subagent'
   | 'report-hang'
-  | 'report-exit';
+  | 'report-exit'
+  | 'review'
+  | 'review-clean'
+  | 'review-unusable'
+  | 'review-missing-usage';
 
 /**
  * Absolute paths, in a private per-scenario directory, of the marker files a fake CLI writes so the
@@ -112,6 +124,15 @@ export interface HarnessConformanceOptions<O extends AgentOptions> {
     readonly subagents?: boolean;
   };
   /**
+   * For an adapter whose definition says `review: 'native'`; omission leaves the review scenarios
+   * out, because the suite does not see the definition. Holds what the `review` fake reports, and the
+   * severity, file and line that each finding must have in the answer.
+   */
+  readonly review?: {
+    /** The expected findings, in order; at least one. */
+    readonly findings: readonly Pick<ReviewFinding, 'severity' | 'file' | 'line'>[];
+  };
+  /**
    * Milliseconds allowed to settle cancellation in the abort scenario; defaults to 2000. The
    * timeout scenario also uses it when {@link HarnessConformanceOptions.timeoutDeadlineMs} is unset.
    */
@@ -150,6 +171,12 @@ const reportScenarios: readonly HarnessConformanceCase[] = [
   'report-subagent',
   'report-hang',
   'report-exit',
+];
+const reviewScenarios: readonly HarnessConformanceCase[] = [
+  'review',
+  'review-clean',
+  'review-unusable',
+  'review-missing-usage',
 ];
 /** Host agent-session variables the env scenario sets; none may reach the fake. */
 const hostVariables = [
@@ -370,6 +397,7 @@ export async function assertHarnessConformance<O extends AgentOptions>(
   options: HarnessConformanceOptions<O>,
 ): Promise<void> {
   const { reports } = options;
+  assert.notEqual(options.review?.findings.length, 0, 'review.findings must list a finding.');
   for (const scenario of [
     ...scenarios,
     ...(reports === undefined
@@ -377,6 +405,7 @@ export async function assertHarnessConformance<O extends AgentOptions>(
       : reportScenarios.filter(
           (name) => name !== 'report-subagent' || reports.subagents !== false,
         )),
+    ...(options.review ? reviewScenarios : []),
   ]) {
     const directory = await mkdtemp(join(tmpdir(), 'quiet-choir-conformance-'));
     const probe: HarnessConformanceProbe = {
@@ -399,6 +428,46 @@ export async function assertHarnessConformance<O extends AgentOptions>(
       await rm(directory, { recursive: true, force: true });
     }
   }
+}
+
+/** Check the answer of one review scenario as the runtime reads it. */
+async function assertReview<O extends AgentOptions>(
+  { review }: HarnessConformanceOptions<O>,
+  scenario: HarnessConformanceCase,
+  invoked: Promise<HarnessResponse>,
+): Promise<void> {
+  // What the runtime does with a response: a text that is no answer fails the attempt.
+  const read = invoked.then(({ text, usage }) => ({
+    answer: reviewAnswerSchema.parse(JSON.parse(text)),
+    usage,
+  }));
+  if (scenario === 'review-unusable') {
+    const error = await read.then(
+      ({ answer }) => assert.fail(`Adapter took a reply that is no review as ${answer.verdict}.`),
+      (cause: unknown) => cause,
+    );
+    if (error instanceof assert.AssertionError) throw error;
+    assert.equal(
+      errorKind(error),
+      'schema',
+      "Adapter must fail a reply that is no review with error kind 'schema'.",
+    );
+    return;
+  }
+  const { answer, usage } = await read;
+  if (scenario === 'review-clean') {
+    assert.deepEqual(answer.findings, [], 'A clean review has no findings.');
+    assert.equal(answer.verdict, 'pass', 'A clean review passes.');
+    return;
+  }
+  assert.deepEqual(
+    answer.findings.map(({ severity, file, line }) => ({ severity, file, line })),
+    review?.findings.map(({ severity, file, line }) => ({ severity, file, line })),
+    'Adapter must return every finding in order, with its severity, file and line.',
+  );
+  if (scenario === 'review-missing-usage')
+    for (const field of ['inputTokens', 'outputTokens', 'costUsd'] as const)
+      assert.equal(usage?.[field] ?? null, null, `Unavailable ${field} must stay null, not zero.`);
 }
 
 async function runScenario<O extends AgentOptions>(
@@ -533,7 +602,8 @@ async function runScenario<O extends AgentOptions>(
         'timeout',
         `Adapter must report a timeout as error kind 'timeout'.`,
       );
-    } else if (scenario === 'rate-limit') {
+    } else if (reviewScenarios.includes(scenario)) await assertReview(options, scenario, invoked);
+    else if (scenario === 'rate-limit') {
       const error = await invoked.then(
         () => undefined,
         (cause: unknown) => cause ?? new Error('rejected without a reason'),

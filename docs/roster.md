@@ -294,26 +294,27 @@ changing it changes the identity of the calls that use it.
 
 `std.roles` composes the axes into complete entries:
 
-| Role            | Composition                                               | Access         |
-| --------------- | --------------------------------------------------------- | -------------- |
-| `Clerk`         | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | `none`         |
-| `Writer`        | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | `none`         |
-| `Scout`         | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | `read`         |
-| `Reader`        | `claude.ReadOnly`                                         | `read`         |
-| `Researcher`    | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | `read+network` |
-| `Reviewer`      | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | `read`         |
-| `Skeptic`       | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | `read`         |
-| `Critic`        | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | `read`         |
-| `Judge`         | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | `read`         |
-| `Planner`       | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | `read`         |
-| `Scribe`        | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | `read`         |
-| `Editor`        | `claude.Edit`                                             | `write`        |
-| `Mechanic`      | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | `write`        |
-| `Surgeon`       | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | `write`        |
-| `CodexReader`   | `codex.ReadOnly`                                          | `read`         |
-| `CodexReviewer` | `codex.ReadOnly` + `effort: 'high'`                       | `read`         |
-| `CodexEditor`   | `codex.Edit`                                              | `write`        |
-| `CodexMechanic` | `codex.Edit` + `effort: 'high'`                           | `write`        |
+| Role                  | Composition                                               | Access         |
+| --------------------- | --------------------------------------------------------- | -------------- |
+| `Clerk`               | `claude.Text` + `tiers.Clerk` + `personas.Clerk`          | `none`         |
+| `Writer`              | `claude.Text` + `tiers.Scribe` + `personas.Scribe`        | `none`         |
+| `Scout`               | `claude.ReadOnly` + `tiers.Copyist` + `personas.Scout`    | `read`         |
+| `Reader`              | `claude.ReadOnly`                                         | `read`         |
+| `Researcher`          | `claude.Web` + `tiers.Scribe` + `personas.Researcher`     | `read+network` |
+| `Reviewer`            | `claude.ReadOnly` + opus, high + `personas.Reviewer`      | `read`         |
+| `Skeptic`             | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Skeptic`  | `read`         |
+| `Critic`              | `claude.ReadOnly` + `tiers.Skeptic` + `personas.Critic`   | `read`         |
+| `Judge`               | `claude.ReadOnly` + `tiers.Judge` + `personas.Judge`      | `read`         |
+| `Planner`             | `claude.ReadOnly` + `tiers.Planner` + `personas.Planner`  | `read`         |
+| `Scribe`              | `claude.ReadOnly` + `tiers.Scribe` + `personas.Scribe`    | `read`         |
+| `Editor`              | `claude.Edit`                                             | `write`        |
+| `Mechanic`            | `claude.Edit` + `tiers.Mechanic` + `personas.Implementer` | `write`        |
+| `Surgeon`             | `claude.Edit` + `tiers.Surgeon` + `personas.Surgeon`      | `write`        |
+| `CodexReader`         | `codex.ReadOnly`                                          | `read`         |
+| `CodexReviewer`       | `codex.ReadOnly` + `effort: 'high'`                       | `read`         |
+| `CodexNativeReviewer` | `codex.ReadOnly` + `effort: 'high'`, one hour             | `read`         |
+| `CodexEditor`         | `codex.Edit`                                              | `write`        |
+| `CodexMechanic`       | `codex.Edit` + `effort: 'high'`                           | `write`        |
 
 No role in the table has a shell, since an allowlist is project-specific. Three factories add one,
 each joining `std.personas.ShellEtiquette` to the persona and returning a frozen `exec` entry equal

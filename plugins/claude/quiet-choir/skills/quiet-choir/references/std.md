@@ -180,20 +180,21 @@ export const roster = defineRoster({
 | `std.limits`   | `Brief`, `Standard`, `Extended`, `Hour`, `Long` (turns, budget and timeout)                                                                               |
 | `std.personas` | standing prompts that state a role's stance once; `join` combines texts, and `ShellEtiquette` explains an allowlisted shell                               |
 
-| Role (`std.roles`)              | Use it for                                                            | Needs a grant |
-| ------------------------------- | --------------------------------------------------------------------- | ------------- |
-| `Clerk`                         | mechanical extraction, formatting, labeling                           | no            |
-| `Writer`, `Scribe`              | prose from given facts (`Writer` has no tools)                        | no            |
-| `Scout`, `Reader`               | surveys, inventories and plain reading                                | no            |
-| `Researcher`                    | cited web research                                                    | network       |
-| `Reviewer`                      | evidenced code review                                                 | no            |
-| `Skeptic`, `Critic`, `Judge`    | refuting claims, critiquing drafts, judging candidates                | no            |
-| `Planner`                       | grounded implementation plans                                         | no            |
-| `CodexReader`, `CodexReviewer`  | the same reading and review through a read-only Codex sandbox         | no            |
-| `Editor`, `Mechanic`, `Surgeon` | editing, implementing, and taking over subtle or failed work          | write         |
-| `CodexEditor`, `CodexMechanic`  | the same through a workspace-write Codex sandbox                      | write         |
-| `tester(rules)`, `fixer(rules)` | a tester shell, or a `Mechanic` with an edit shell                    | exec          |
-| `withShell(role, rules)`        | any Claude file role with an allowlisted shell, tier and persona kept | exec          |
+| Role (`std.roles`)              | Use it for                                                                                     | Needs a grant |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- | ------------- |
+| `Clerk`                         | mechanical extraction, formatting, labeling                                                    | no            |
+| `Writer`, `Scribe`              | prose from given facts (`Writer` has no tools)                                                 | no            |
+| `Scout`, `Reader`               | surveys, inventories and plain reading                                                         | no            |
+| `Researcher`                    | cited web research                                                                             | network       |
+| `Reviewer`                      | evidenced code review                                                                          | no            |
+| `Skeptic`, `Critic`, `Judge`    | refuting claims, critiquing drafts, judging candidates                                         | no            |
+| `Planner`                       | grounded implementation plans                                                                  | no            |
+| `CodexReader`, `CodexReviewer`  | the same reading and review through a read-only Codex sandbox                                  | no            |
+| `CodexNativeReviewer`           | Codex's own review of commits, called with `review` ([Codex](codex.md#codexs-own-code-review)) | no            |
+| `Editor`, `Mechanic`, `Surgeon` | editing, implementing, and taking over subtle or failed work                                   | write         |
+| `CodexEditor`, `CodexMechanic`  | the same through a workspace-write Codex sandbox                                               | write         |
+| `tester(rules)`, `fixer(rules)` | a tester shell, or a `Mechanic` with an edit shell                                             | exec          |
+| `withShell(role, rules)`        | any Claude file role with an allowlisted shell, tier and persona kept                          | exec          |
 
 The three factories join `std.personas.ShellEtiquette` to the persona, and `withShell` gives an
 `editShell` to a role that edits and a `shell` to one that reads. `std.rosters.readers` declares

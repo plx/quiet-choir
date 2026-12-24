@@ -133,6 +133,12 @@ interruption cancels a pending snapshot as ordinary cancellation. Either way, an
 stuck on a stalled mount is abandoned rather than awaited, and its handle is closed in the
 background if the operation ever returns.
 
+## Native code review
+
+`ctx.codex.review(id, { target, focus? })` runs Codex's own reviewer on commits, with the options of
+any other call except `prompt` and `images`. See [code review](code-review.md) for the target, the
+result and what a review refuses.
+
 ## Idle deadline and tool-use diagnostics
 
 `idleTimeoutMs` ends an agent attempt whose CLI writes nothing to stdout or stderr for that many

@@ -168,6 +168,47 @@ describe('private home', () => {
     await expect(stat(home.path)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('also holds the AGENTS files, and nothing else of the user, when a review asks for them', async ({
+    realHome,
+    locks,
+  }) => {
+    await seedRealHome(realHome, auth('2026-09-01T00:00:00Z'));
+    const options = { lockDirectory: locks, userInstructions: true };
+    const home = await prepareCodexHome(realHome, options);
+    expect((await readdir(home.path)).sort()).toEqual(['AGENTS.md', 'auth.json']);
+    expect(await readFile(join(home.path, 'AGENTS.md'), 'utf8')).toBe('USER_AGENTS_CANARY');
+    await home.dispose();
+    // A blank override still counts for Codex, so its bytes are kept as they are.
+    await writeFile(join(realHome, 'AGENTS.override.md'), ' ');
+    const second = await prepareCodexHome(realHome, options);
+    expect(await readFile(join(second.path, 'AGENTS.override.md'), 'utf8')).toBe(' ');
+    await second.dispose();
+  });
+
+  it('plans a private home for a review and copies the AGENTS files unless instructions are none', async ({
+    realHome,
+  }) => {
+    await seedRealHome(realHome, null);
+    const review = { target: 'base', from: 'a', to: 'b', focus: null, root: '/' } as const;
+    for (const [instructions, files] of [
+      ['native', ['AGENTS.md']],
+      ['none', []],
+    ] as const) {
+      const request = {
+        harness: 'codex',
+        cwd: '/',
+        outputSchema: { type: 'object' },
+        review,
+        options: { prompt: '', instructions },
+      } as const;
+      const plan = planInvocation(request);
+      expect(plan.codexHome).toBe('private');
+      const invocation = await materializeInvocation(plan, request, { codexHome: realHome });
+      expect(await readdir(invocation.env?.['CODEX_HOME'] ?? '')).toEqual(files);
+      await invocation.dispose();
+    }
+  });
+
   it('starts empty without a source auth.json and never creates one', async ({
     realHome,
     locks,

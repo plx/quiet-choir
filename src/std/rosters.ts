@@ -46,12 +46,14 @@ export type ReaderRole =
   | 'Planner'
   | 'Scribe'
   | 'CodexReader'
-  | 'CodexReviewer';
+  | 'CodexReviewer'
+  | 'CodexNativeReviewer';
 
 /**
  * Every `std.roles` entry that needs no grant under `requireGrants`, because it can neither change
  * files nor contact any host: `Clerk` and `Writer` (`none`), and `Scout`, `Reader`, `Reviewer`,
- * `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader` and `CodexReviewer` (`read`).
+ * `Skeptic`, `Critic`, `Judge`, `Planner`, `Scribe`, `CodexReader`, `CodexReviewer` and
+ * `CodexNativeReviewer` (`read`).
  * `Researcher` reads the web (`read+network`), so take it from `std.roles` or {@link standard}.
  */
 export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defineRoster({
@@ -67,6 +69,7 @@ export const readers: Roster<Pick<typeof roles, ReaderRole>, readonly []> = defi
   Scribe: roles.Scribe,
   CodexReader: roles.CodexReader,
   CodexReviewer: roles.CodexReviewer,
+  CodexNativeReviewer: roles.CodexNativeReviewer,
 });
 
 /**
@@ -98,6 +101,7 @@ export const standard: Roster<Pick<typeof roles, StandardRole>, readonly []> = d
   Surgeon: roles.Surgeon,
   CodexReader: roles.CodexReader,
   CodexReviewer: roles.CodexReviewer,
+  CodexNativeReviewer: roles.CodexNativeReviewer,
   CodexEditor: roles.CodexEditor,
   CodexMechanic: roles.CodexMechanic,
 });

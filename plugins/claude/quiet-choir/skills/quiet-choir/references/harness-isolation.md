@@ -182,11 +182,13 @@ Set Codex `instructions: 'none'` (on a Codex call, on a Codex roster entry
 files. The adapter adds `--config project_doc_max_bytes=0`, which stops project `AGENTS.md` loading,
 and `--config skills.include_instructions=false`, which removes the skill listing of every skill
 root. It runs the child against a private temporary `CODEX_HOME` holding only a 0600 copy of the
-real `auth.json`, removed after every outcome. A token refreshed during the call is written back to
-the real `auth.json` atomically under a lock, and only if the real file is unchanged; when another
-process changed it meanwhile, the later `last_refresh` wins and the call warns (paths, never
-contents). One path stays open: a prompt that contains `$skill-name` still loads that skill's body
-from `$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills`, so results can
+real `auth.json`, removed after every outcome. A [review](codex.md#codexs-own-code-review) runs in
+such a home with either value of `instructions`; with `'native'` it also holds copies of the user's
+`AGENTS.md` files. A token refreshed during the call is written back to the real `auth.json`
+atomically under a lock, and only if the real file is unchanged; when another process changed it
+meanwhile, the later `last_refresh` wins and the call warns (paths, never contents). One path stays
+open: a prompt that contains `$skill-name` still loads that skill's body from
+`$HOME/.agents/skills`, the project's `.agents/skills` or `<cwd>/.codex/skills`, so results can
 still depend on who runs the workflow when a prompt quotes such text. Disable a file you know with
 `config: { 'skills.config': [{ path: '/abs/path/SKILL.md', enabled: false }] }`. The trade-off:
 calls lose guidance users may expect from their own or the project's `AGENTS.md` and skills. Supply

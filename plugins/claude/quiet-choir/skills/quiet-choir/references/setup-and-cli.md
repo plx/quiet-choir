@@ -237,10 +237,10 @@ the sign-in); after a model rejection the Codex enums check warns (drift unverif
 known model, which `npm run build && npm run test:contract:doctor` detects against a loopback fake
 API. Current tested bounds are Claude 2.1.283..2.1.357 and Codex 0.157.1..0.180.0; to widen them,
 run `npm run build && npm run test:contract`, the same with `-- --stream`, and
-`npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with `-- --tools` and
-`-- --usage`, and `npm run test:contract:doctor`) from a checkout with `TMPDIR` outside
-`/tmp/claude-<uid>`, review the captures, then raise `testedHarnessVersions`. Codex's argv probe
-uses private temporary copies of config/auth and an empty native profile, and sets
+`npm run test:contract:isolation` (and, for Codex, `npm run test:contract` with `-- --tools`,
+`-- --review` and `-- --usage`, and `npm run test:contract:doctor`) from a checkout with `TMPDIR`
+outside `/tmp/claude-<uid>`, review the captures, then raise `testedHarnessVersions`. Codex's argv
+probe uses private temporary copies of config/auth and an empty native profile, and sets
 `features.plugins=false` so Codex's background plugin sync leaves no process behind; selected
 user/profile defaults are inspected separately, without printing secrets. Project/managed layers can
 override those defaults. Exported `probeHarnessContracts` supports CI. `harnesses` in run metadata

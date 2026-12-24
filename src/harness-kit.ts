@@ -32,6 +32,8 @@ export type * from './workflow/runtime/model.js';
 export type * from './workflow/runtime/agent-stream-model.js';
 export type * from './workflow/runtime/agent-environment-model.js';
 export type * from './workflow/runtime/usage-model.js';
+// How an adapter answers a request that has `review` (capability `review: 'native'`).
+export { reviewAnswerSchema, reviewVerdict } from './workflow/runtime/review-schema.js';
 export {
   HarnessError,
   attachHarnessEvidence,
