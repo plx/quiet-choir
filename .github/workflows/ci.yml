@@ -147,9 +147,9 @@ jobs:
   coverage:
     name: Tests / Node.js 26 coverage (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # measured: with files assigned by path hash, the slowest shard took 465 to 622 s on the last six
-    # main runs before #483 and the fastest 243 to 330 s. The recorded durations estimate about 240 s
-    # of tests for each shard, plus about a minute of setup. Measure again before lowering this.
+    # measured: the shard jobs of the first run with #909 took 224, 243 and 269 s; before it the slowest
+    # took 510 s, 168 s of that to convert coverage after the last test file. One file alone can take
+    # 358 s on a slow runner. Measure again before lowering this.
     timeout-minutes: 15
 
     strategy:

@@ -333,10 +333,19 @@ shard job computes the same one and each test file runs in exactly one shard. A 
 recorded duration, such as a new one, counts as the median.
 
 One file runs on one worker, so no shard ends before its slowest file. In December 2026 the nine
-workers of three shards each had about 240 s of tests, and the slowest file took 237 s.
+workers of three shards each had about 280 s of tests, and the slowest file took 310 s.
 `test/duration-sequencer.test.ts` fails when the recorded durations put the slowest shard 15% above
 the mean. If one file is the cause, split it, as `test/workflow-package-commands.test.ts` was split
-from `test/workflow-package-cli.test.ts`.
+from `test/workflow-package-cli.test.ts`. The speed of the GitHub runners is not in the estimate:
+the same file has taken 262 s and 358 s in two runs.
+
+The estimate also leaves out the time after the last test file, when Vitest converts the coverage
+data, because it should be short and about the same in every shard. Every workflow load in a test
+process imports the engine again under a new URL, and Vitest converts each URL separately: about
+21,000 scripts for `test/replay-loader.test.ts` alone. `test/setup/coverage-provider.ts` therefore
+adds up the counts of these copies first, which leaves about 400 scripts and the same report (#909).
+If the time after the last file grows, run a test file with `DEBUG=vitest:coverage` and
+`--coverage`, and look at the number of scripts in its `Converting` lines.
 
 Refresh the durations when the shard jobs drift apart, or after adding a slow file:
 
