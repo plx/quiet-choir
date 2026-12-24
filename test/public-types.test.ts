@@ -213,6 +213,12 @@ describe('published declarations', () => {
         "import type { MapOptions } from 'quiet-choir';",
         "type MapKeys = 'concurrency' | 'key' | 'onError' | 'throwOn' | 'cancelSiblings' | 'version';",
         'export const mapKeys: Same<keyof MapOptions<string>, MapKeys> = true;',
+        // A package outside this repository can identify a step by its version (#672).
+        "import { z, type StepDefinition } from 'quiet-choir';",
+        "const step = { version: 'notes/1', input: null, schema: z.string(), run: () => 'x' };",
+        "export const versioned: StepDefinition<string> = { ...step, identity: 'version' };",
+        "// @ts-expect-error -- 'version' is the only other identity.",
+        "export const other: StepDefinition<string> = { ...step, identity: 'callback' };",
       ];
       expect(
         await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, entries, usage),

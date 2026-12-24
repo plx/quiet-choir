@@ -125,6 +125,9 @@ count and aggregate digest. The skill reference gains a package authoring page, 
 - The acceptance test for this and the two preceding ADRs is porting `merge-down-pr` and then
   `execute-epic-ticket` from native scripts to packages and measuring lines and prose ratio against
   the originals. Expect one revision round of the roster and prompt APIs from that port.
+- Steps whose callbacks are package helpers identify themselves by a version, not by the helper's
+  text: `identity: 'version'` is public for this
+  ([ADR 0005](0005-step-identity-and-policy.md#amendment-steps-identified-by-version-are-public-672)).
 - Package-local `node_modules` are outside fingerprinting, as today (ADR 0027), so a package should
   pin its engine version in its own `package.json` when it has one.
 - A standard library of roster entries, higher-order patterns and common schemas is the natural next

@@ -52,11 +52,11 @@ Two additions make the behavior visible.
   existing waiting polls would report "wait changed" on upgrade unless a dual-digest compatibility
   path were added. That is more risk than the problem justifies.
 - **A public explicit identity option.** Deferred. Callback-free versioned identity is internal
-  today: `identity: 'version'` for built-in steps (ADR 0005) and the internal `pollIdentityKey` for
-  built-in poll helpers. Built-in helpers such as the GitHub waits already avoid the problem, and
-  GitHub reviewer bots already accept an explicit `identity`. A public option would give up
-  detection of real edits to the callback, which the ticket requires, so it is the follow-up if
-  cross-loader resume becomes a real workflow need.
+  today: `identity: 'version'` for built-in steps (ADR 0005; public for `ctx.step` since #672, not
+  for polls) and the internal `pollIdentityKey` for built-in poll helpers. Built-in helpers such as
+  the GitHub waits already avoid the problem, and GitHub reviewer bots already accept an explicit
+  `identity`. A public option would give up detection of real edits to the callback, which the
+  ticket requires, so it is the follow-up if cross-loader resume becomes a real workflow need.
 
 ## Consequences
 

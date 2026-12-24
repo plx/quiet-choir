@@ -213,7 +213,8 @@ to `{ ok: false, error }` with the same `ExecStepError` fields as a settled `ctx
 failure is not a reusable result: a rerun of the parent runs the command again. Cancellation and a
 missing process adapter still reject. Sticky run policy rules (`RunOptions.policy`) do not apply to
 these commands; set `timeoutMs` and `maxOutputBytes` in the call. Nothing about them enters
-identity: a step is still identified by its callback source, and a wait by its observer.
+identity: a step is still identified by its callback source, or only by its `version` with
+[`identity: 'version'`](durability.md#steps-identified-by-version), and a wait by its observer.
 
 When a poll's check is one command, use the [command form of `ctx.poll`](waits.md#command-polls)
 (`{ command, output, done }`) instead of an observer. Each check runs the command through this same

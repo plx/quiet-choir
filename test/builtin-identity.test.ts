@@ -418,6 +418,40 @@ describe('version-identified steps', () => {
     expect(calls).toBe(1);
   });
 
+  it('keeps the old result of an edited callback whose version was not changed (#672)', async () => {
+    const ran: string[] = [];
+    const definition = (result: string) =>
+      workflow(async (ctx) => {
+        const seen = await ctx.step('flagged', {
+          identity: 'version',
+          version: 'r9/1',
+          input: null,
+          schema: z.string(),
+          run: () => {
+            ran.push(result);
+            return result;
+          },
+        });
+        throw new Error(`body saw ${seen}`);
+      });
+    await expect(runWorkflow(definition('old'), options())).rejects.toThrow('body saw old');
+    // The documented cost: neither an accepted resume nor a fork notices the edit.
+    const edited = { fingerprint: 'code-2' };
+    await expect(
+      runWorkflow(definition('new'), options({ ...edited, resume: true, acceptCodeChange: true })),
+    ).rejects.toThrow('body saw old');
+    await expect(
+      runWorkflow(
+        definition('new'),
+        options({ ...edited, runId: 'fork', forkFrom: { runId: 'golden', reuse: 'matching' } }),
+      ),
+    ).rejects.toThrow('body saw old');
+    // A strict resume still refuses the changed source.
+    const strict = options({ fingerprint: 'code-3', resume: true });
+    await expect(runWorkflow(definition('new'), strict)).rejects.not.toThrow('body saw');
+    expect(ran).toEqual(['old']);
+  });
+
   it('still hashes callback text without the flag', async () => {
     let callback = (): string => 'one';
     const definition = workflow(async (ctx) => {

@@ -121,6 +121,12 @@
   A run that already called such a child is refused at that call on its next resume. Declaring the
   child is a source edit, so that resume also needs `--accept-code-change`. An undeclared child
   without templates still runs.
+- Make `identity: 'version'` on `ctx.step` public (#672; amends ADR 0005). It identifies a step by
+  its `version` instead of its callback's source text, so a package can refactor a helper in `lib/`
+  without stranding saved runs. The bundled packages already used it, but the published types left
+  it out, so a package outside this repository that copied them did not compile. The risk is yours:
+  change `version` whenever the callback does something else. If you forget, `--accept-code-change`
+  and `--fork-from` reuse the old result without a warning. Nothing changes for other steps.
 - Give a file that `ctx.writeFile` creates in the workspace the usual permissions (#798; amends ADR
   0021). A new file had mode 0600 and each new parent directory 0700, whatever your umask. Inside
   the workflow's directory they now follow the umask, usually 0644 and 0755, as from Git and

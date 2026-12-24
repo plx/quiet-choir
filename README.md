@@ -379,7 +379,9 @@ frame, cannot be accepted: the command replays the body on a disposable copy fir
 hashes callback source and optional `version` as well as input/schema/cwd. The CLI loader removes
 callback comments and formatting; captured values, helper implementations, native/bound functions,
 and environment remain invisible. Declare dependencies in input, bump the step version, or
-invalidate in a fork. See [the recovery decision](docs/decisions/0006-code-change-recovery.md).
+invalidate in a fork. `identity: 'version'` leaves the callback out of the hash, for a step in a
+package's `lib/` ([when to use it](docs/packages.md#steps-in-lib)). See
+[the recovery decision](docs/decisions/0006-code-change-recovery.md).
 
 ## Scoped IDs and reusable helpers
 

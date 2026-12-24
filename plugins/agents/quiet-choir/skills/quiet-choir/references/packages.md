@@ -445,16 +445,16 @@ merge-down.quiet-choir/
 
 What each native construct became:
 
-| Native script                                             | Package                                                                                              |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| The `TIER` map of model and effort entries                | `roster.ts`: `Reviewer` and `Judge` local, `Mechanic`, `Surgeon` and `Scribe` spread `std.tiers`     |
-| Twelve multi-line template literals                       | `prompts/*.md` with `_fragments/`, indexed by `definePrompts` with typed params and load-time checks |
-| Picking an agent tier by complexity or PR kind            | `FixTeam` and `ResolveTeam` slots filled from the roster at the call site                            |
-| Clerk and copyist agents relaying `merge-down.mjs` output | Versioned `ctx.step` effects in `lib/` and `quiet-choir/github` calls: no model, no nonces or hashes |
-| The helper CLI's pure decisions                           | `lib/policy.ts`, unit-tested                                                                         |
-| `args`                                                    | The workflow's Zod `input` (`pr` required; `repo`, `root`, `until` and the caps optional)            |
-| Stage stops (`until`)                                     | An `until` enum input that returns a `stopped` result early                                          |
-| State files and a worktree beside the checkout            | A `root` input; durable steps read before they write                                                 |
+| Native script                                             | Package                                                                                                                                                                   |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The `TIER` map of model and effort entries                | `roster.ts`: `Reviewer` and `Judge` local, `Mechanic`, `Surgeon` and `Scribe` spread `std.tiers`                                                                          |
+| Twelve multi-line template literals                       | `prompts/*.md` with `_fragments/`, indexed by `definePrompts` with typed params and load-time checks                                                                      |
+| Picking an agent tier by complexity or PR kind            | `FixTeam` and `ResolveTeam` slots filled from the roster at the call site                                                                                                 |
+| Clerk and copyist agents relaying `merge-down.mjs` output | Versioned `ctx.step` effects ([`identity: 'version'`](durability.md#steps-identified-by-version)) in `lib/` and `quiet-choir/github` calls: no model, no nonces or hashes |
+| The helper CLI's pure decisions                           | `lib/policy.ts`, unit-tested                                                                                                                                              |
+| `args`                                                    | The workflow's Zod `input` (`pr` required; `repo`, `root`, `until` and the caps optional)                                                                                 |
+| Stage stops (`until`)                                     | An `until` enum input that returns a `stopped` result early                                                                                                               |
+| State files and a worktree beside the checkout            | A `root` input; durable steps read before they write                                                                                                                      |
 
 The package keeps the ledger record's field names, so the `blocked`, `stopped`, `deferred` and
 `skipped` results read as before, and it runs as
