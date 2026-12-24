@@ -218,9 +218,10 @@ under a key the fork dropped, by the item scopes each source step recorded in on
 strict healed divergence permits terminal replay and fork reuse but stops before the next live
 effect. The same module's `healedDependents` decides which recorded steps a healed failure may have
 influenced: those launched at or after its failure settled, by launch and failure stamps, falling
-back to `seq` order for a pair without stamps. The runner keeps the migration writes, saves, events,
-frame attribution and the divergence abort, and the same ESLint import guard covers the module.
-`test/replay-decision.test.ts` is the executable table of these rules.
+back to `seq` order for a pair without stamps, and never a step in a sibling item of the same map.
+The runner keeps the migration writes, saves, events, frame attribution and the divergence abort,
+and the same ESLint import guard covers the module. `test/replay-decision.test.ts` is the executable
+table of these rules.
 
 A run's workflow input is parsed in one function, `prepareInput` in
 `src/workflow/runtime/prepare-input.ts`. A supplied input is parsed as new data; an input omitted on

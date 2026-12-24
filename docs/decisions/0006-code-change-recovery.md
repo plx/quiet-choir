@@ -101,10 +101,12 @@ launch is not flagged. When the history is missing (records before schema revisi
 the watermark decides: the `launchStamp` is at least the healed step's `failureStamp`. Same-tick
 `Promise.all` siblings are not flagged by either rule. When either stamp is missing, for legacy
 records or a failure saved between retries, that pair falls back to the `seq` rule. Both rules are
-conservative: a step launched later by unrelated control flow is still flagged. The counter's start
-also covers the history's stamps. Fork-reused copies are stamped on the target run's clock. The
-pre-live skipped-step check above still compares `seq`. `workflow resume` accepts `--strict-replay`
-like `execute --resume`.
+conservative: a step launched later by unrelated control flow is still flagged. (Since #922, a step
+in a sibling item of the same map is not; see
+[ADR 0007](0007-durable-failure-outcomes.md#amendment-sibling-items-of-a-healed-step-922-2026-12-24).)
+The counter's start also covers the history's stamps. Fork-reused copies are stamped on the target
+run's clock. The pre-live skipped-step check above still compares `seq`. `workflow resume` accepts
+`--strict-replay` like `execute --resume`.
 
 Formats 1 and 2 remain readable for inspection, but execution/fork refuses them without modifying
 checkpoint data. They lack callback/source/order metadata needed to justify this reuse contract. Use

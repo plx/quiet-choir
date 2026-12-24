@@ -266,47 +266,81 @@ describe('a settled map', () => {
     expect(calls).toEqual(['a', 'b', 'c', 'c', 'd', 'e']);
   });
 
-  it('warns on the resume about steps a started sibling launched after the failure', async ({
-    stateDir,
-    runs,
-  }) => {
-    let limited = true;
-    let failed: () => void = () => undefined;
-    const hasFailed = new Promise<void>((resolve) => {
-      failed = resolve;
-    });
-    const step = (ctx: WorkflowContext, id: string, run: () => string | Promise<string>) =>
-      ctx.step(id, { input: null, schema: z.string(), run });
-    const definition = workflow(async (ctx) =>
-      settled(
-        await ctx.map(
-          'read',
-          ['limited', 'slow'],
-          { concurrency: 2, onError: 'return', throwOn: notNow },
-          async (item) => {
-            if (item === 'limited')
-              try {
-                return await step(ctx, 'one', () => {
-                  if (limited) throw failure('rate-limit');
-                  return 'read';
-                });
-              } finally {
-                failed();
-              }
-            await step(ctx, 'one', () => hasFailed.then(() => 'read'));
-            return step(ctx, 'two', () => 'read twice');
-          },
-        ),
-      ),
+  describe('the healed-step warning of a resume (#922)', () => {
+    type Settling = Pick<MapOptions<string>, 'throwOn'> & { readonly onError: 'return' };
+    const settling: Settling = { onError: 'return', throwOn: notNow };
+
+    /** A map whose second item launches its step `two` after the first item failed in `one`. */
+    function overtaken(options: Settling | undefined, beside: boolean) {
+      const state = { limited: true };
+      let failed: () => void = () => undefined;
+      const hasFailed = new Promise<void>((resolve) => {
+        failed = resolve;
+      });
+      const step = (ctx: WorkflowContext, id: string, run: () => string | Promise<string>) =>
+        ctx.step(id, { input: null, schema: z.string(), run });
+      const definition = workflow(async (ctx) => {
+        const mapper = async (item: string) => {
+          if (item === 'limited')
+            try {
+              return await step(ctx, 'one', () => {
+                if (state.limited) throw failure('rate-limit');
+                return 'read';
+              });
+            } finally {
+              failed();
+            }
+          await step(ctx, 'one', () => hasFailed.then(() => 'read'));
+          return step(ctx, 'two', () => 'read twice');
+        };
+        const items = ['limited', 'slow'];
+        await Promise.all([
+          options
+            ? ctx.map('read', items, { concurrency: 2, ...options }, mapper)
+            : ctx.map('read', items, { concurrency: 2 }, mapper),
+          beside ? hasFailed.then(() => step(ctx, 'beside', () => 'done')) : undefined,
+        ]);
+        return step(ctx, 'last', () => 'done');
+      });
+      return { state, definition };
+    }
+
+    it.for([
+      ['a default map', undefined],
+      ['a settled map', settling],
+    ] as const)(
+      'names a later step of another branch, but not one of a sibling item of %s',
+      async ([, options], { stateDir, runs }) => {
+        const { state, definition } = overtaken(options, true);
+        const error = await ended(runs.run(definition, run(stateDir)));
+        expect(error.run.steps['read/1/two']?.status).toBe('completed');
+        state.limited = false;
+        const resumed = await runs.run(definition, { ...run(stateDir), resume: true });
+        expect(resumed.output).toBe('done');
+        // The author may already use onError: 'return', so the advice must not stop there.
+        expect(resumed.warnings).toEqual([
+          "Healed step read/0/one now succeeded; later recorded steps (beside) may depend on its earlier failure. If one was a fallback for it, save such a failure with onError: 'return' and leave its kind out of throwOn; otherwise nothing is wrong.",
+        ]);
+      },
     );
-    await ended(runs.run(definition, run(stateDir)));
-    limited = false;
-    const resumed = await runs.run(definition, { ...run(stateDir), resume: true });
-    expect(resumed.output).toEqual(['read', 'read twice']);
-    // The author already uses onError: 'return', so the advice must not stop there.
-    expect(resumed.warnings).toEqual([
-      "Healed step read/0/one now succeeded; later recorded steps (read/1/two) may depend on its earlier failure. If one was a fallback for it, save such a failure with onError: 'return' and leave its kind out of throwOn; otherwise nothing is wrong.",
-    ]);
+
+    it('does not stop a strict resume of a settled map, also when an earlier resume failed again', async ({
+      stateDir,
+      runs,
+    }) => {
+      const { state, definition } = overtaken(settling, false);
+      const strict = { ...run(stateDir), resume: true, strictReplay: true };
+      const { steps } = (await ended(runs.run(definition, run(stateDir)))).run;
+      // By the stamps alone the sibling's step may depend on the failure.
+      expect(steps['read/1/two']?.launchStamp).toBeGreaterThanOrEqual(
+        steps['read/0/one']?.failureStamp ?? NaN,
+      );
+      await ended(runs.run(definition, strict));
+      state.limited = false;
+      const resumed = await runs.run(definition, strict);
+      expect(resumed.output).toBe('done');
+      expect(resumed.warnings).toBeUndefined();
+    });
   });
 
   it('lets started siblings finish and saves their outcomes', async ({ stateDir, runs }) => {

@@ -327,8 +327,8 @@ export interface StepRecord {
    * different item of the same map invocation, launched in the same body execution, as the
    * requested step is not a possible cause, even when the fork dropped that item's key. A reused fork copy carries the fork's own scopes
    * instead. Absent for a step launched outside every map item and in checkpoints saved before
-   * schema revision 13, where fork reuse falls back to the fork's own item prefixes. Not part of
-   * step identity.
+   * schema revision 13, where fork reuse falls back to the fork's own item prefixes. The healed
+   * check reads it too, to leave out sibling items. Not part of step identity.
    */
   mapItems?: StepMapItem[];
   /**

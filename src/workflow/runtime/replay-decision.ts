@@ -31,8 +31,9 @@
  *   failing launch is not flagged, even when an earlier run's failure preceded both. Without a
  *   complete history (a legacy checkpoint, or more failures than the bounded history keeps) the
  *   rule is the watermark `launchStamp >= failureStamp` against the first failure since the step
- *   last completed. Either rule is conservative, not proof of dependence: a step launched later by
- *   unrelated control flow is still flagged. When either stamp is missing (checkpoints saved before
+ *   last completed. A step in a sibling item of a map around the healed step is never flagged. Either
+ *   rule is conservative, not proof of dependence: a step launched later by unrelated control flow,
+ *   such as another branch of a `Promise.all`, is still flagged. When either stamp is missing (checkpoints saved before
  *   stamps, or a failure saved between retries) the pair falls back to launch order: the step is
  *   flagged when its `seq` is higher.
  * - Default (prefix) fork reuse is causal (`forkPrefixBlockers`): a requested step is reused only
@@ -232,6 +233,14 @@ export interface HealedStep {
   readonly failures?: readonly FailureEntry[] | undefined;
   /** Its latest launch stamp before this execution, which may have ended without a failure. */
   readonly launchStamp?: number | undefined;
+  /** The map items that it recorded at that launch (`StepRecord.mapItems`). */
+  readonly mapItems?: readonly StepMapItem[] | undefined;
+  /**
+   * The items of settled maps that enclose it in this execution. A settled map runs once per run, so
+   * its items are the same ones in every execution. A default map may run again under its ID, such
+   * as in a loop, so its item prefixes alone do not tell that two steps were siblings.
+   */
+  readonly settledItems?: readonly MapItemScope[] | undefined;
 }
 
 /** One recorded step as the run observed it at resume start. @internal */
@@ -242,6 +251,8 @@ export interface PriorLaunch {
   readonly seq: number;
   /** The settlement stamp when it was last launched, when one was recorded. */
   readonly launchStamp?: number | undefined;
+  /** The map items that it recorded at that launch (`StepRecord.mapItems`). */
+  readonly mapItems?: readonly StepMapItem[] | undefined;
 }
 
 /**
@@ -292,6 +303,10 @@ function observedFailure(
  * Rule 3 flags a subset of what rule 2 flags, since every failure in a complete history settled at
  * or after `failureStamp`.
  *
+ * No rule flags a step of a sibling item: the items of one map are independent by declaration
+ * (ADR 0009). Two steps are siblings when they recorded different items of one invocation, or
+ * different items of one settled map. The first test holds only for launches of one execution.
+ *
  * @internal
  */
 export function healedDependents(healed: HealedStep, prior: readonly PriorLaunch[]): string[] {
@@ -300,7 +315,7 @@ export function healedDependents(healed: HealedStep, prior: readonly PriorLaunch
     failures !== undefined && failures.length > 0 && failures[0]?.failureStamp === failureStamp;
   return prior
     .filter((other) =>
-      other.id === healed.id
+      other.id === healed.id || healedSiblingItem(healed, other)
         ? false
         : failureStamp !== undefined && other.launchStamp !== undefined
           ? complete
@@ -328,6 +343,16 @@ export interface MapItemScope {
    * digest is per execution: an invocation's steps launched by different executions never share it.
    */
   readonly invocation: string;
+}
+
+/** Whether a recorded step ran in a different item of a map around the healed step. */
+function healedSiblingItem(healed: HealedStep, other: PriorLaunch): boolean {
+  return (
+    sourceSiblingItem(healed.mapItems, other.mapItems) ||
+    (healed.settledItems ?? []).some(({ item, items }) =>
+      other.mapItems?.some((scope) => scope.item !== item && items.has(scope.item)),
+    )
+  );
 }
 
 /** The source step facts `forkPrefixBlockers` reads. @internal */
@@ -364,9 +389,9 @@ function siblingItem(other: string, mapItems: readonly MapItemScope[]): boolean 
 }
 
 /**
- * Whether two source steps were launched in different items of one named-map invocation, by the
+ * Whether two recorded steps were launched in different items of one named-map invocation, by the
  * item scopes each recorded at launch. The recorded invocation digest is per body execution, so
- * steps launched by different executions of the source (such as before and after a resume) are
+ * steps launched by different executions of their run (such as before and after a resume) are
  * never siblings this way. A step without recorded scopes (outside every map item, or saved before
  * schema revision 13) is never a sibling this way either.
  */

@@ -2,6 +2,27 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Leave sibling map items out of the healed-step warning (#922; amends ADR 0006 and 0007). When a
+  resume repaired a failed step in a map item, it listed the later steps of the other items as
+  possible dependents, and `--strict-replay` stopped there. The items of one map are independent, so
+  these steps are no longer listed. For a default map this needs both steps to come from the same
+  execution of the run. Steps of other `Promise.all` branches are still listed, because the record
+  cannot tell them apart from a fallback.
+- Run the body of `guardFile` again on a resume after a used-up usage window or an overloaded
+  provider (#921; amends ADR 0007 and 0021). The failure was saved as the body's final outcome, so
+  every resume failed in the same way. The guard still restores the file and fails the run, but a
+  resume now saves the file as it is then, runs the whole body again and restores the file after it.
+  The new steps are under `<id>/round-2/`. Steps that the body had completed run again too, because
+  the restore undid what they did to the file. This also repairs a run that failed this way before.
+  Any other failure of the body stays final. A workflow that catches such a failure and goes on must
+  change: the caught failure no longer replays, so each resume runs the body again. Call the guard
+  in a one-item `ctx.map` with `onError: 'return'` instead, and branch on its result.
+- Resume an interrupted `cancelSiblings` map with `onError: 'return'` when a cancelled item had
+  completed a step (#919; amends ADR 0008). The resume saved the item as cancelled without its
+  completed steps, so every resume failed with `Replay skipped recorded steps`. The saved outcome
+  now claims the steps, settled maps and child frames that the item had completed, and has
+  `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
+  ADR 0008 names two rare kinds of work that are still not claimed.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

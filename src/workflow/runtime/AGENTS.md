@@ -55,9 +55,11 @@ ignored operation failures before committing an item. Cancellation, storage, con
 authoring guards must never become settled map data, with one exception: in an `onError: 'return'`
 map with `cancelSiblings`, the map's own cancellation (never its parent's) journals cancelled
 siblings, attributed only to the step remembered for that exact error, and unstarted items with zero
-attempts. After a `throwOn` failure, nothing that `cancelSiblings` stopped is journaled. `onError`,
-`throwOn` and `cancelSiblings` are scheduling policy outside the map fingerprint. Error
-identity/cause tracking attributes diagnostics only; it does not infer durable handling. See
+attempts. An outcome saved after that cancellation also claims the terminal work that an earlier
+execution recorded in the item (`unclaimedItemWork`), because the item does not reach it again.
+After a `throwOn` failure, nothing that `cancelSiblings` stopped is journaled. `onError`, `throwOn`
+and `cancelSiblings` are scheduling policy outside the map fingerprint. Error identity/cause
+tracking attributes diagnostics only; it does not infer durable handling. See
 [ADR 0008](../../../docs/decisions/0008-scoped-fan-out.md).
 
 Names are captured at invocation, before policy resolution or asynchronous work. Scope and named-map
@@ -164,7 +166,8 @@ one. A path that does not resolve is the effect's failure: the lexical path is i
 is never opened, because it may lead outside cwd. File receipts contain hashes, not write content;
 reads remain memoized snapshots. Conditional rename is optimistic, not protection from unrelated
 writers. Guard bodies have terminal journaled outcomes so an already replayed restore cannot be
-followed by a rerun mutation. See
+followed by a rerun mutation. After a body that failed with `rate-limit` or `overloaded`, a resume
+starts a whole new guard under `round-N/`; it never reruns the body under the old IDs. See
 [ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
 
 Worktree isolation belongs above harness adapters and uses ProcessRunner for tracked Git commands.

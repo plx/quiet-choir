@@ -24,8 +24,10 @@ import {
   NodeProcessRunner,
   ExecError,
   ConfigurationError,
+  HarnessError,
   WorkflowRunError,
   guardFile,
+  writeAnswer,
   type WorkflowContext,
   type ProcessRunner,
   type ExecOptions,
@@ -1371,6 +1373,172 @@ it('guardFile restores after an ordinary body failure and replays that terminal 
     'Guarded body failed',
   );
   expect(await readFile(join(cwd, 'file'), 'utf8')).toBe('preserved');
+});
+
+describe('guardFile after a body failure that says "not now" (#921)', () => {
+  type Around = (ctx: WorkflowContext, guard: () => Promise<string>) => Promise<string>;
+  const guarded = (around: Around = (_ctx, guard) => guard()) => {
+    const state = {
+      kind: 'rate-limit' as 'rate-limit' | 'overloaded' | undefined,
+      restores: true,
+      tail: false,
+      /** What the file held at each agent call. */
+      seen: [] as string[],
+    };
+    const options = (cwd: string) => ({
+      ...setup(cwd),
+      harness: {
+        async invoke() {
+          state.seen.push(await readFile(join(cwd, 'file'), 'utf8'));
+          if (state.kind !== undefined)
+            throw new HarnessError({
+              harness: 'claude',
+              kind: state.kind,
+              exit: { code: 1, signal: null },
+              failure: null,
+              reason: state.kind,
+              stderr: '',
+              stdout: '',
+            });
+          return {
+            text: 'judged',
+            sessionId: null,
+            usage: { inputTokens: null, outputTokens: null, costUsd: null },
+          };
+        },
+      },
+      processRunner: {
+        run: (request, invocation) =>
+          !state.restores && invocation.stepId.endsWith('restore')
+            ? Promise.reject(new ExecError('restore unavailable', 'process'))
+            : native.run(request, invocation),
+      } satisfies ProcessRunner,
+    });
+    const workflow = definition(async (ctx) => {
+      await ctx.exec('init', ['git', 'init', '-q']);
+      await ctx.writeFile('original', 'file', 'baseline');
+      const verdict = await around(ctx, () =>
+        guardFile(ctx, 'guard', 'file', async () => {
+          await ctx.writeFile('mutate', 'file', 'mutated');
+          return ctx.claude.value('judge', { prompt: 'judge the mutation' });
+        }),
+      );
+      await ctx.writeFile('after', 'file', 'after the guard');
+      if (state.tail) throw new Error('tail');
+      return verdict;
+    });
+    return { state, options, workflow };
+  };
+  const content = (cwd: string) => readFile(join(cwd, 'file'), 'utf8');
+
+  it('restores the file and fails the run, and each resume runs the whole body again', async ({
+    cwd,
+    runs,
+  }) => {
+    const { state, options, workflow } = guarded();
+    const failure: unknown = await runs
+      .run(workflow, options(cwd))
+      .catch((error: unknown) => error);
+    if (!(failure instanceof WorkflowRunError)) throw new Error('Expected a failed run.');
+    expect(failure.message).toContain('Guarded body failed');
+    expect(failure.run.rootCause).toMatchObject({
+      stepId: 'guard/body/0/judge',
+      errorKind: 'rate-limit',
+    });
+    expect(await content(cwd)).toBe('baseline');
+
+    // The next body starts from the file as it is now, so an edit between the runs is kept.
+    await writeFile(join(cwd, 'file'), 'edited by hand');
+    state.kind = 'overloaded';
+    await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow(
+      'Guarded body failed',
+    );
+    expect(await content(cwd)).toBe('edited by hand');
+
+    state.kind = undefined;
+    state.tail = true;
+    await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow('tail');
+    // The body wrote its mutation again before every call.
+    expect(state.seen).toEqual(['mutated', 'mutated', 'mutated']);
+
+    // A body that succeeded is final: it does not run again, and nothing is restored again.
+    state.tail = false;
+    const finished = await runs.run(workflow, { ...options(cwd), resume: true });
+    expect(finished.output).toBe('judged');
+    expect(finished.warnings).toBeUndefined();
+    expect(state.seen).toHaveLength(3);
+    expect(await content(cwd)).toBe('after the guard');
+    expect(Object.keys(finished.steps).filter((id) => id.endsWith('/restore'))).toEqual([
+      'guard/restore',
+      'guard/round-2/restore',
+      'guard/round-3/restore',
+    ]);
+  });
+
+  it('restores on the resume, before the next body, when the first restore failed', async ({
+    cwd,
+    runs,
+  }) => {
+    const { state, options, workflow } = guarded();
+    state.restores = false;
+    await expect(runs.run(workflow, options(cwd))).rejects.toThrow('restore unavailable');
+    expect(await content(cwd)).toBe('mutated');
+    Object.assign(state, { kind: undefined, restores: true });
+    const finished = await runs.run(workflow, { ...options(cwd), resume: true });
+    expect(finished.output).toBe('judged');
+    const { blob } = finished.steps['guard/baseline']?.output as { blob: string };
+    expect(finished.steps['guard/round-2/baseline']?.output).toMatchObject({ blob });
+  });
+
+  describe('when the workflow takes a fallback and goes on', () => {
+    const fallback = async (ctx: WorkflowContext) => {
+      const output = await ctx.step('fallback', {
+        input: null,
+        schema: z.string(),
+        run: () => 'fell back',
+      });
+      await ctx.ask('gate', { prompt: 'Continue?', schema: z.boolean() });
+      return output;
+    };
+
+    it('keeps the fallback when a settled map saves the failure', async ({ cwd, runs }) => {
+      const { state, options, workflow } = guarded(async (ctx, guard) => {
+        const [judged] = await ctx.map('once', [0], { concurrency: 1, onError: 'return' }, guard);
+        return judged?.ok ? judged.value : fallback(ctx);
+      });
+      expect((await runs.run(workflow, options(cwd))).status).toBe('suspended');
+      expect(await content(cwd)).toBe('baseline');
+      state.kind = undefined;
+      const waiting = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(waiting.status).toBe('suspended');
+      expect(waiting.maps?.['once']?.items[0]?.outcome).toMatchObject({
+        ok: false,
+        error: { kind: 'rate-limit' },
+      });
+      await writeAnswer({ ...options(cwd), stepId: 'gate', value: true });
+      const finished = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(finished.output).toBe('fell back');
+      expect(state.seen).toHaveLength(1);
+    });
+
+    it('runs the body again on every resume when the workflow caught the failure', async ({
+      cwd,
+      runs,
+    }) => {
+      const { state, options, workflow } = guarded((ctx, guard) =>
+        guard().catch(() => fallback(ctx)),
+      );
+      expect((await runs.run(workflow, options(cwd))).status).toBe('suspended');
+      const waiting = await runs.run(workflow, { ...options(cwd), resume: true });
+      expect(waiting.status).toBe('suspended');
+      expect(state.seen).toHaveLength(2);
+      // The fallback was no durable decision, so a body that succeeds leaves the recorded path.
+      state.kind = undefined;
+      await expect(runs.run(workflow, { ...options(cwd), resume: true })).rejects.toThrow(
+        'Replay skipped recorded steps (fallback)',
+      );
+    });
+  });
 });
 
 describe('head/tail byte capture', () => {

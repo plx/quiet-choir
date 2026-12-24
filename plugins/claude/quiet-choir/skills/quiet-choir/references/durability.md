@@ -147,21 +147,24 @@ launch. Each execution starts the counter one past the highest saved stamp, so a
 stamped after everything an earlier execution saved, such as a completed wait that observed the
 first failure. A `Promise.all` sibling launched in the same tick as the failing step is not flagged,
 whichever settled first, and neither is a sibling relaunched beside a later failing launch of the
-healed step after an earlier run's failure. If any are flagged, `replay.divergence` warns
-immediately, names the healed step and those IDs, and saves the warning. `--strict-replay` then
-stops before the next live effect, while permitting terminal replay, or with `--accept-code-change`
-refuses the resume before the run changes; `--strict-replay` works the same with
-`workflow resume RUN` and with `execute --resume`. Concurrent work already in flight can still
+healed step after an earlier run's failure. A step in a sibling item of a map around the healed step
+is not flagged either, because the items of one map are independent. If any are flagged,
+`replay.divergence` warns immediately, names the healed step and those IDs, and saves the warning.
+`--strict-replay` then stops before the next live effect, while permitting terminal replay, or with
+`--accept-code-change` refuses the resume before the run changes; `--strict-replay` works the same
+with `workflow resume RUN` and with `execute --resume`. Concurrent work already in flight can still
 finish. The end-of-run skipped-path error also names healed steps.
 
 The rule is a watermark, not proof of dependence: a step launched after the failure by unrelated
-control flow (for example, a step started when another sibling completed after the failure had
-settled) is still flagged. When the history is missing (records written before it) or has dropped
-entries (more than 8 failures), a step is flagged when its `launchStamp` is at least the earliest
-`failureStamp`, which also flags siblings of later failing launches. Records without stamps
-(checkpoints written before them, or a failure saved between retries) fall back per pair to launch
-order: a step with a higher `seq` is flagged. Explicit settled outcomes prevent the branch from
-changing in the first place.
+control flow (for example, a step that another branch of a `Promise.all` started after the failure
+had settled) is still flagged. A step records its map items at each launch, for that execution only.
+For a default map (without `onError: 'return'`), a step of a sibling item is therefore recognized
+only when one execution launched both steps; after a resume that failed again it can be flagged.
+When the history is missing (records written before it) or has dropped entries (more than 8
+failures), a step is flagged when its `launchStamp` is at least the earliest `failureStamp`, which
+also flags siblings of later failing launches. Records without stamps (checkpoints written before
+them, or a failure saved between retries) fall back per pair to launch order: a step with a higher
+`seq` is flagged. Explicit settled outcomes prevent the branch from changing in the first place.
 
 ## Choose a recovery path
 
@@ -337,11 +340,13 @@ and authoring errors never become failed item values, with one exception: with
 cancellation is journaled. A started sibling that resolves anyway keeps its value; one that rejects
 as cancelled saves `kind: 'cancelled'` with its cancelled step's ID; an unstarted item saves
 `kind: 'cancelled'`, `attempts: 0` and a null `stepId`. A resume that finds a committed failure
-cancels unfinished items before scheduling them. An item that fails with a kind in the map's
-`throwOn` saves nothing: the map stops, keeps the outcomes it has and rejects, and a resume runs the
-items without one. With `cancelSiblings`, the first failure decides for the other items: after a
-`throwOn` failure none of their failures is saved, and after a saved one all are, whatever their
-kind. Ignored child-operation failures prevent the item from committing.
+cancels unfinished items before scheduling them. If such an item had completed work before the
+interruption, it saves `attempts: 1` instead, and its outcome owns that work, so the replay check
+does not report it as skipped. An item that fails with a kind in the map's `throwOn` saves nothing:
+the map stops, keeps the outcomes it has and rejects, and a resume runs the items without one. With
+`cancelSiblings`, the first failure decides for the other items: after a `throwOn` failure none of
+their failures is saved, and after a saved one all are, whatever their kind. Ignored child-operation
+failures prevent the item from committing.
 
 Named-map identity includes item inputs, resolved keys, original mapper source, optional version,
 and cwd; it excludes concurrency, `onError`, `throwOn` and `cancelSiblings`, so a journal recorded

@@ -309,10 +309,31 @@ upgrade or path change does not strand a resumed guard. quiet-choir bumps the ve
 guard program's behavior changes.
 
 The body must return JSON. Its success or ordinary failure is terminal for that guard ID, preventing
-a failed body from rerunning after an already completed restore replays. That includes a used-up
-usage window or an overloaded provider that an agent call in the body hits: `guardFile` has no
-`throwOn`, so no resume runs the body again. Retrying that whole body requires a new guard ID/run. A
-restore failure can resume without rerunning a settled body. Neither cancellation, runner death,
+a failed body from rerunning after an already completed restore replays. Retrying that whole body
+requires a new guard ID/run.
+
+A used-up usage window (`rate-limit`) or an overloaded provider (`overloaded`) is different. The
+file is restored and the run fails, and `workflow resume <run-id>` runs the guard again: it saves
+the file as it is then, runs the whole body and restores the file. The steps of the second round are
+under `<id>/round-2/`, the next ones under `<id>/round-3/`. A step that the body had completed runs
+again too, because the restore undid what it did to the file. Keep work that must not repeat outside
+the body.
+
+- **A caught failure is not a durable decision.** If the workflow catches such a failure and goes
+  on, every later resume runs the body again and pays for its agent calls again. When the body then
+  succeeds, the fallback is skipped, and the run stops with `Replay skipped recorded steps` if the
+  fallback had recorded any. For a durable fallback, call the guard in
+  `ctx.map(id, [0], { concurrency: 1, onError: 'return' }, ...)` without `throwOn`, and branch on
+  the result. That saves the failure, and the guard does not run again.
+- **Create context views inside the body.** The steps of a `ctx.within` view that was bound outside
+  the guard keep their IDs, so a second round fails with `Duplicate step ID`.
+- **An edited body is refused**, also with `--accept-code-change`, although the resume would reuse
+  nothing of the ended round. Use a new run.
+- **`workflow check-resume` does not know about rounds.** It still reports `refinalizable: true` and
+  "zero repeated effects" for such a run, and the failure's hint says that completed steps are
+  reused. The resume does repeat the body.
+
+A restore failure can resume without rerunning a settled body. Neither cancellation, runner death,
 suspension, nor external writers are filesystem rollback: after a hard kill an unfinished body may
 rerun before restoration. The durable baseline still replays the original blob. Do not treat this as
 automatic restore-before-retry or concurrent-writer protection.

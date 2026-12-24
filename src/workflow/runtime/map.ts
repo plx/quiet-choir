@@ -23,10 +23,12 @@ import {
   settledFailure,
   settledItemOrigin,
   settlesFailure,
+  unclaimedItemWork,
+  type OwnedRecords,
 } from './settled-outcome.js';
 import { namesErrorKind, throwOnProblem } from './step-error.js';
 import type { JsonValue, Settled, MapOptions, WorkflowContext } from './model.js';
-import type { MapComponents, MapRecord, RunRecord, StepRecord } from './store.js';
+import type { MapComponents, MapItemRecord, MapRecord, RunRecord, StepRecord } from './store.js';
 
 /**
  * Whether an error is a settled map refusal for a change after an item completed, and whether only
@@ -374,6 +376,23 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
         // What became of a return map's first item failure: saved, or thrown because of throwOn.
         let firstFailure: 'saved' | 'thrown' | undefined;
         let next = 0;
+        /** Mark recorded work as visited, and as owned by the current item, without running it. */
+        const claim = (owned: Pick<MapItemRecord, 'steps' | 'maps' | 'children'>): void => {
+          for (const id of owned.steps) {
+            if (used.has(id))
+              throw validationError(duplicateStepId(id, names.describe(id)).message);
+            used.add(id);
+            scopes.step(id);
+            const step = record.steps[id];
+            if (step) replayed(id, step);
+          }
+          for (const id of owned.maps) {
+            if (visitedMaps.has(id)) throw validationError(`Duplicate settled map ID: ${id}.`);
+            visitedMaps.add(id);
+            scopes.map(id);
+          }
+          for (const id of owned.children ?? []) replayChild(id);
+        };
         const fail = (index: number, error: unknown): void => {
           const origin = origins.find(error);
           failures.push({ index, stepId: origin.stepId, error });
@@ -392,41 +411,50 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                 await scopes.run(itemScope, () =>
                   names.run(itemPaths[index] ?? parentPath, async () => {
                     const item = saved?.items[index];
+                    // What the item owns when it is saved. Its map's own cancellation can keep it
+                    // from work that an earlier execution completed, so it claims that work here.
+                    const owned = (): OwnedRecords => {
+                      const path = itemPaths[index];
+                      if (saved && path && controller.signal.aborted)
+                        claim(
+                          unclaimedItemWork({
+                            item: path.item,
+                            frame: frame(),
+                            record,
+                            used,
+                            visitedMaps,
+                            saved: new Set(
+                              saved.items.flatMap(({ status, maps, children = [] }) =>
+                                status === 'completed' ? [...maps, ...children] : [],
+                              ),
+                            ),
+                          }),
+                        );
+                      return ownedRecords(itemScope, record);
+                    };
                     try {
                       if (item?.status === 'completed' && item.outcome !== null) {
-                        for (const id of item.steps) {
-                          if (used.has(id))
-                            throw validationError(duplicateStepId(id, names.describe(id)).message);
-                          used.add(id);
-                          scopes.step(id);
-                          const step = record.steps[id];
-                          if (step) replayed(id, step);
-                        }
-                        for (const id of item.maps) {
-                          if (visitedMaps.has(id))
-                            throw validationError(`Duplicate settled map ID: ${id}.`);
-                          visitedMaps.add(id);
-                          scopes.map(id);
-                        }
-                        for (const id of item.children ?? []) replayChild(id);
+                        claim(item);
                         results[index] = settledCopy(item.outcome) as Settled<U, MapStepError>;
                         return;
                       }
                       if (saved && item && controller.signal.aborted && !parentSignal.aborted) {
-                        // An unstarted item after this map's own cancellation: no attempt started.
+                        // This map's own cancellation came before the item started in this execution.
+                        // Zero attempts means never started, so an item with claimed work has one.
+                        const records = owned();
+                        const { steps, maps: nested, children } = records;
+                        const started = steps.length + nested.length + children.length > 0;
                         item.outcome = {
                           ok: false,
                           error: {
                             message: errorMessage(controller.signal.reason),
                             kind: 'cancelled',
-                            attempts: 0,
+                            attempts: started ? 1 : 0,
                             stepId: null,
                           },
                         };
                         item.status = 'completed';
-                        item.steps = [];
-                        item.maps = [];
-                        item.children = [];
+                        Object.assign(item, records);
                         try {
                           await save();
                         } catch (error) {
@@ -458,7 +486,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                       if (saved && item) {
                         item.outcome = { ok: true, value: jsonData(output) };
                         item.status = 'completed';
-                        Object.assign(item, ownedRecords(itemScope, record));
+                        Object.assign(item, owned());
                         await save();
                         results[index] = structuredClone(item.outcome) as Settled<U, MapStepError>;
                       } else results[index] = output as U;
@@ -491,7 +519,7 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
                         firstFailure ??= 'saved';
                         item.outcome = settled.outcome;
                         item.status = 'completed';
-                        Object.assign(item, ownedRecords(itemScope, record));
+                        Object.assign(item, owned());
                         try {
                           await save();
                         } catch {
