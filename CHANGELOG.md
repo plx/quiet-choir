@@ -2,6 +2,11 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Resume an interrupted `cancelSiblings` map with `onError: 'return'` when a cancelled item had
+  completed a step (#919; amends ADR 0008). The resume saved the item as cancelled without its
+  completed steps, so every resume failed with `Replay skipped recorded steps`. The saved outcome
+  now claims the steps, settled maps and child frames that the item had completed, and has
+  `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that

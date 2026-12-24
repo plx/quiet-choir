@@ -55,9 +55,11 @@ ignored operation failures before committing an item. Cancellation, storage, con
 authoring guards must never become settled map data, with one exception: in an `onError: 'return'`
 map with `cancelSiblings`, the map's own cancellation (never its parent's) journals cancelled
 siblings, attributed only to the step remembered for that exact error, and unstarted items with zero
-attempts. After a `throwOn` failure, nothing that `cancelSiblings` stopped is journaled. `onError`,
-`throwOn` and `cancelSiblings` are scheduling policy outside the map fingerprint. Error
-identity/cause tracking attributes diagnostics only; it does not infer durable handling. See
+attempts. An outcome saved after that cancellation also claims the terminal work that an earlier
+execution recorded in the item (`unclaimedItemWork`), because the item does not reach it again.
+After a `throwOn` failure, nothing that `cancelSiblings` stopped is journaled. `onError`, `throwOn`
+and `cancelSiblings` are scheduling policy outside the map fingerprint. Error identity/cause
+tracking attributes diagnostics only; it does not infer durable handling. See
 [ADR 0008](../../../docs/decisions/0008-scoped-fan-out.md).
 
 Names are captured at invocation, before policy resolution or asynchronous work. Scope and named-map

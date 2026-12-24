@@ -11,7 +11,8 @@ the default and `cancelSiblings: true`, and a `'return'` map can cancel its own 
 quiet-choir itself owns identifies its mapper by a version constant. Amended by #878: a step
 callback's own `AbortError` never becomes `cancelled` item data. Amended by #799 on 2026-12-24: a
 `'return'` map does not save an item failure of a kind in `throwOn`. Amended by #758: an accepted
-edit to a prompt template keeps committed items, and warns.
+edit to a prompt template keeps committed items, and warns. Amended by #919 on 2026-12-24: an item
+that its map cancels claims the work it completed before an interruption.
 
 ## Context
 
@@ -264,3 +265,29 @@ behind each outcome, and it would be stricter than the same edit to a prompt in 
 author who wants the refusal puts the rendered prompt in the items or changes `version`.
 
 The saved shape and the map fingerprint do not change.
+
+## Amendment: completed work of an item that its map cancels (#919, 2026-12-24)
+
+A run can be interrupted between the first saved failure of a `cancelSiblings` map and the outcome
+of a started sibling. The resume saved that sibling as cancelled without calling its mapper, and
+without the steps it had completed. Nothing visited those steps, so the check for skipped work
+refused the run, on this resume and on every later one. The same happened when the failure came only
+on the resume, before the sibling had reached all its completed steps again.
+
+An outcome that is saved after the map's own cancellation now also owns the terminal steps, the
+settled maps with a saved item and the completed or settled child frames that earlier executions
+recorded in the item. An item that did not start in this execution, and had such work, is saved with
+`attempts: 1` and a null `stepId`, as a started sibling without a cancelled step is. Zero attempts
+still means an item without completed work.
+
+- **Not run again.** The map's result is decided, so running the item again would only spend agent
+  calls whose result the map no longer waits for, and the same journal must give the same outcome on
+  every resume.
+- **How the work is found.** A step records the map items around it. A map or child frame is found
+  by the item's ID prefix, or by a step inside a frame whose long ID was hashed. Work that the item
+  did through a view bound outside the map (`ctx.within`) has no trace of the item. It is not
+  claimed, and such a run is still refused.
+- **Unfinished work** is not claimed. A completed run marks it superseded, as before.
+
+The saved shape does not change. An item that an older build already saved without its steps keeps
+that outcome, so such a run needs a fork.

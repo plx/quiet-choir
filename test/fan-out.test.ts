@@ -1767,6 +1767,175 @@ it.for([
   },
 );
 
+describe('completed work of an item that its map cancelled after an interruption (#919)', () => {
+  const text = (ctx: WorkflowContext, id: string, run: () => string | Promise<string> = () => id) =>
+    ctx.step(id, { input: null, schema: z.string(), run });
+  /** A step that reports its start and then runs until its signal aborts. */
+  const blocked = (ctx: WorkflowContext, started: () => void, aborted: () => void) =>
+    ctx.step('blocked', {
+      input: null,
+      schema: z.string(),
+      run: ({ signal }) =>
+        new Promise<string>((_resolve, reject) => {
+          signal.addEventListener('abort', () => {
+            aborted();
+            reject(signal.reason as Error);
+          });
+          started();
+        }),
+    });
+  const fail = () => {
+    throw new Error('item failed');
+  };
+
+  it('claims the steps, maps and child frames of an item that is not saved', async ({
+    stateDir,
+    runs,
+  }) => {
+    const child = defineWorkflow({
+      name: 'child',
+      version: '1',
+      input: z.null(),
+      output: z.string(),
+      run: (ctx) => text(ctx, 'leaf'),
+    });
+    // A child ID this long is saved as a hash, without the prefix of its item.
+    const long = 'k'.repeat(100);
+    const interrupt = new AbortController();
+    const started = deferred();
+    const saved = deferred();
+    const calls: string[] = [];
+    const definition = defineWorkflow({
+      name: 'fanout',
+      version: '1',
+      input: z.null(),
+      output: z.unknown(),
+      children: [child],
+      async run(ctx) {
+        const results = await ctx.map(
+          'x',
+          ['fails', 'a', 'a/b'],
+          { concurrency: 3, onError: 'return', cancelSiblings: true, key: (key) => key },
+          async (key) => {
+            calls.push(key);
+            if (key === 'fails') {
+              await Promise.all([started.promise, saved.promise]);
+              return text(ctx, 'fail', fail);
+            }
+            await ctx.map('inner', [0], { concurrency: 1, onError: 'return' }, () =>
+              text(ctx, 'deep'),
+            );
+            if (key === 'a/b') {
+              // Its outcome is saved before the failure, which takes several saves of its own.
+              saved.resolve();
+              return key;
+            }
+            await text(ctx, 'first');
+            await ctx.workflow('kid', child, null);
+            await ctx.workflow(long, child, null);
+            return blocked(ctx, started.resolve, () => {
+              interrupt.abort(new Error('Workflow interrupted.'));
+            });
+          },
+        );
+        await ctx.ask('gate', { prompt: 'Continue?', schema: z.boolean() });
+        return results;
+      },
+    });
+    await expect(
+      runs.run(definition, { ...options(stateDir), signal: interrupt.signal }),
+    ).rejects.toThrow('Workflow interrupted.');
+    const journal = (await readRun(options(stateDir))).maps?.['x'];
+    expect(journal?.items.map((item) => item.status)).toEqual([
+      'completed',
+      'running',
+      'completed',
+    ]);
+
+    const expected = [
+      {
+        ok: false,
+        error: { message: 'item failed', kind: 'unknown', attempts: 1, stepId: 'x/fails/fail' },
+      },
+      // The item had started, so it does not have the zero attempts of one that never did.
+      cancelledBy(null, 1, 'x/fails/fail'),
+      { ok: true, value: 'a/b' },
+    ];
+    const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
+    expect(resumed.status).toBe('suspended');
+    expect(resumed.maps?.['x']?.items.map((item) => item.outcome)).toEqual(expected);
+    const hashed = Object.keys(resumed.children ?? {}).filter((id) => id.startsWith('child:'));
+    expect(hashed).toHaveLength(1);
+    expect(resumed.maps?.['x']?.items[1]).toMatchObject({
+      steps: [`${String(hashed[0])}/leaf`, 'x/a/first', 'x/a/inner/0/deep', 'x/a/kid/leaf'],
+      maps: ['x/a/inner'],
+      children: ['x/a/kid', ...hashed],
+    });
+    // The item of the longer key keeps its own map.
+    expect(resumed.maps?.['x']?.items[2]?.maps).toEqual(['x/a/b/inner']);
+
+    await writeAnswer({ ...options(stateDir), stepId: 'gate', value: true });
+    const finished = await runs.run(definition, { ...options(stateDir), resume: true });
+    expect(finished.output).toEqual(expected);
+    expect(finished.warnings).toBeUndefined();
+    expect(finished.steps['x/a/blocked']?.status).toBe('superseded');
+    expect(calls).toEqual(['fails', 'a', 'a/b']);
+  });
+
+  it.for([
+    ['never starts again', 1],
+    ['is stopped before it reaches all of it', 2],
+  ] as const)(
+    'claims it when the map fails only on the resume, and the item %s',
+    async ([, concurrency], { stateDir, runs }) => {
+      const interrupt = new AbortController();
+      const [failing, stopped] = [deferred(), deferred()];
+      const again = deferred();
+      let resuming = false;
+      const definition = workflow((ctx) =>
+        ctx.map(
+          'x',
+          [0, 1],
+          { concurrency: resuming ? concurrency : 2, onError: 'return', cancelSiblings: true },
+          async (index) => {
+            if (index === 0) {
+              if (!resuming) return blocked(ctx, failing.resolve, () => undefined);
+              if (concurrency === 2) await again.promise;
+              throw new Error('item failed');
+            }
+            await text(ctx, 'first');
+            if (resuming) {
+              const { signal } = ctx;
+              await new Promise((resolve) => {
+                signal.addEventListener('abort', resolve);
+                again.resolve();
+              });
+            }
+            await text(ctx, 'second');
+            return blocked(ctx, stopped.resolve, () => undefined);
+          },
+        ),
+      );
+      const pending = runs.run(definition, { ...options(stateDir), signal: interrupt.signal });
+      const rejected = expect(pending).rejects.toThrow('Workflow interrupted.');
+      await Promise.race([Promise.all([failing.promise, stopped.promise]), rejected]);
+      interrupt.abort(new Error('Workflow interrupted.'));
+      await rejected;
+
+      resuming = true;
+      const resumed = await runs.run(definition, { ...options(stateDir), resume: true });
+      expect(resumed.output).toEqual([
+        {
+          ok: false,
+          error: { message: 'item failed', kind: 'unknown', attempts: 1, stepId: null },
+        },
+        cancelledBy(null, 1, null),
+      ]);
+      expect(resumed.maps?.['x']?.items[1]?.steps).toEqual(['x/1/first', 'x/1/second']);
+    },
+  );
+});
+
 describe('FailureOrigins root-cause kinds (#311)', () => {
   const refusal = () =>
     new ConfigurationError('Worktree isolation cannot resolve base main to a commit.');
