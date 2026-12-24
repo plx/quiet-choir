@@ -56,6 +56,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "feature/41-widget",
               "baseRefName": "feature/40-base",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": {
                   "hasNextPage": false
@@ -150,7 +151,10 @@
     {
       "step": "issue-kind/41",
       "json": {
-        "pullRequest": false
+        "number": 41,
+        "title": "Widget",
+        "state": "open",
+        "repository_url": "https://api.github.com/repos/acme/widgets"
       }
     },
     {
@@ -491,6 +495,7 @@
               "headRefOid": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
               "headRefName": "feature/41-widget",
               "baseRefName": "main",
+              "author": { "login": "acme-dev", "__typename": "User" },
               "closingIssuesReferences": {
                 "pageInfo": { "hasNextPage": false },
                 "nodes": [{ "number": 41, "repository": { "nameWithOwner": "acme/widgets" } }]
@@ -607,7 +612,7 @@
         "api",
         "graphql",
         "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { databaseId } } } ... on StatusContext { context state targetUrl } } } } } } } } } }",
+        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { databaseId event workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } }",
         "-f",
         "owner=acme",
         "-f",
@@ -656,6 +661,17 @@
                                 "workflowRun": {
                                   "databaseId": 555
                                 }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "CodeQL",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "startedAt": "2026-10-20T10:04:00Z",
+                              "detailsUrl": "https://github.com/acme/widgets/runs/556",
+                              "checkSuite": {
+                                "workflowRun": null
                               }
                             }
                           ]
@@ -742,12 +758,7 @@
         "--paginate",
         "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
       ],
-      "code": 1,
-      "json": {
-        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
-        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
-        "status": "403"
-      }
+      "json": []
     },
     {
       "step": "gate/1/refresh/ci",
@@ -813,7 +824,7 @@
         "api",
         "graphql",
         "-f",
-        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { databaseId } } } ... on StatusContext { context state targetUrl } } } } } } } } } }",
+        "query=query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { number state headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion startedAt detailsUrl checkSuite { workflowRun { databaseId event workflow { name } } } } ... on StatusContext { context state targetUrl createdAt } } } } } } } } } }",
         "-f",
         "owner=acme",
         "-f",
@@ -862,6 +873,17 @@
                                 "workflowRun": {
                                   "databaseId": 555
                                 }
+                              }
+                            },
+                            {
+                              "__typename": "CheckRun",
+                              "name": "CodeQL",
+                              "status": "COMPLETED",
+                              "conclusion": "SUCCESS",
+                              "startedAt": "2026-10-20T10:04:00Z",
+                              "detailsUrl": "https://github.com/acme/widgets/runs/556",
+                              "checkSuite": {
+                                "workflowRun": null
                               }
                             }
                           ]
@@ -948,12 +970,7 @@
         "--paginate",
         "repos/acme/widgets/code-scanning/alerts?ref=refs%2Fpull%2F42%2Fmerge&state=open&per_page=100"
       ],
-      "code": 1,
-      "json": {
-        "message": "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
-        "documentation_url": "https://docs.github.com/rest/code-scanning/code-scanning#list-code-scanning-alerts-for-a-repository",
-        "status": "403"
-      }
+      "json": []
     },
     {
       "step": "land/ci/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",

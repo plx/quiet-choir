@@ -638,6 +638,9 @@ describe('quiet-choir/github read identity', () => {
     'pr.reviewThreads': (gh) => gh.pr.reviewThreads('read', { number: 7 }),
     'issue.view': (gh) => gh.issue.view('read', { number: 7 }),
     'issue.view comments': (gh) => gh.issue.view('read', { number: 7, comments: true }),
+    'issue.kind': (gh) => gh.issue.kind('read', { number: 7 }),
+    // The event filter applies in the mapper, so it is not identity.
+    'issue.timeline': (gh) => gh.issue.timeline('read', { number: 7, events: ['closed'] }),
     'codeScanning.alerts': (gh) => gh.codeScanning.alerts('read', { ref: 'refs/pull/7/merge' }),
     'epic.snapshot': (gh) => gh.epic.snapshot('read', { number: 7 }),
     'epic.snapshot headRefPrefix': (gh) =>
@@ -688,9 +691,10 @@ describe('quiet-choir/github read identity', () => {
       command: 'f089e5f7152ff90d96e442c823363e3e2ddccce9ae9b9c113dfec19075ed82ae',
       schema: '18ca13faafb7ec255bab4395f149706f85c69ec97f9473af7833193f54ab88a6',
     },
+    // Recaptured on #665 (each check's start time, event and workflow) and #667 (the author).
     'pr.view': {
-      command: '661ba1f230681bd5877b557f4f139e3cf1842a7a18d80f44a1878b0dd37cf200',
-      schema: '6d3c7ddfca3d2c56525f528d937d722878e45130b59f34d7141c697ffc861032',
+      command: 'ffc52a8ab0860fd3aef3b0ed6848f31e1a9dc4ee5227cc10052a420e02d7b626',
+      schema: '1d20056925d8b08f686d3f73fa84e67a106f5adf8aab537cb12aae5beb880a04',
     },
     'pr.list': {
       command: 'efa8d91dfbf2b5273171758c0ad3de1f107a852459f57c26ffc696a33b4346a1',
@@ -707,6 +711,16 @@ describe('quiet-choir/github read identity', () => {
     'issue.view comments': {
       command: 'ebd330228a548f04dd4894014882004eaef47c39f38a0374ab316ccdcf3c3282',
       schema: 'fd040ea0ecc40bfa0a91eda4ab65297630fbb7c5e05335397edefb836d30183b',
+    },
+    // Captured on #669.
+    'issue.kind': {
+      command: 'e51ff9170aedb428708311ce09f81a8c1c2b7004152a764bfe9008be031502fd',
+      schema: 'd8e20e5fddfd1c83f54273b32f8c0a3e47f5c9d5be77b1ad1d53f02abf9e6c9e',
+      okExitCodes: '463f2998327eb3a694145e6014444480b2235be84aa6cfd57871cc64f1cd816c',
+    },
+    'issue.timeline': {
+      command: 'b8ad7fd72d3062dc058683d07d8858fd1aa2f495eac56a8118543b1128d61555',
+      schema: '2c1ba965d254c7c352beb2cfeaaf8b8885287dfd9a52821d411e4195992bdde0',
     },
     'codeScanning.alerts': {
       command: 'f0f1260181280e10bb60c775e3905cac94a6fc851b1444c1f94c162be558a245',
@@ -828,13 +842,22 @@ describe('quiet-choir/github wait identity', () => {
   const sha = 'c5c2233fa0c0b9e89b688f2c40ca9364275efd87';
   const waits: Readonly<Record<string, (gh: GithubClient) => Promise<unknown>>> = {
     waitChecks: (gh) => gh.waitChecks('wait', { pr: 7, sha, timeoutMs: 3_600_000 }),
-    // Captured with #351: requiredChecks enters the input, the helper identity stays version 1.
+    // Captured with #351: requiredChecks enters the input, without a version of its own.
     'waitChecks requiredChecks': (gh) =>
       gh.waitChecks('wait', {
         pr: 7,
         sha,
         timeoutMs: 3_600_000,
         requiredChecks: ['Tests', 'Quality'],
+      }),
+    // Captured on #666: like requiredChecks, previousHead enters the input only when given.
+    'waitChecks previousHead': (gh) =>
+      gh.waitChecks('wait', {
+        pr: 7,
+        sha,
+        timeoutMs: 3_600_000,
+        staleGraceMs: 90_000,
+        previousHead: 'b'.repeat(40),
       }),
     waitPr: (gh) => gh.waitPr('wait', { pr: 7, sha, until: 'merged', timeoutMs: 3_600_000 }),
     waitReview: (gh) =>
@@ -845,15 +868,29 @@ describe('quiet-choir/github wait identity', () => {
         reviewers: [codexReviewer(), codeqlReviewer()],
         timeoutMs: 3_600_000,
       }),
+    'waitReview previousHead': (gh) =>
+      gh.waitReview('wait', {
+        pr: 7,
+        sha,
+        since: 1_800_000_000_000,
+        reviewers: [codexReviewer(), codeqlReviewer()],
+        timeoutMs: 3_600_000,
+        staleGraceMs: 90_000,
+        previousHead: 'b'.repeat(40),
+      }),
   };
+  // #665 (judge the latest run of each check) moved the two waits that read the check rollup.
+  const versions: Readonly<Record<string, number>> = { waitChecks: 2, waitPr: 1, waitReview: 2 };
   // Captured on this change. The input, result schema, spacing and the helper's versioned identity
-  // ({ helper: 'github.waitChecks', version: 1 } and so on) are pinned; the observer's source text
-  // is not part of it. A deliberate change bumps the helper's version and moves these values.
+  // ({ helper: 'github.waitPr', version: 1 } and so on) are pinned; the observer's source text is
+  // not part of it. A deliberate change bumps that helper's version and moves its values.
   const golden: Readonly<Record<string, string>> = {
-    waitChecks: 'f9f2cf35c8bc2cedb690af8828560cd522a15b85a3b85f1c8e82cb980f674f1e',
-    'waitChecks requiredChecks': 'cd05548b36ef977494a68f91c563baae5371048cc486357f10fd870936d49cb4',
+    waitChecks: 'ea070d58bfd3aa0af78d19c44643b12a2158a5f7bd927ad868ccc56330b07eae',
+    'waitChecks requiredChecks': '72d2e0a9e34fe1c8391765a88cc969cb4bb3f27b79408682ee02d9cf4d04015d',
+    'waitChecks previousHead': '503c7c9e327dd10789da81441ee1172cb09915eb5a50da7f15e54c9b853cbf05',
+    'waitReview previousHead': '59df5a2a15e26fae0c3c4a7786ae55a28056cd2764aaa2bfa957478b29578665',
     waitPr: '47a4d9226695eb1181357d0474c22bc92b3f3f63cec4a9b93a394600b0965676',
-    waitReview: '1db7a3d0436d20e00257e6d2fb5da681a2c90f265f4cd06a6c16810cd4cdc00d',
+    waitReview: 'ea091bbbd0de864ed916a59276c047d34fd588d4f818e7527dd4ff863e2449f3',
   };
 
   it.each(Object.keys(waits))(
@@ -864,7 +901,8 @@ describe('quiet-choir/github wait identity', () => {
       const step = await recordedWait(name, wait);
       expect(step?.kind).toBe('wait');
       // The case key names the wait method first, then any option it adds.
-      const helper = { helper: `github.${name.split(' ')[0] ?? name}`, version: 1 };
+      const method = name.split(' ')[0] ?? name;
+      const helper = { helper: `github.${method}`, version: versions[method] };
       expect(step?.wait?.request.poll?.observe).toBe(digest({ helper }));
       pinned(`quiet-choir/github ${name}`, step?.fingerprint, golden[name]);
     },
@@ -888,6 +926,24 @@ describe('quiet-choir/github wait identity', () => {
       golden['waitChecks'],
     );
     expect(golden['waitChecks requiredChecks']).not.toBe(golden['waitChecks']);
+  });
+
+  it('keys a previousHead equal to sha as none', async () => {
+    const fingerprint = async (runId: string, previousHead: { previousHead?: string }) =>
+      (
+        await recordedWait(runId, (gh) =>
+          gh.waitChecks('wait', {
+            pr: 7,
+            sha,
+            timeoutMs: 3_600_000,
+            staleGraceMs: 90_000,
+            ...previousHead,
+          }),
+        )
+      )?.fingerprint;
+    const without = await fingerprint('no-previous-head', {});
+    expect(await fingerprint('same-head', { previousHead: sha })).toBe(without);
+    expect(without).not.toBe(golden['waitChecks previousHead']);
   });
 
   async function recordedWait(runId: string, wait: (gh: GithubClient) => Promise<unknown>) {

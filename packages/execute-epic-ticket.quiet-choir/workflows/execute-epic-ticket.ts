@@ -38,7 +38,7 @@ import {
 } from '../contracts.js';
 import { runCheck, type CheckResult } from '../lib/checks.js';
 import { publish, resolvePaths, snapshot, start, ticketDir, verify } from '../lib/git.js';
-import { appendLedger, issueState, type IssueState } from '../lib/github.js';
+import { appendLedger } from '../lib/github.js';
 import {
   candidates,
   closeReason,
@@ -179,13 +179,14 @@ export default defineWorkflow({
           ),
         );
       const snap = withChecklistItems(snapshot, ...items);
-      const outside: IssueState[] = [];
+      const outside: { number: number; title: string; state: string }[] = [];
       for (const number of outsideReferences(snap)) {
-        const seen = await issueState(ctx, ctx.id(...key, 'outside', number), { repo, number });
-        // Unreadable (deleted, inaccessible or a pull request): left out, so it counts as open
-        // and only the tickets that name it wait.
+        const seen = await gh.issue.kind(ctx.id(...key, 'outside', number), { number }, read);
+        // Unreadable (deleted, transferred, inaccessible or a pull request): left out, so it
+        // counts as open and only the tickets that name it wait.
         const note = `unreadable reference #${String(number)} counts as open`;
-        if (seen !== null) outside.push(seen);
+        if (seen.kind === 'issue')
+          outside.push({ number: seen.number, title: seen.title, state: seen.state });
         else if (!record.notes.includes(note)) {
           ctx.log(`#${String(number)} cannot be read as an issue; tickets naming it wait`);
           record.notes.push(note);
@@ -828,12 +829,13 @@ export default defineWorkflow({
           }
           if (draft.duplicateOf > 0) {
             // The scribe's match is a claim: it settles the key only if that issue is open.
-            const seen = await issueState(ctx, id('followups', key, 'duplicate'), {
-              repo,
-              number: draft.duplicateOf,
-            });
+            const seen = await gh.issue.kind(
+              id('followups', key, 'duplicate'),
+              { number: draft.duplicateOf },
+              read,
+            );
             filed.push(
-              seen === null
+              seen.kind !== 'issue'
                 ? failed(`claimed duplicate #${String(draft.duplicateOf)} does not exist`)
                 : seen.state === 'OPEN'
                   ? {

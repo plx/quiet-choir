@@ -58,10 +58,13 @@ const definition = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
 /** The read an argv performs, recognized from its query or REST path. */
 function readOf(argv: readonly string[]): string {
   const query = argv.find((arg) => arg.startsWith('query='));
-  if (query === undefined)
-    return argv.some((arg) => arg.includes('/code-scanning/alerts?'))
-      ? 'codeScanning.alerts'
-      : 'unknown';
+  if (query === undefined) {
+    const path = argv.find((arg) => arg.startsWith('repos/')) ?? '';
+    if (path.includes('/code-scanning/alerts?')) return 'codeScanning.alerts';
+    if (/\/issues\/\d+$/u.test(path)) return 'issue.kind';
+    if (/\/issues\/\d+\/timeline\?/u.test(path)) return 'issue.timeline';
+    return 'unknown';
+  }
   if (query.includes('viewer {')) return 'repo.info';
   if (query.includes('reviewThreads(')) return 'pr.reviewThreads';
   if (query.includes('pullRequests(')) return 'pr.list';
@@ -92,6 +95,8 @@ const recorded: Readonly<Record<string, () => Reply>> = {
   'pr.reviewThreads': () => ({ stdout: fixture('review-threads.json') }),
   'issue.view': () => ({ stdout: issueWithoutComments() }),
   'issue.comments': () => ({ stdout: fixture('issue-view-comments.json') }),
+  'issue.kind': () => ({ stdout: fixture('issue-kind.json') }),
+  'issue.timeline': () => ({ stdout: fixture('issue-timeline.json') }),
   'codeScanning.alerts': () => ({ stdout: fixture('code-scanning-alerts.json') }),
 };
 
@@ -121,7 +126,7 @@ function fakeGh(
   return { seen, runner };
 }
 
-/** Every read once: the six reads plus issue.view in both forms. */
+/** Every read but the epic snapshot once, with issue.view in both forms. */
 async function allReads(gh: GithubClient) {
   return {
     info: await gh.repo.info('repo'),
@@ -130,6 +135,8 @@ async function allReads(gh: GithubClient) {
     threads: await gh.pr.reviewThreads('threads', { number: 329 }),
     issue: await gh.issue.view('issue', { number: 154 }),
     comments: await gh.issue.view('issue-comments', { number: 154, comments: true }),
+    kind: await gh.issue.kind('kind', { number: 154 }),
+    timeline: await gh.issue.timeline('timeline', { number: 329 }),
     alerts: await gh.codeScanning.alerts('alerts', { ref: 'refs/pull/329/merge' }),
   };
 }
@@ -140,6 +147,8 @@ const ops = {
   threads: 'pr.reviewThreads',
   issue: 'issue.view',
   'issue-comments': 'issue.view',
+  kind: 'issue.kind',
+  timeline: 'issue.timeline',
   alerts: 'codeScanning.alerts',
 };
 
@@ -546,6 +555,170 @@ process.exitCode = 1;`,
   });
 });
 
+describe('issue.kind', () => {
+  const kind = async (reply: Reply, runId = 'github') =>
+    (
+      await runWorkflow(
+        definition((ctx) =>
+          github(ctx, { repo: 'octo-org/quiet-choir' }).issue.kind('kind', { number: 154 }),
+        ),
+        { ...setup(runId), processRunner: fakeGh(() => reply).runner },
+      )
+    ).output;
+  /** The recorded issue with some fields replaced. */
+  const issue = (fields: Record<string, unknown>) => ({
+    stdout: JSON.stringify({ ...(json('issue-kind.json') as object), ...fields }),
+  });
+  const missing = { kind: 'missing', number: 154, title: null, state: null };
+
+  it('tells an issue, a pull request and a missing number apart', async () => {
+    const title = 'Add a static durability lint (QC001-QC006) to workflow validate and execute';
+    expect(await kind({ stdout: fixture('issue-kind.json') }, 'issue')).toEqual({
+      kind: 'issue',
+      number: 154,
+      title,
+      state: 'CLOSED',
+    });
+    expect(await kind(issue({ state: 'open' }), 'open')).toMatchObject({ state: 'OPEN' });
+    expect(
+      await kind(issue({ pull_request: { merged_at: '2026-10-02T23:49:51Z' } }), 'pull'),
+    ).toEqual({ kind: 'pull-request', number: 154, title, state: 'CLOSED' });
+    expect(
+      await kind({ code: 1, stdout: fixture('issue-kind-not-found.json') }, 'missing'),
+    ).toEqual(missing);
+    const deleted = JSON.stringify({ message: 'This issue was deleted', status: '410' });
+    expect(await kind({ code: 1, stdout: deleted }, 'deleted')).toEqual(missing);
+    const pull = await runWorkflow(
+      definition((ctx) =>
+        github(ctx, { repo: 'octo-org/quiet-choir' }).issue.kind('kind', { number: 329 }),
+      ),
+      {
+        ...setup('recorded-pull'),
+        processRunner: fakeGh(() => ({ stdout: fixture('issue-kind-pull-request.json') })).runner,
+      },
+    );
+    expect(pull.output).toMatchObject({ kind: 'pull-request', number: 329, state: 'CLOSED' });
+  });
+
+  it('takes a transferred issue as missing, and a renamed repository as the same one', async () => {
+    // gh follows GitHub's redirect in both cases.
+    const elsewhere = 'https://api.github.com/repos/octo-org/other';
+    expect(await kind(issue({ repository_url: elsewhere, number: 9 }), 'moved')).toEqual(missing);
+    expect(await kind(issue({ repository_url: elsewhere }), 'renamed')).toMatchObject({
+      kind: 'issue',
+      number: 154,
+    });
+    expect(
+      await kind(
+        issue({ repository_url: 'https://api.github.com/repos/Octo-Org/Quiet-Choir' }),
+        'case',
+      ),
+    ).toMatchObject({ kind: 'issue' });
+  });
+
+  it.each([
+    ['bad credentials', { code: 1, stdout: fixture('bad-credentials.json') }, 'schema'],
+    [
+      'a server error',
+      { code: 1, stdout: JSON.stringify({ message: 'Server Error', status: '502' }) },
+      'schema',
+    ],
+    ['a network failure', { code: 1, stdout: '' }, 'process'],
+  ])('rejects on %s without settling', async (_name, reply, kindOfError) => {
+    const error = await failing(
+      (gh) => gh.issue.kind('kind', { number: 154 }),
+      fakeGh(() => reply).runner,
+    );
+    expect(error).toBeInstanceOf(ExecError);
+    expect((error as ExecError).kind).toBe(kindOfError);
+    expect((await readRun(setup())).steps['kind']?.status).toBe('failed');
+  });
+});
+
+describe('issue.timeline', () => {
+  const timeline = async (events: readonly string[] | undefined, stdout: string, runId: string) => {
+    const { seen, runner } = fakeGh(() => ({ stdout }));
+    const run = await runWorkflow(
+      definition((ctx) =>
+        github(ctx, { repo: 'octo-org/quiet-choir' }).issue.timeline('timeline', {
+          number: 329,
+          ...(events === undefined ? {} : { events }),
+        }),
+      ),
+      { ...setup(runId), processRunner: runner },
+    );
+    return { output: run.output, argv: seen[0]?.argv, request: seen[0]?.request };
+  };
+
+  it('maps every recorded event, with null for what GitHub leaves out', async () => {
+    const { output, argv, request } = await timeline(
+      undefined,
+      fixture('issue-timeline.json'),
+      'all',
+    );
+    expect(output).toEqual([
+      { event: 'committed', id: null, actor: null, createdAt: null },
+      {
+        event: 'commented',
+        id: 5962554707,
+        actor: 'human-author',
+        createdAt: '2026-10-02T22:35:58Z',
+      },
+      // A review names its author and time in other fields than the rest.
+      {
+        event: 'reviewed',
+        id: 5397388173,
+        actor: 'chatgpt-codex-connector[bot]',
+        createdAt: '2026-10-02T22:19:34Z',
+      },
+      {
+        event: 'cross-referenced',
+        id: null,
+        actor: 'human-author',
+        createdAt: '2026-10-02T22:27:46Z',
+      },
+      {
+        event: 'head_ref_deleted',
+        id: 32373182966,
+        actor: 'human-author',
+        createdAt: '2026-10-02T23:49:53Z',
+      },
+    ]);
+    // No --slurp: gh closes a slurped array even when a later page fails (ADR 0044).
+    expect(argv).toEqual([
+      'gh',
+      'api',
+      '--paginate',
+      'repos/octo-org/quiet-choir/issues/329/timeline?per_page=100',
+    ]);
+    expect(request?.maxOutputBytes).toBe(8 * 1024 * 1024);
+  });
+
+  it('filters by event name without changing the command', async () => {
+    const all = await timeline(undefined, fixture('issue-timeline.json'), 'unfiltered');
+    const some = await timeline(
+      ['reviewed', 'base_ref_changed'],
+      fixture('issue-timeline.json'),
+      'filtered',
+    );
+    expect(some.output).toMatchObject([{ event: 'reviewed' }]);
+    expect(some.argv).toEqual(all.argv);
+    expect((await timeline(['closed'], '[]', 'empty')).output).toEqual([]);
+  });
+
+  it('rejects a timeline whose second page failed', async () => {
+    // Plain --paginate merges the pages into one array and closes it only after the last page.
+    const rows = fixture('issue-timeline.json').trim().slice(0, -1);
+    const error = await failing(
+      (gh) => gh.issue.timeline('timeline', { number: 329 }),
+      fakeGh(() => ({ code: 1, stdout: `${rows},{"message":"Server Error","status":"502"}` }))
+        .runner,
+    );
+    expect((error as ExecError).kind).toBe('process');
+    expect((await readRun(setup())).steps['timeline']?.status).toBe('failed');
+  });
+});
+
 describe('repository specs', () => {
   it('maps HOST/OWNER/REPO to --hostname right after api in every read', async () => {
     for (const [repo, host] of [
@@ -557,7 +730,7 @@ describe('repository specs', () => {
         definition((ctx) => allReads(github(ctx, { repo }))),
         { ...setup(host === null ? 'default' : 'enterprise'), processRunner: runner },
       );
-      expect(seen).toHaveLength(7);
+      expect(seen).toHaveLength(9);
       for (const { argv } of seen) {
         expect(argv.slice(0, 2)).toEqual(['gh', 'api']);
         if (host === null) expect(argv).not.toContain('--hostname');
@@ -637,6 +810,8 @@ describe('labels, policy and arguments', () => {
       state: 'MERGED',
       headRefOid: '9fd831de10de270b1f355f7f7e0c56e2c36ca864',
       baseRefName: 'main',
+      author: 'human-author',
+      authorIsBot: false,
       closingIssues: [{ number: 154, repository: 'octo-org/quiet-choir' }],
       checks: { state: 'success', passed: 3, failed: [], pending: [] },
     });
@@ -667,6 +842,27 @@ describe('labels, policy and arguments', () => {
     expect(
       list.seen[0]?.argv.some((arg) => arg.startsWith('head=') || arg.startsWith('base=')),
     ).toBe(false);
+  });
+
+  it.each([
+    [
+      { login: 'dependabot', __typename: 'Bot' },
+      { author: 'dependabot', authorIsBot: true },
+    ],
+    [null, { author: 'ghost', authorIsBot: false }],
+  ])('maps the pull request author %j', async (author, expected) => {
+    const response = json('pr-view.json') as {
+      data: { repository: { pullRequest: { author: unknown } } };
+    };
+    response.data.repository.pullRequest.author = author;
+    const { runner } = fakeGh(() => ({ stdout: JSON.stringify(response) }));
+    const run = await runWorkflow(
+      definition((ctx) =>
+        github(ctx, { repo: 'octo-org/quiet-choir' }).pr.view('pr', { number: 329 }),
+      ),
+      { ...setup(), processRunner: runner },
+    );
+    expect(run.output).toMatchObject(expected);
   });
 
   it('passes only timeoutMs, maxOutputBytes and retry through as policy', async () => {
@@ -709,6 +905,16 @@ describe('labels, policy and arguments', () => {
       (gh: GithubClient) => gh.pr.reviewThreads('x', { number: 1.5 }),
     ],
     ['issue.view number -1', (gh: GithubClient) => gh.issue.view('x', { number: -1 })],
+    ['issue.kind number 0', (gh: GithubClient) => gh.issue.kind('x', { number: 0 })],
+    ['issue.timeline number 0', (gh: GithubClient) => gh.issue.timeline('x', { number: 0 })],
+    [
+      'issue.timeline events []',
+      (gh: GithubClient) => gh.issue.timeline('x', { number: 1, events: [] }),
+    ],
+    [
+      'issue.timeline events ""',
+      (gh: GithubClient) => gh.issue.timeline('x', { number: 1, events: [''] }),
+    ],
     [
       'pr.list state',
       (gh: GithubClient) => gh.pr.list('x', { state: 'draft' as unknown as 'open' }),
@@ -743,7 +949,7 @@ describe('replay', () => {
     await expect(
       runWorkflow(workflow, { ...setup(), processRunner: first.runner }),
     ).rejects.toThrow('Injected tail failure');
-    expect(first.seen).toHaveLength(7);
+    expect(first.seen).toHaveLength(9);
     fail = false;
     const second = fakeGh();
     const resumed = await runWorkflow(workflow, {
@@ -805,6 +1011,130 @@ describe('pure mappers', () => {
     ],
   ] as const)('summarizes checks %#', (contexts, expected) => {
     expect(summarizeChecks(contexts as readonly RawCheckContext[])).toMatchObject(expected);
+  });
+
+  describe('latest run of each check', () => {
+    /** A run of the Actions check `workflow` / `name`, started at second `at` (null: queued). */
+    const job = (
+      conclusion: string | null,
+      at: number | null,
+      { name = 'test (26)', workflow = 'CI', event = 'pull_request', id = 7 } = {},
+    ): RawCheckContext =>
+      run(name, {
+        status: conclusion === null ? 'IN_PROGRESS' : 'COMPLETED',
+        conclusion,
+        startedAt: at === null ? null : `2026-10-20T10:00:${String(at).padStart(2, '0')}Z`,
+        checkSuite: { workflowRun: { databaseId: id, event, workflow: { name: workflow } } },
+      });
+    const push = { event: 'push' };
+
+    it.each<[string, RawCheckContext[], Partial<ReturnType<typeof summarizeChecks>>]>([
+      [
+        'ignores a cancelled duplicate beside a passing run',
+        [job('CANCELLED', 1, { id: 1 }), job('SUCCESS', 2, { id: 2 })],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'ignores a cancelled run that started after the one that ran',
+        [job('SUCCESS', 1, { id: 1 }), job('CANCELLED', 2, { id: 2 })],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'ignores a cancelled push run beside a passing pull request run',
+        [job('CANCELLED', 2, push), job('SUCCESS', 1)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'keeps the failure beside a cancelled rerun',
+        [job('FAILURE', 1), job('CANCELLED', 2)],
+        { state: 'failure', failed: ['test (26)'] },
+      ],
+      [
+        'fails a check whose every run was cancelled',
+        [job('CANCELLED', 1), job('CANCELLED', 2)],
+        { state: 'failure', passed: 0, failed: ['test (26)'] },
+      ],
+      [
+        'replaces a failed attempt by its passing rerun, in any order',
+        [job('SUCCESS', 9), job('FAILURE', 1)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'replaces a passing attempt by its failed rerun',
+        [job('SUCCESS', 1), job('FAILURE', 9)],
+        { state: 'failure', passed: 0, failed: ['test (26)'] },
+      ],
+      [
+        'replaces a failed run by a newer one of the same event that skipped the job',
+        [job('FAILURE', 1), job('SKIPPED', 9)],
+        { state: 'success', passed: 1, failed: [] },
+      ],
+      [
+        'waits for a queued rerun, which has no start time',
+        [job('FAILURE', 1), job(null, null)],
+        { state: 'pending', failed: [], pending: ['test (26)'] },
+      ],
+      [
+        'does not hide a failing push run behind a newer pull request run',
+        [job('FAILURE', 1, push), job('SUCCESS', 9)],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'keeps the same job name of two workflows apart',
+        [job('FAILURE', 1), job('SUCCESS', 9, { workflow: 'Nightly' })],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'keeps names apart that hold a delimiter',
+        [
+          job('FAILURE', 1, { workflow: 'CI","a', name: 'b' }),
+          job('SUCCESS', 9, { workflow: 'CI', name: 'a","b' }),
+        ],
+        { state: 'failure', passed: 1, failed: ['b'] },
+      ],
+      [
+        'counts both runs that started at the same time',
+        [job('SUCCESS', 1, { id: 1 }), job('FAILURE', 1, { id: 2 })],
+        { state: 'failure', passed: 1, failed: ['test (26)'] },
+      ],
+      [
+        'counts every run of a check without a workflow, such as two apps with one check name',
+        [
+          run('lint', { conclusion: 'FAILURE', checkSuite: { workflowRun: null } }),
+          run('lint', { conclusion: 'CANCELLED', checkSuite: null }),
+          run('lint', { startedAt: '2026-10-20T10:00:09Z', checkSuite: null }),
+        ],
+        { state: 'failure', passed: 1, failed: ['lint', 'lint'] },
+      ],
+      [
+        'counts every run whose response names no workflow',
+        [run('a', { conclusion: 'CANCELLED' }), run('a', {})],
+        { state: 'failure', passed: 1, failed: ['a'] },
+      ],
+      [
+        'takes the newest commit status of a context, apart from a check of the same name',
+        [
+          { ...status('deploy', 'PENDING'), createdAt: '2026-10-20T10:00:01Z' } as RawCheckContext,
+          { ...status('deploy', 'SUCCESS'), createdAt: '2026-10-20T10:00:02Z' } as RawCheckContext,
+          job('SUCCESS', 1, { name: 'deploy' }),
+        ],
+        { state: 'success', passed: 2, pending: [] },
+      ],
+    ])('%s', (_name, contexts, expected) => {
+      expect(summarizeChecks(contexts)).toMatchObject(expected);
+    });
+
+    it('lists only the counted runs, in GitHub order', () => {
+      const summary = summarizeChecks([
+        job('FAILURE', 1, { id: 1 }),
+        job('SUCCESS', 3, { name: 'quality', id: 2 }),
+        job('SUCCESS', 9, { id: 3 }),
+      ]);
+      expect(summary.items.map((item) => [item.name, item.workflowRunId])).toEqual([
+        ['quality', 2],
+        ['test (26)', 3],
+      ]);
+    });
   });
 
   it('keeps check states as strings and the workflow run ID only for Actions checks', () => {
@@ -925,9 +1255,11 @@ export default defineWorkflow({
     const threads = await gh.pr.reviewThreads('threads', { number: pr.number });
     const issue = await gh.issue.view('issue', { number: pr.closingIssues[0]?.number ?? 1 });
     const comments = await gh.issue.view('comments', { number: issue.number, comments: true });
+    const kind = await gh.issue.kind('kind', { number: 41 });
+    const timeline = await gh.issue.timeline('timeline', { number: 41 });
     const alerts = await gh.codeScanning.alerts('alerts', { ref: 'refs/pull/1/merge' });
     await ctx.step('refined', { input: null, schema: z.object({ n: z.number() }).refine(() => true), run: () => ({ n: 1 }) });
-    return { info, pr, list, threads, issue, comments, alerts };
+    return { info, pr, list, threads, issue, comments, kind, timeline, alerts };
   },
 });
 `,
@@ -965,10 +1297,9 @@ export default defineWorkflow({
     expect(
       result.rehearsal.commands.map((command) => [command.stepId, command.outputSource]),
     ).toEqual(
-      ['repo', 'pr', 'list', 'threads', 'issue', 'comments', 'alerts'].map((id) => [
-        id,
-        'synthesized',
-      ]),
+      [...['repo', 'pr', 'list', 'threads', 'issue', 'comments', 'kind', 'timeline', 'alerts']].map(
+        (id) => [id, 'synthesized'],
+      ),
     );
     for (const command of result.rehearsal.commands)
       expect((command.command as readonly string[]).slice(0, 4)).toEqual([
@@ -980,6 +1311,8 @@ export default defineWorkflow({
     const output = result.run.output as {
       pr: { number: number; checks: { state: string } };
       threads: unknown[];
+      kind: unknown;
+      timeline: unknown[];
       alerts: { status: string; alerts: unknown[] };
     };
     // Synthesis passed the real schemas, completeness checks included, and the mappers.
@@ -987,6 +1320,9 @@ export default defineWorkflow({
     // A synthesized check run's status is never COMPLETED, so it counts as pending.
     expect(output.pr.checks.state).toBe('pending');
     expect(output.threads).toHaveLength(1);
+    // The number that was asked for, although the synthesized response holds another one.
+    expect(output.kind).toMatchObject({ kind: 'issue', number: 41 });
+    expect(output.timeline).toHaveLength(1);
     expect(output.alerts).toMatchObject({ status: 'ok', alerts: [expect.any(Object)] });
   });
 });

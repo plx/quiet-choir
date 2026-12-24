@@ -116,6 +116,15 @@ const checkRun = (
   checkSuite: { workflowRun: { databaseId: runId } },
 });
 const green = [checkRun('Quality and package'), checkRun('CodeQL')];
+/** One run of an Actions check, as the head read selects it, started at second `at`. */
+const ciRun = (name: string, conclusion: string | null, at: number, runId: number) =>
+  ({
+    ...checkRun(name, conclusion, runId),
+    startedAt: `2026-10-20T10:00:0${String(at)}Z`,
+    checkSuite: {
+      workflowRun: { databaseId: runId, event: 'pull_request', workflow: { name: 'CI' } },
+    },
+  }) as RawCheckContext;
 
 /**
  * The recorded `pr.view` response projected to the fields `pr.head` selects, with another head,
@@ -1064,6 +1073,10 @@ describe('aggregation, threads, heads and classification', () => {
     expect(headDecision(ANCESTOR, SHA, { ...options, stale: [ANCESTOR] })).toBe('stale');
     expect(headDecision(ANCESTOR, SHA, { ...options, now: 5_000 })).toBe('moved');
     expect(headDecision(ANCESTOR, SHA, { ...options, staleGraceMs: 0 })).toBe('moved');
+    const replaced = { ...options, previousHead: OTHER };
+    expect(headDecision(OTHER, SHA, replaced)).toBe('stale');
+    expect(headDecision(ANCESTOR, SHA, replaced)).toBe('compare');
+    expect(headDecision(OTHER, SHA, { ...replaced, now: 5_000 })).toBe('moved');
     // A synthesized dry-run head cannot be compared.
     expect(headDecision('string', SHA, options)).toBe('moved');
   });
@@ -1348,6 +1361,49 @@ describe('waitChecks', () => {
       expect(query).not.toMatch(/closingIssuesReferences|\bbody\b|\btitle\b/u);
   });
 
+  it('succeeds past a cancelled duplicate and a failed attempt that a rerun replaced', async () => {
+    const { runner } = inProcess({
+      'pr.head': [
+        {
+          json: prHead({
+            checks: [
+              ciRun('test (26)', 'CANCELLED', 1, 1),
+              ciRun('test (26)', 'SUCCESS', 2, 2),
+              ciRun('Quality', 'FAILURE', 2, 2),
+              ciRun('Quality', 'SUCCESS', 5, 2),
+            ],
+          }),
+        },
+      ],
+    });
+    const result = await run(
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000 }),
+      runner,
+    );
+    expect(result.output).toEqual({
+      status: 'success',
+      headRefOid: SHA,
+      failed: [],
+      pending: [],
+    });
+  });
+
+  it('keeps waiting while a rerun of a failed job runs, then reports its failure once', async () => {
+    const failed = ciRun('test (26)', 'FAILURE', 1, 1);
+    const { runner, log } = inProcess({
+      'pr.head': [
+        { json: prHead({ checks: [failed, ciRun('test (26)', null, 5, 1)] }) },
+        { json: prHead({ checks: [failed, ciRun('test (26)', 'FAILURE', 5, 1)] }) },
+      ],
+    });
+    const result = await run(
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000 }),
+      runner,
+    );
+    expect(result.output).toMatchObject({ status: 'failure', failed: [{ name: 'test (26)' }] });
+    expect(log).toEqual(['pr.head', 'pr.head']);
+  });
+
   it('reports no-checks only after graceMs', async () => {
     const { runner, log } = inProcess({ 'pr.head': [{ json: prHead({ checks: [] }) }] });
     const started = Date.now();
@@ -1518,6 +1574,86 @@ describe('waitChecks', () => {
     }
   });
 
+  describe('with previousHead', () => {
+    // OTHER is the head a rebase push replaced: SHA does not descend from it.
+    const waitOf = {
+      waitChecks: (gh: GithubClient, options: { staleGraceMs: number; previousHead?: string }) =>
+        gh.waitChecks('wait', { pr: 338, sha: SHA, every: 5, timeoutMs: 60_000, ...options }),
+      waitReview: (gh: GithubClient, options: { staleGraceMs: number; previousHead?: string }) =>
+        gh.waitReview('wait', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [
+            {
+              name: 'done',
+              login: 'done-bot[bot]',
+              reads: ['comments'],
+              identity: { done: 1 },
+              observe: () => ({ status: 'clean' }),
+            },
+          ],
+          every: 5,
+          timeoutMs: 60_000,
+          ...options,
+        }),
+    };
+    const kinds = ['waitChecks', 'waitReview'] as const;
+    const reads = { 'issue.comments': [{ json: [] }], ...finalReads };
+
+    it.each(kinds)('%s waits through the replaced head without a compare', async (kind) => {
+      const { runner, log } = inProcess({
+        'pr.head': [
+          { json: prHead({ head: OTHER }) },
+          { json: prHead({ head: OTHER }) },
+          { json: prHead() },
+        ],
+        ...reads,
+      });
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 30_000, previousHead: OTHER }),
+        runner,
+      );
+      expect(result.output).toMatchObject({
+        status: kind === 'waitChecks' ? 'success' : 'clean',
+        headRefOid: SHA,
+      });
+      expect(log.slice(0, 3)).toEqual(['pr.head', 'pr.head', 'pr.head']);
+      expect(log).not.toContain('repo.compare');
+    });
+
+    it.each(kinds)('%s reports the replaced head as moved after staleGraceMs', async (kind) => {
+      const { runner, log } = inProcess({
+        'pr.head': [{ json: prHead({ head: OTHER }) }],
+        ...reads,
+      });
+      const started = Date.now();
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 100, previousHead: OTHER }),
+        runner,
+      );
+      expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+      expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: OTHER });
+      expect(log.length).toBeGreaterThanOrEqual(2);
+      expect(log).not.toContain('repo.compare');
+    });
+
+    it.each(kinds)('%s still ends at once on any other unrelated head', async (kind) => {
+      const third = 'cccccccccccccccccccccccccccccccccccccccc';
+      const { runner, log } = inProcess({
+        'pr.head': [{ json: prHead({ head: third }) }],
+        'repo.compare': [{ json: { status: 'diverged' } }],
+        ...reads,
+      });
+      const result = await run(
+        (gh) => waitOf[kind](gh, { staleGraceMs: 30_000, previousHead: OTHER }),
+        runner,
+      );
+      expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: third });
+      expect(log).toEqual(['pr.head', 'repo.compare']);
+    });
+  });
+
   it('fails on bad credentials from the compare instead of calling the head moved', async () => {
     const { runner } = inProcess({
       'pr.head': [{ json: prHead({ head: ANCESTOR }) }],
@@ -1657,6 +1793,31 @@ describe('arguments', () => {
       'requiredChecks number',
       (gh) => gh.waitChecks('ci', { pr: 1, sha: SHA, requiredChecks: [1 as never], timeoutMs: 1 }),
       'waitChecks requiredChecks must be an array of nonempty strings',
+    ],
+    [
+      'abbreviated previousHead',
+      (gh) =>
+        gh.waitChecks('ci', {
+          pr: 1,
+          sha: SHA,
+          previousHead: OTHER.slice(0, 7),
+          staleGraceMs: 1,
+          timeoutMs: 1,
+        }),
+      'waitChecks previousHead must be the full 40-character commit SHA',
+    ],
+    [
+      'previousHead without a grace',
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 1,
+          sha: SHA,
+          since: 0,
+          reviewers: [codexReviewer()],
+          previousHead: OTHER,
+          timeoutMs: 1,
+        }),
+      'waitReview previousHead needs a positive staleGraceMs',
     ],
     [
       'bad until',
@@ -1813,6 +1974,43 @@ describe('waitReview', () => {
     });
     // Pending, Completed once, clean (committed), then the final reads.
     expect(log.filter((read) => read === 'pr.head')).toHaveLength(4);
+  });
+
+  it('lets a reviewer see only the latest run of a check', async () => {
+    const { runner } = inProcess({
+      'pr.head': [
+        {
+          json: prHead({
+            checks: [ciRun('CodeQL', 'CANCELLED', 1, 1), ciRun('CodeQL', 'SUCCESS', 2, 2)],
+          }),
+        },
+      ],
+      ...finalReads,
+    });
+    let seen: unknown;
+    const watcher: ReviewerBot = {
+      name: 'watcher',
+      login: 'watcher[bot]',
+      reads: ['alerts'],
+      identity: { watcher: 1 },
+      observe: ({ pr }) => {
+        seen = pr.checks?.items.map((item) => [item.state, item.workflowRunId]);
+        return { status: 'clean' };
+      },
+    };
+    await run(
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [watcher],
+          every: 5,
+          timeoutMs: 60_000,
+        }),
+      runner,
+    );
+    expect(seen).toEqual([['SUCCESS', 2]]);
   });
 
   it('reports untriaged threads by viewer and open alerts once every reviewer is final', async () => {
@@ -1983,6 +2181,106 @@ describe('waitReview', () => {
       ),
     ).rejects.toThrow('reviewer bug');
     expect(log.filter((read) => read === 'pr.head')).toHaveLength(1);
+  });
+});
+
+// A rehearsal checks a wait back to back, so its windows pass only on the rehearsal's virtual time.
+describe('rehearsed windows', () => {
+  /** Rehearse `wait` against `scenario` and report its result, reads and real duration. */
+  async function rehearse(scenario: Scenario, wait: (gh: GithubClient) => Promise<unknown>) {
+    const { runner, log } = inProcess(scenario);
+    const limits: unknown[] = [];
+    const started = Date.now();
+    const result = await runWorkflow(
+      definition((ctx) => wait(github(ctx, { repo: REPO }))),
+      {
+        ...setup(),
+        execRunner: runner,
+        harness: { kind: 'dry-run', invoke: () => Promise.reject(new Error('no agents')) },
+        rehearsal: { onPollLimit: (event) => limits.push(event) },
+      },
+    );
+    return { result, log, limits, elapsed: Date.now() - started };
+  }
+
+  it.each([
+    ['findings', [7], { status: 'findings', detail: { alerts: [7] } }],
+    ['clean', [], { status: 'clean', detail: null }],
+  ] as const)('lets a CodeQL settle of a minute end %s', async (status, alerts, verdict) => {
+    const { result, log, limits, elapsed } = await rehearse(
+      {
+        ...finalReads,
+        'pr.head': [{ json: prHead() }],
+        'codeScanning.alerts': [{ json: openAlerts(...alerts) }],
+      },
+      (gh) =>
+        gh.waitReview('review', {
+          pr: 338,
+          sha: SHA,
+          since: SINCE,
+          reviewers: [codeqlReviewer()],
+          timeoutMs: 3_600_000,
+        }),
+    );
+    expect(result.output).toMatchObject({ status, by: [{ name: 'codeql', ...verdict }] });
+    // Checks at 0, 30 and 60 s, then the one that ends the wait.
+    expect(log.filter((read) => read === 'pr.head')).toHaveLength(4);
+    expect(limits).toEqual([]);
+    expect(elapsed).toBeLessThan(30_000);
+  });
+
+  it('lets the default graceMs end in no-checks', async () => {
+    const { result, log, limits } = await rehearse(
+      { 'pr.head': [{ json: prHead({ checks: [] }) }] },
+      (gh) => gh.waitChecks('ci', { pr: 338, sha: SHA, timeoutMs: 3_600_000 }),
+    );
+    expect(result.output).toMatchObject({ status: 'no-checks' });
+    // 0, 30, 90, 210 and 330 s: the last of the five checks is past the grace of 300 s.
+    expect(log).toHaveLength(5);
+    expect(limits).toEqual([]);
+  });
+
+  it('lets staleGraceMs expire', async () => {
+    const { result, log } = await rehearse(
+      { 'pr.head': [{ json: prHead({ head: OTHER }) }] },
+      (gh) =>
+        gh.waitChecks('ci', {
+          pr: 338,
+          sha: SHA,
+          previousHead: OTHER,
+          staleGraceMs: 90_000,
+          timeoutMs: 3_600_000,
+        }),
+    );
+    expect(result.output).toMatchObject({ status: 'head-moved', headRefOid: OTHER });
+    expect(log).toHaveLength(3);
+  });
+
+  it('gives a custom reviewer the virtual time as now', async () => {
+    const seen: number[] = [];
+    await rehearse({ ...finalReads, 'pr.head': [{ json: prHead() }] }, (gh) =>
+      gh.waitReview('review', {
+        pr: 338,
+        sha: SHA,
+        since: SINCE,
+        reviewers: [
+          {
+            name: 'clocked',
+            login: 'clocked[bot]',
+            reads: [],
+            identity: { clocked: 1 },
+            observe: (_activity, context) => {
+              seen.push(context.now);
+              return { status: seen.length < 3 ? 'pending' : 'clean' };
+            },
+          },
+        ],
+        timeoutMs: 3_600_000,
+      }),
+    );
+    const [start = 0, second = 0, third = 0] = seen;
+    expect(second - start).toBeGreaterThanOrEqual(30_000);
+    expect(third - start).toBeGreaterThanOrEqual(60_000);
   });
 });
 

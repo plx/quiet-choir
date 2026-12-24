@@ -141,9 +141,10 @@ const lastCommitRollup = `
                 nodes {
                   __typename
                   ... on CheckRun {
-                    name status conclusion detailsUrl checkSuite { workflowRun { databaseId } }
+                    name status conclusion startedAt detailsUrl
+                    checkSuite { workflowRun { databaseId event workflow { name } } }
                   }
-                  ... on StatusContext { context state targetUrl }
+                  ... on StatusContext { context state targetUrl createdAt }
                 }
               }
             }
@@ -157,7 +158,7 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       number title url body state isDraft mergeable mergeStateStatus
-      headRefOid headRefName baseRefName
+      headRefOid headRefName baseRefName author { login __typename }
       closingIssuesReferences(first: 100) {
         pageInfo { hasNextPage }
         nodes { number repository { nameWithOwner } }
@@ -310,6 +311,8 @@ export interface RawCheckRun {
   readonly status: string;
   /** Conclusion once completed, such as `SUCCESS` or `FAILURE`. */
   readonly conclusion: string | null;
+  /** ISO 8601 start time; null for a queued run. */
+  readonly startedAt?: string | null | undefined;
   /** Details URL. */
   readonly detailsUrl: string | null;
   /** The check suite. */
@@ -318,6 +321,16 @@ export interface RawCheckRun {
     readonly workflowRun: {
       /** REST ID of the workflow run, as `gh run` uses it. */
       readonly databaseId: number;
+      /** The event that started the run, such as `pull_request` or `push`. */
+      readonly event?: string | null | undefined;
+      /** The workflow. */
+      readonly workflow?:
+        | {
+            /** Workflow name, such as `CI`. */
+            readonly name: string;
+          }
+        | null
+        | undefined;
     } | null;
   } | null;
 }
@@ -332,6 +345,8 @@ export interface RawStatusContext {
   readonly state: string;
   /** Target URL. */
   readonly targetUrl: string | null;
+  /** ISO 8601 creation time. */
+  readonly createdAt?: string | null | undefined;
 }
 
 /** One entry of a status check rollup. */
@@ -361,6 +376,8 @@ export interface RawPullRequest {
   readonly headRefName: string;
   /** Base branch. */
   readonly baseRefName: string;
+  /** Author, or null for a deleted account. */
+  readonly author: RawActor | null;
   /** Issues the pull request closes on merge. */
   readonly closingIssuesReferences: RawConnection<{
     /** Issue number. */
@@ -571,6 +588,47 @@ export interface RawGithubErrorBody {
   readonly message: string;
 }
 
+/** The issue fields `issue.kind` reads; GitHub's REST issues include pull requests. */
+export interface RawIssueKind {
+  /** Issue or pull request number; another one when the issue was transferred. */
+  readonly number: number;
+  /** Title. */
+  readonly title: string;
+  /** `open` or `closed`. */
+  readonly state: string;
+  /** API URL of the repository that holds it. */
+  readonly repository_url: string;
+  /** Present only for a pull request. */
+  readonly pull_request?: object | null | undefined;
+}
+
+/** `issue.kind` response: the issue, or GitHub's 404 or 410 error body. */
+export type RawIssueKindResponse =
+  | RawIssueKind
+  | (RawGithubErrorBody & {
+      /** HTTP status. */
+      readonly status: string;
+    });
+
+/** One row of a timeline; which fields it has depends on the event. */
+export interface RawTimelineEvent {
+  /** Event name, such as `labeled` or `committed`. */
+  readonly event: string;
+  /** Event ID; a commit and a cross-reference have none. */
+  readonly id?: number | null | undefined;
+  /** Who acted; a commit and a review have none. */
+  readonly actor?: RawRestUser | null | undefined;
+  /** Who wrote a review or a comment. */
+  readonly user?: RawRestUser | null | undefined;
+  /** ISO 8601 time; a commit and a review have none. */
+  readonly created_at?: string | null | undefined;
+  /** ISO 8601 time of a review. */
+  readonly submitted_at?: string | null | undefined;
+}
+
+/** `issue.timeline` response: every event of every page, merged by gh into one array. */
+export type RawIssueTimelineResponse = readonly RawTimelineEvent[];
+
 /**
  * `codeScanning.alerts` response: every alert of every page, merged by gh into one array, or a
  * GitHub error body, accepted only when it says code scanning is unavailable.
@@ -639,14 +697,26 @@ const checkContext = z.discriminatedUnion('__typename', [
     name: z.string(),
     status: z.string(),
     conclusion: z.string().nullable(),
+    startedAt: z.string().nullish(),
     detailsUrl: z.string().nullable(),
-    checkSuite: z.object({ workflowRun: z.object({ databaseId: count }).nullable() }).nullable(),
+    checkSuite: z
+      .object({
+        workflowRun: z
+          .object({
+            databaseId: count,
+            event: z.string().nullish(),
+            workflow: z.object({ name: z.string() }).nullish(),
+          })
+          .nullable(),
+      })
+      .nullable(),
   }),
   z.object({
     __typename: z.literal('StatusContext'),
     context: z.string(),
     state: z.string(),
     targetUrl: z.string().nullable(),
+    createdAt: z.string().nullish(),
   }),
 ]);
 
@@ -701,6 +771,7 @@ export const pullRequestViewResponseSchema: z.ZodType<RawPullRequestViewResponse
           headRefOid: z.string(),
           headRefName: z.string(),
           baseRefName: z.string(),
+          author: actor.nullable(),
           closingIssuesReferences: connection(
             z.object({
               number: issueNumber,
@@ -897,6 +968,45 @@ export const codeScanningResponseSchema: z.ZodType<RawCodeScanningResponse> = z
     });
   });
 
+/**
+ * Schema of the `issue.kind` response: the issue, or a 404 or 410 error body; any other error body
+ * fails it. The issue branch comes first, so `--dry-run` synthesizes an issue, not a missing number.
+ */
+export const issueKindResponseSchema: z.ZodType<RawIssueKindResponse> = z
+  .union([
+    z.object({
+      number: issueNumber,
+      title: z.string(),
+      state: z.string(),
+      repository_url: z.string(),
+      // The default is the value `--dry-run` synthesizes: an issue, not a pull request.
+      pull_request: z.object({}).nullish().meta({ default: null }),
+    }),
+    z.object({ message: z.string(), status: z.string() }),
+  ])
+  .superRefine((response, ctx) => {
+    if (!('message' in response) || ['404', '410'].includes(response.status)) return;
+    ctx.addIssue({
+      code: 'custom',
+      message: `GitHub returned an error: ${response.message}`,
+      path: ['message'],
+    });
+  });
+
+const timelineUser = z.object({ login: z.string() }).nullish();
+
+/** Schema of the `issue.timeline` response; one merged array, possibly empty. */
+export const issueTimelineResponseSchema: z.ZodType<RawIssueTimelineResponse> = z.array(
+  z.object({
+    event: z.string(),
+    id: count.nullish(),
+    actor: timelineUser,
+    user: timelineUser,
+    created_at: z.string().nullish(),
+    submitted_at: z.string().nullish(),
+  }),
+);
+
 // ---------------------------------------------------------------------------------------------
 // Results and mappers
 
@@ -946,32 +1056,95 @@ export interface GithubChecks {
   readonly failed: readonly string[];
   /** Names of pending checks. */
   readonly pending: readonly string[];
-  /** Every check, in GitHub's order. */
+  /** The checks that count, in GitHub's order, without the runs a newer one replaced. */
   readonly items: readonly GithubCheck[];
 }
 
+/** Whether a check run or commit status has not finished. */
+function unfinished(context: RawCheckContext): boolean {
+  return context.__typename === 'StatusContext'
+    ? context.state === 'PENDING' || context.state === 'EXPECTED'
+    : context.status !== 'COMPLETED';
+}
+
+/** The items with the same key together, each group in the given order. */
+function grouped<T>(items: readonly T[], keyOf: (item: T, index: number) => string): T[][] {
+  const groups = new Map<string, T[]>();
+  items.forEach((item, index) => {
+    const key = keyOf(item, index);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  });
+  return [...groups.values()];
+}
+
 /**
- * Classify checks. A commit status passes when `SUCCESS`, is pending when `PENDING` or
- * `EXPECTED`, and fails otherwise. A check run is pending until `COMPLETED`, then passes when
- * its conclusion is `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails otherwise.
+ * What makes two rollup entries runs of one check, as a JSON tuple because a name may hold any
+ * delimiter: a commit status's context, or an Actions check's workflow and name. A check without a
+ * workflow name is always its own: two GitHub Apps can publish the same check name.
+ */
+function checkKey(context: RawCheckContext, index: number): string {
+  if (context.__typename === 'StatusContext') return JSON.stringify(['status', context.context]);
+  const workflow = context.checkSuite?.workflowRun?.workflow?.name;
+  return JSON.stringify(
+    workflow === undefined ? ['other', index] : ['check', workflow, context.name],
+  );
+}
+
+/** The runs of one check that count, by the rules of {@link summarizeChecks}. */
+function currentRuns(runs: readonly RawCheckContext[]): RawCheckContext[] {
+  const ran = runs.filter(
+    (run) => run.__typename === 'StatusContext' || run.conclusion !== 'CANCELLED',
+  );
+  const eventOf = (run: RawCheckContext): string =>
+    run.__typename === 'StatusContext' ? '' : (run.checkSuite?.workflowRun?.event ?? '');
+  // GitHub writes every time in UTC and in one format, so the times sort as text.
+  const startOf = (run: RawCheckContext): string =>
+    (run.__typename === 'StatusContext' ? run.createdAt : run.startedAt) ?? '';
+  return grouped(ran.length ? ran : runs, eventOf).flatMap((same) => {
+    // A queued run has no start time yet, so an unfinished run is never an older one.
+    const waiting = same.filter((run) => run.__typename === 'CheckRun' && unfinished(run));
+    if (waiting.length) return waiting;
+    const newest = same.map(startOf).reduce((left, right) => (right > left ? right : left));
+    return same.filter((run) => startOf(run) === newest);
+  });
+}
+
+/** The checks that count, in the given order, by the rules of {@link summarizeChecks}. */
+function latestChecks(contexts: readonly RawCheckContext[]): RawCheckContext[] {
+  const current = new Set(grouped(contexts, checkKey).flatMap(currentRuns));
+  return contexts.filter((context) => current.has(context));
+}
+
+/**
+ * Classify the latest run of each check. A commit's rollup keeps every run: the attempts before a
+ * rerun, and a run that a concurrency group cancelled when its duplicate started. Runs of one
+ * Actions check share a workflow name and a check name. A cancelled run counts only when every run
+ * of the check was cancelled. Of the others, the newest run for each event counts, so a pull
+ * request's passing run never hides a failing push run; an unfinished run is newer than any
+ * finished one, and runs that started at the same time all count. A newer run that skipped the job
+ * replaces an earlier failure, because `SKIPPED` passes. The newest commit status of each context
+ * counts. A check without a workflow (from another GitHub App) always counts. Two jobs of
+ * one workflow with the same name cannot be told from two runs of one job: the newest counts.
+ *
+ * A commit status passes when `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails
+ * otherwise. A check run is pending until `COMPLETED`, then passes when its conclusion is
+ * `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails otherwise.
  */
 export function summarizeChecks(contexts: readonly RawCheckContext[]): GithubChecks {
-  const items = contexts.map((context): GithubCheck => {
+  const items = latestChecks(contexts).map((context): GithubCheck => {
     if (context.__typename === 'StatusContext')
       return {
         name: context.context,
         kind: 'status',
         outcome:
-          context.state === 'SUCCESS'
-            ? 'passed'
-            : context.state === 'PENDING' || context.state === 'EXPECTED'
-              ? 'pending'
-              : 'failed',
+          context.state === 'SUCCESS' ? 'passed' : unfinished(context) ? 'pending' : 'failed',
         state: context.state,
         url: context.targetUrl,
         workflowRunId: null,
       };
-    const completed = context.status === 'COMPLETED';
+    const completed = !unfinished(context);
     return {
       name: context.name,
       kind: 'check-run',
@@ -1037,6 +1210,13 @@ export interface GithubPullRequest {
   readonly headRefName: string;
   /** Base branch. */
   readonly baseRefName: string;
+  /**
+   * Author login, or `ghost` for a deleted account. A bot's login has no `[bot]` suffix, such as
+   * `dependabot`.
+   */
+  readonly author: string;
+  /** Whether the author is a bot. */
+  readonly authorIsBot: boolean;
   /** Issues the pull request closes on merge, in GitHub's order. */
   readonly closingIssues: readonly GithubIssueRef[];
   /** Checks of the head commit. */
@@ -1135,6 +1315,48 @@ export interface GithubIssueWithComments extends GithubIssue {
   readonly comments: readonly GithubComment[];
 }
 
+/** An issue or pull request that exists, as `issue.kind` returns it. */
+export interface GithubExistingIssue {
+  /** What the number names. */
+  readonly kind: 'issue' | 'pull-request';
+  /** The number that was asked for. */
+  readonly number: number;
+  /** Title. */
+  readonly title: string;
+  /** `OPEN` or `CLOSED`, also for a merged pull request. */
+  readonly state: string;
+}
+
+/** A number that names nothing the login can see in the repository. */
+export interface GithubMissingIssue {
+  /** Discriminator. */
+  readonly kind: 'missing';
+  /** The number that was asked for. */
+  readonly number: number;
+  /** Always null. */
+  readonly title: null;
+  /** Always null. */
+  readonly state: null;
+}
+
+/** Result of `issue.kind`: an issue, a pull request, or a number that names neither. */
+export type GithubIssueKind = GithubExistingIssue | GithubMissingIssue;
+
+/** One timeline event of an issue or pull request. */
+export interface GithubTimelineEvent {
+  /** GitHub's event name, such as `labeled`, `base_ref_changed` or `committed`. */
+  readonly event: string;
+  /** Event ID, or null for an event without one, such as a commit or a cross-reference. */
+  readonly id: number | null;
+  /**
+   * Login of who acted, or null when GitHub names nobody: a commit, or a deleted account. A bot's
+   * login has the `[bot]` suffix.
+   */
+  readonly actor: string | null;
+  /** ISO 8601 time, or null for a commit. */
+  readonly createdAt: string | null;
+}
+
 /** A code-scanning alert. */
 export interface GithubCodeScanningAlert {
   /** Alert number. */
@@ -1230,6 +1452,8 @@ export function mapPullRequest(raw: RawPullRequestViewResponse): GithubPullReque
     headRefOid: pr.headRefOid,
     headRefName: pr.headRefName,
     baseRefName: pr.baseRefName,
+    author: login(pr.author),
+    authorIsBot: pr.author?.__typename === 'Bot',
     closingIssues: pr.closingIssuesReferences.nodes.map((issue) => ({
       number: issue.number,
       repository: issue.repository.nameWithOwner,
@@ -1316,6 +1540,41 @@ export function mapIssueWithComments(raw: RawIssueCommentsResponse): GithubIssue
     ...mapIssueFields(first.data.repository.issue),
     comments: raw.flatMap((page) => page.data.repository.issue.comments.nodes.map(mapComment)),
   };
+}
+
+/**
+ * GitHub redirects a transferred issue to its new repository, and gh follows: the answer then has
+ * another number in another repository, and this one no longer holds the issue. A renamed repository
+ * answers with its new name but the same number.
+ * @internal
+ */
+export function mapIssueKind(
+  repo: GithubRepo,
+  number: number,
+  raw: RawIssueKindResponse,
+): GithubIssueKind {
+  if (!('message' in raw)) {
+    const home = /\/repos\/([^/]+\/[^/]+)$/u.exec(raw.repository_url)?.[1] ?? repo.nameWithOwner;
+    const elsewhere = home.toLowerCase() !== repo.nameWithOwner.toLowerCase();
+    if (!elsewhere || raw.number === number)
+      return {
+        kind: raw.pull_request == null ? 'issue' : 'pull-request',
+        number,
+        title: raw.title,
+        state: raw.state.toUpperCase(),
+      };
+  }
+  return { kind: 'missing', number, title: null, state: null };
+}
+
+/** @internal */
+export function mapIssueTimeline(raw: RawIssueTimelineResponse): GithubTimelineEvent[] {
+  return raw.map((row) => ({
+    event: row.event,
+    id: row.id ?? null,
+    actor: (row.actor ?? row.user)?.login ?? null,
+    createdAt: row.created_at ?? row.submitted_at ?? null,
+  }));
 }
 
 /** @internal */
@@ -1498,6 +1757,49 @@ export function issueCommentsRead(
     ),
     schema: issueCommentsResponseSchema,
     map: mapIssueWithComments,
+  };
+}
+
+/** @internal */
+export function issueKindRead(
+  repo: GithubRepo,
+  number: unknown,
+): GithubReadSpec<RawIssueKindResponse, GithubIssueKind> {
+  const issue = positiveInteger(number, 'issue.kind number');
+  return {
+    op: 'issue.kind',
+    argv: apiArgv(repo, `repos/${repo.owner}/${repo.name}/issues/${String(issue)}`),
+    schema: issueKindResponseSchema,
+    // gh exits 1 on an HTTP error and prints the body; the schema accepts only a 404 or a 410.
+    okExitCodes: [0, 1],
+    map: (raw) => mapIssueKind(repo, issue, raw),
+  };
+}
+
+/** Default output cap of `issue.timeline`, whose rows carry whole comments and source issues. */
+const TIMELINE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+
+/** @internal */
+export function issueTimelineRead(
+  repo: GithubRepo,
+  options: { readonly number?: unknown; readonly events?: unknown },
+): GithubReadSpec<RawIssueTimelineResponse, GithubTimelineEvent[]> {
+  const issue = positiveInteger(options.number, 'issue.timeline number');
+  const { events } = options;
+  if (
+    events !== undefined &&
+    (!Array.isArray(events) ||
+      events.length === 0 ||
+      events.some((event: unknown) => typeof event !== 'string' || event === ''))
+  )
+    throw new Error('issue.timeline events must be a nonempty array of event names.');
+  const wanted = events === undefined ? null : new Set<unknown>(events);
+  return {
+    op: 'issue.timeline',
+    argv: restListArgv(repo, `issues/${String(issue)}/timeline`),
+    schema: issueTimelineResponseSchema,
+    maxOutputBytes: TIMELINE_MAX_OUTPUT_BYTES,
+    map: (raw) => mapIssueTimeline(raw).filter((row) => wanted === null || wanted.has(row.event)),
   };
 }
 

@@ -155,6 +155,38 @@
   `retry.on: ['process']` no longer retries it. The same holds for any other `ENOENT` or `EPIPE`
   error that did not come from starting a process, such as one from `node:fs` in a step callback.
   Record schema revision 24; failures saved before replay as they were.
+- Add two GitHub reads (#669; amends ADR 0044). `issue.kind` says whether a number names an issue, a
+  pull request or nothing (`missing`: a 404, a deleted or a transferred issue), with its title and
+  state. `issue.timeline` lists the events of an issue or pull request, all of them or only the
+  names in `events`. The merge-down and execute-epic-ticket packages use them in place of raw `gh`
+  calls. In merge-down, a pull request that names an issue its repository does not have now lands
+  without a linked issue; before, the run failed.
+- Let the windows of the GitHub waits pass in a dry run (#673; amends ADRs 0016 and 0045). The
+  checks of a rehearsed wait run back to back, so `graceMs`, `staleGraceMs` and the settle of
+  `codeqlReviewer` never expired and the rehearsal suspended. They now follow the virtual time of
+  the rehearsed checks, as does the `now` a custom `ReviewerBot` gets. Live runs still use the wall
+  clock.
+- Let `waitChecks` and `waitReview` accept the head that a force-push replaced as a stale view
+  (#666; amends ADR 0045). Pass its full SHA as `previousHead`, with a positive `staleGraceMs`:
+  while GitHub still reports it inside that window the wait keeps waiting, and after the window it
+  ends with `head-moved`. Before, a wait that started too soon after a rebase push ended at once. It
+  is part of the wait's identity only when given, so existing waits are unaffected. The merge-down
+  package passes the head its push replaced; it keeps its poll for the new head, because `pr.edit`
+  needs it too.
+- Return the author of a pull request from `pr.view` (#667; amends ADR 0044): `author` is the login,
+  or `ghost` for a deleted account, and `authorIsBot` says whether it is a bot. The merge-down
+  package now takes a pull request as a dependency update when the Dependabot bot opened it, not
+  when its branch starts with `dependabot/`. The response schema requires the field, so add `author`
+  to a hand-written `pr.view` fixture.
+- Judge CI on the latest run of each check (#665; amends ADRs 0044 and 0045). A run that a
+  concurrency group cancelled for a newer duplicate, and an attempt that a rerun replaced, no longer
+  fail a passing commit in `pr.view`, `waitChecks`, `waitReview` and the exported `summarizeChecks`,
+  nor in the merge-down package. `checks.items` holds only the runs that count. A failing `push` run
+  still fails beside a passing `pull_request` run, and a check that has only cancelled runs still
+  fails. A newer run of the same event that skipped the job also replaces an earlier failure. The
+  identities of `pr.view`, `waitChecks` and `waitReview` changed, so a run that has a completed
+  `pr.view`, or a `waitChecks` or `waitReview` in any state, open or completed, refuses to resume:
+  start a new run. `waitPr` is unaffected.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

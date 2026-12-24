@@ -1,0 +1,18 @@
+{
+  "url": "https://api.github.com/repos/octo-org/quiet-choir/issues/329",
+  "repository_url": "https://api.github.com/repos/octo-org/quiet-choir",
+  "html_url": "https://github.com/octo-org/quiet-choir/pull/329",
+  "number": 329,
+  "title": "Add a static durability lint (QC001-QC006) to workflow validate",
+  "user": {
+    "login": "human-author",
+    "type": "User"
+  },
+  "state": "closed",
+  "body": "Closes #154.",
+  "pull_request": {
+    "url": "https://api.github.com/repos/octo-org/quiet-choir/pulls/329",
+    "html_url": "https://github.com/octo-org/quiet-choir/pull/329",
+    "merged_at": "2026-10-02T23:49:51Z"
+  }
+}

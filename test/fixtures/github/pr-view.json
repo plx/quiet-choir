@@ -13,6 +13,10 @@
         "headRefOid": "9fd831de10de270b1f355f7f7e0c56e2c36ca864",
         "headRefName": "epic-99/154-add-a-static-durability-lint-qc001-qc006",
         "baseRefName": "main",
+        "author": {
+          "login": "human-author",
+          "__typename": "User"
+        },
         "closingIssuesReferences": {
           "pageInfo": {
             "hasNextPage": false,
@@ -45,10 +49,15 @@
                         "name": "Quality and package",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
+                        "startedAt": "2026-10-02T23:38:05Z",
                         "detailsUrl": "https://github.com/octo-org/quiet-choir/actions/runs/37078499704/job/111073630715",
                         "checkSuite": {
                           "workflowRun": {
-                            "databaseId": 37078499704
+                            "databaseId": 37078499704,
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "CI"
+                            }
                           }
                         }
                       },
@@ -57,10 +66,15 @@
                         "name": "Analyze JavaScript and TypeScript",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
+                        "startedAt": "2026-10-02T23:38:06Z",
                         "detailsUrl": "https://github.com/octo-org/quiet-choir/actions/runs/37078499680/job/111073630334",
                         "checkSuite": {
                           "workflowRun": {
-                            "databaseId": 37078499680
+                            "databaseId": 37078499680,
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "CodeQL"
+                            }
                           }
                         }
                       },
@@ -69,10 +83,15 @@
                         "name": "Review dependency changes",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
+                        "startedAt": "2026-10-02T23:38:05Z",
                         "detailsUrl": "https://github.com/octo-org/quiet-choir/actions/runs/37078499735/job/111073630369",
                         "checkSuite": {
                           "workflowRun": {
-                            "databaseId": 37078499735
+                            "databaseId": 37078499735,
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "Dependency Review"
+                            }
                           }
                         }
                       }

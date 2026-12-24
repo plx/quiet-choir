@@ -485,9 +485,12 @@ export function majorBump(title: string): boolean {
   return m ? Number(m[2]) > Number(m[1]) : false;
 }
 
-/** Whether a pull request comes from Dependabot, by its head branch (pr.view has no author). */
-export function isDependency(headRefName: string): boolean {
-  return headRefName.startsWith('dependabot/');
+/** Whether Dependabot opened a pull request, by its author, whatever the head branch is named. */
+export function isDependency(pr: {
+  readonly author: string;
+  readonly authorIsBot: boolean;
+}): boolean {
+  return pr.authorIsBot && pr.author === 'dependabot';
 }
 
 /** An open pull request as the stack walk reads it. */

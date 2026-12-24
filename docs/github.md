@@ -64,10 +64,12 @@ output for `pr view` or `pr list` hides nested page information, so the reads ne
 | Read                                            | Command                                                         | Result                                                                                                                                                                                                        |
 | ----------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repo.info(id)`                                 | `gh api graphql`                                                | `{ host, owner, name, nameWithOwner, defaultBranch, isPrivate, viewer, viewerPermission }`                                                                                                                    |
-| `pr.view(id, { number })`                       | `gh api graphql`                                                | Title, URL, body, state, draft, `mergeable`, `mergeStateStatus`, head SHA and branches, `closingIssues` (number and repository) and `checks` for the head commit                                              |
+| `pr.view(id, { number })`                       | `gh api graphql`                                                | Title, URL, body, state, draft, `mergeable`, `mergeStateStatus`, head SHA and branches, `author` and `authorIsBot`, `closingIssues` (number and repository) and `checks` for the head commit                  |
 | `pr.list(id, { head?, base?, state? })`         | `gh api graphql --paginate --slurp`                             | Every matching pull request (number, title, state, draft, branches, head SHA, URL, body), sorted by number. `state` is `open` (default), `closed`, `merged` or `all`                                          |
 | `pr.reviewThreads(id, { number })`              | `gh api graphql --paginate --slurp`                             | Every thread with every comment: `id`, `isResolved`, `isOutdated`, `path`, `line` (current, else original), `author`, `isBot`, `lastAuthor`, the first comment's `alert`, `priority` badge, `title` and `url` |
 | `issue.view(id, { number, comments? })`         | `gh api graphql`, paginated over comments with `comments: true` | Number, title, state, body, URL, author and labels, plus every comment with `comments: true`                                                                                                                  |
+| `issue.kind(id, { number })`                    | `gh api repos/O/R/issues/N`                                     | `{ kind, number, title, state }`: `kind` is `issue`, `pull-request` or `missing`; `state` is `OPEN` or `CLOSED`, also for a merged pull request; a missing number has a null title and state                  |
+| `issue.timeline(id, { number, events? })`       | `gh api --paginate repos/O/R/issues/N/timeline?...`             | Every event of an issue or pull request, in GitHub's order: `{ event, id, actor, createdAt }`, each null where GitHub gives none. `events` keeps only those event names                                       |
 | `codeScanning.alerts(id, { ref, state? })`      | `gh api --paginate repos/O/R/code-scanning/alerts?...`          | `{ status: 'ok', alerts }` with number, rule, severity, path, line, message, state and URL; or `{ status: 'unavailable', reason, alerts: [] }`                                                                |
 | `epic.snapshot(id, { number, headRefPrefix? })` | `gh api graphql` (no pagination)                                | The epic and its items: sub-issues with state, labels, assignees, blocked-by relations, linked pull requests, declared dependencies and split markers, in checklist order; see [epics](#epics)                |
 | `epic.items(id, { numbers, headRefPrefix? })`   | `gh api graphql` (no pagination)                                | Up to 100 issues as epic items, for the tickets only the epic's checklist names: `{ items, pullRequests, missing }`; see [checklist tickets](#checklist-tickets-that-are-not-sub-issues)                      |
@@ -75,10 +77,26 @@ output for `pr view` or `pr list` hides nested page information, so the reads ne
 `checks` follows one set of rules, exported as `summarizeChecks`: a commit status passes when
 `SUCCESS`, is pending when `PENDING` or `EXPECTED`, and fails otherwise; a check run is pending
 until `COMPLETED`, then passes when its conclusion is `SUCCESS`, `NEUTRAL` or `SKIPPED`, and fails
-otherwise. `checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`,
-and each item keeps GitHub's state string and, for an Actions check, the workflow run ID for
-`gh run`. A deleted account is reported as `ghost`. A pull request number passed to `issue.view`
-makes gh exit 1, so the read rejects.
+otherwise. Only the latest run of each check counts, and `checks.items` holds only those runs: a
+rerun replaces the attempt before it, and a run that a concurrency group cancelled for a newer
+duplicate is ignored. The rules, for the runs that share a workflow name and a check name:
+
+- A cancelled run counts only when every run of the check was cancelled.
+- Of the others, the newest run for each event counts, so a passing `pull_request` run never hides a
+  failing `push` run.
+- An unfinished run is newer than any finished one, so a queued rerun makes the check pending.
+- A newer run that skipped the job counts too, and `SKIPPED` passes. A second workflow run of the
+  same event whose `if:` skips the job, such as one for a `labeled` pull request, therefore hides an
+  earlier failure on the same head.
+
+The newest commit status of each context counts. A check without a workflow, from another GitHub
+App, always counts, because two apps can use one check name. Two jobs of one workflow with the same
+name look like two runs of one job, so only the newest counts: give jobs distinct names.
+
+`checks.state` is `none`, `pending` (any pending), `failure` (any failed) or `success`, and each
+item keeps GitHub's state string and, for an Actions check, the workflow run ID for `gh run`. A
+deleted account is reported as `ghost`. A pull request number passed to `issue.view` makes gh exit
+1, so the read rejects; ask `issue.kind` first when a number may name either.
 
 The response schemas (`pullRequestViewResponseSchema`, `reviewThreadsResponseSchema` and so on) and
 their `Raw*` types are exported too, for fixtures and for code that wants the raw shape.
@@ -108,16 +126,21 @@ A read is a memoized snapshot, not a live view:
   code-scanning read accepts exit 1 only when stdout is that body alone and says code scanning is
   not enabled, has no analysis, or needs Advanced Security; it then completes with
   `status: 'unavailable'`, which replays as data. "No alerts" is `status: 'ok'` with an empty list.
+- **A number that names nothing.** `issue.kind` also accepts exit 1, but only with GitHub's 404 or
+  410 body, and then completes with `kind: 'missing'`. An issue transferred to another repository is
+  `missing` too, although gh follows GitHub's redirect to it. GitHub also answers 404 for a
+  repository the login cannot see, and `missing` replays like any result, so ask again under a new
+  ID. An issue is never `missing` because of a network failure or bad credentials: those reject.
 - **Everything else rejects.** Not Found, bad credentials, a GraphQL error, an error page after
   alerts, an empty stdout from a network failure, a timeout or any other exit code rejects with an
   `ExecError`; nothing is settled, so a resume retries the read. A gh failure that leaves no JSON on
   stdout is kind `process`; an error body that is JSON but not one the read accepts (Not Found, bad
   credentials, a single-page 5xx body from code scanning) is kind `schema`.
-- **Code scanning skips `--slurp`.** With `--slurp`, gh closes its outer array even when a later
-  page fails, so the alerts fetched before a dropped connection would parse as a complete list.
-  Plain `--paginate` merges the REST pages into one array and writes its closing `]` only after the
-  last page, so a failure after the first page leaves unparseable JSON and the read rejects with
-  kind `process`.
+- **REST lists skip `--slurp`.** For code scanning and `issue.timeline`: with `--slurp`, gh closes
+  its outer array even when a later page fails, so the rows fetched before a dropped connection
+  would parse as a complete list. Plain `--paginate` merges the REST pages into one array and writes
+  its closing `]` only after the last page, so a failure after the first page leaves unparseable
+  JSON and the read rejects with kind `process`.
 - **Retry.** Reads get no default retry and no new error kind
   ([ADR 0044](decisions/0044-gh-backed-github-reads.md), amended by #349). Deciding which gh
   failures are transient would mean guessing from messages, kind `process` also covers permanent
@@ -134,8 +157,8 @@ A read is a memoized snapshot, not a live view:
   `'schema'`. `epic.items` accepts exit 1 as well, so a GraphQL error it rejects is kind `schema`
   too, and its retry may also add `'schema'`, which repeats an incomplete collection as well.
 - **Output caps.** A read keeps up to `maxOutputBytes` of stdout (1 MiB by default, 8 MiB for
-  `epic.snapshot` and `epic.items`). Larger output rejects the read instead of shrinking it, so
-  raise the cap for pull requests with many or long review comments, for example
+  `epic.snapshot`, `epic.items` and `issue.timeline`). Larger output rejects the read instead of
+  shrinking it, so raise the cap for pull requests with many or long review comments, for example
   `{ maxOutputBytes: 16 * 1024 * 1024 }`.
 
 The third argument accepts only `timeoutMs`, `maxOutputBytes` and `retry`. They are policy, never
@@ -160,9 +183,10 @@ compares two of them (such as a closing issue's repository with the repository's
 
 To rehearse a specific path, answer a read with an exec fixture rule whose `json` is the raw `gh`
 response: one object for `repo.info`, `pr.view`, `issue.view` and `epic.snapshot`, an array of pages
-for the paginated GraphQL reads, and one alert array (or a GitHub error body) for code scanning.
-Match by step ID, or by `argvPrefix` such as `["gh", "api", "graphql"]`. `workflow fixtures export`
-writes such rules from a completed run, since the checkpoint holds the validated raw response. See
+for the paginated GraphQL reads, one array for `issue.timeline`, one alert array (or a GitHub error
+body) for code scanning, and the issue (or a 404 body with `code: 1`) for `issue.kind`. Match by
+step ID, or by `argvPrefix` such as `["gh", "api", "graphql"]`. `workflow fixtures export` writes
+such rules from a completed run, since the checkpoint holds the validated raw response. See
 [command fixtures](rehearsal.md#command-fixtures).
 
 ## Epics
@@ -488,6 +512,22 @@ a head that `sha` descends from is a stale view: the wait asks GitHub's compare 
 (`gh api repos/O/R/compare/HEAD...SHA`) and keeps waiting when it says `ahead`. Any other head, or
 any different head after the window, is `head-moved`. A stale view never yields a result.
 
+After a rebase, `sha` does not descend from the head its push replaced, so that head would end the
+wait at once. Pass it as `previousHead` (a full SHA, with a positive `staleGraceMs`) and it is a
+stale view inside the window too, without a compare:
+
+```ts
+const ci = await gh.waitChecks(ctx.id('ci', sha), {
+  pr,
+  sha,
+  timeoutMs: 3_600_000,
+  staleGraceMs: 90_000,
+  previousHead: leasedHead, // the SHA of --force-with-lease=BRANCH:SHA
+});
+```
+
+A `previousHead` equal to `sha`, as when the push changed nothing, is the same as none.
+
 ### Tolerance
 
 Each wait tolerates `tolerate` (default 5) consecutive transient errors, so one 502 does not end it.
@@ -560,18 +600,21 @@ Keep `observe` a pure decision: no I/O, clock or context operations. `context` c
 
 ### Identity and the clock
 
-A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `requiredChecks`
-when given, sorted and without duplicates, `until`, `since`, and each reviewer's name, login, reads
-and `identity`), its result schema, its spacing and an internal versioned identity such as
-`{ helper: 'github.waitChecks', version: 1 }` in place of the observer's source text, so the
-helper's code formatting or loader cannot strand a waiting run. A reviewer without `identity`
-contributes the SHA-256 of its `observe` source instead. Policy stays out: `tolerate`,
-`observeTimeoutMs`, `maxOutputBytes` and the time bound's policy fields may change on resume. A
-later quiet-choir version that changes a wait's meaning bumps its version, which makes waits in
-flight refuse to resume with "wait changed"; start a new wait ID.
+A wait's identity is its input (repository, `pr`, `sha`, `graceMs`, `staleGraceMs`, `previousHead`
+when given, `requiredChecks` when given, sorted and without duplicates, `until`, `since`, and each
+reviewer's name, login, reads and `identity`), its result schema, its spacing and an internal
+versioned identity such as `{ helper: 'github.waitChecks', version: 2 }` in place of the observer's
+source text, so the helper's code formatting or loader cannot strand a waiting run. Each kind of
+wait has its own version: `waitChecks` and `waitReview` are at 2 since they judge the latest run of
+each check, and `waitPr` is at 1. A reviewer without `identity` contributes the SHA-256 of its
+`observe` source instead. Policy stays out: `tolerate`, `observeTimeoutMs`, `maxOutputBytes` and the
+time bound's policy fields may change on resume. A later quiet-choir version that changes a wait's
+meaning bumps its version, which makes every recorded wait of that kind, open or completed, refuse
+to resume with "wait changed"; start a new run or use a new wait ID.
 
 Observers have no run clock, so the grace, the stale grace and the CodeQL settle are measured with
 the wall clock from the wait's first check, kept in its note; `RunOptions.clock` does not move them.
+In a dry run they are measured on the virtual time of the rehearsed checks instead.
 
 ### Rehearsal
 
@@ -585,6 +628,12 @@ response (`{ data: { repository: { pullRequest } } }` with `number`, `state`, `h
 `sha` and `commits`), a JSON array for the REST comments, reviews and reactions, and
 `{ data: { repository: { pullRequest } } }` with `state`, `headRefOid` and `mergeCommit` for
 `waitPr`.
+
+A rehearsed wait gets [five checks](rehearsal.md#repeated-poll-checks), back to back, and its
+windows pass on their virtual time. With the default spacing, `codeqlReviewer` settles on the third
+check, after 60 seconds, and the wait ends on the fourth; `waitChecks` reports `no-checks` on the
+fifth, after 330 seconds. A longer window or a shorter `every` can leave the wait open after five
+checks, so the rehearsal suspends.
 
 ## Writes
 

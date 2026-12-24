@@ -373,7 +373,9 @@ an `onError` retry), and the time an observation really takes counts on it: a ch
 30 s and observes for 20 s completes at 50 s and schedules the next check from there. A deadline
 reached during a check's observation cuts it short and resolves the wait by deadline, as in a live
 run. Step timestamps keep real time, and `observeTimeoutMs` still bounds each observation in real
-time, because the observer really runs.
+time, because the observer really runs. An observer that calls `Date.now()` itself also sees real
+time; the [GitHub waits](github.md#waits-under-rehearsal) use the virtual time for their grace and
+settle windows.
 
 Every check runs the observer again and synthesizes or answers its commands again. A poll that never
 turns terminal makes five observations and lists five `commands` entries for each command it runs

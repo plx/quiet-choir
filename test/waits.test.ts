@@ -35,6 +35,7 @@ import { digest, jsonValue } from '../src/workflow/runtime/json.js';
 import { waitRequest } from '../src/workflow/runtime/wait-schema.js';
 import { commandPollIdentity } from '../src/workflow/runtime/poll-command.js';
 import { recordEventLines } from '../src/workflow/loader/event-follow.js';
+import { pollClockKey, type InternalPollClock } from '../src/workflow/runtime/poll-clock.js';
 import { pollIdentityKey } from '../src/workflow/runtime/poll-identity.js';
 import type { WaitSources } from '../src/workflow/runtime/wait-model.js';
 import type { RunRecord } from '../src/workflow/runtime/store.js';
@@ -898,6 +899,39 @@ describe('rehearsed poll checks', () => {
       }
     },
   );
+
+  it('tells a built-in observer how far a rehearsed check is ahead of the real time', async () => {
+    const offsets: (number | undefined)[] = [];
+    const definition = pollWorkflow(
+      (context) => {
+        offsets.push((context as InternalPollClock)[pollClockKey]);
+        return Promise.resolve(
+          context.previous.checks < 3 ? { done: false } : { done: true, value: 'green' },
+        );
+      },
+      { every: 20, timeoutMs: 60_000 },
+    );
+    // The manual clock stands still, so each check's offset is its whole virtual time.
+    await runWorkflow(definition, {
+      stateDir,
+      runId: 'offset-rehearsed',
+      input: null,
+      clock: new Clock(),
+      harness: dryRun,
+      rehearsal: {},
+    });
+    expect(offsets).toEqual([undefined, 20, 40, 60]);
+    // A live check carries nothing, whichever clock runs it.
+    offsets.length = 0;
+    await runWorkflow(definition, {
+      stateDir,
+      runId: 'offset-live',
+      input: null,
+      clock: new Clock(true),
+      waitMode: 'block',
+    });
+    expect(offsets).toEqual([undefined, undefined, undefined, undefined]);
+  });
 
   it('resolves by deadline when the deadline falls within the rehearsed checks', async () => {
     const clock = new Clock();

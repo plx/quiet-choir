@@ -122,7 +122,7 @@ a step retried after a crash finds the state the last attempt left (a push that 
 skipped, fork points are never overwritten, leftovers of a crashed rebase are reset, a PR already
 merged at the gated head is reported merged). Agents never write to GitHub.
 
-The land guards and the merge are one step, `land/merge` (`merge-down.land/2`), rather than
+The land guards and the merge are one step, `land/merge` (`merge-down.land/3`), rather than
 checkpointed reads followed by `pr.merge`: a resume reuses completed reads, so a merge attempt that
 failed after them would otherwise be retried on stale guards. Every attempt of the step, a retry's
 (up to three on a process failure or timeout) or a resumed run's, reads the PR's state, head and
@@ -230,10 +230,10 @@ invalid input fails before the run starts.
 - **The scribe drafts, the workflow files.** Follow-ups are structured drafts filed with
   `issue.create` under the follow-up epic (or a comment on the duplicate); the report scribe returns
   the comment and the workflow posts it.
-- **Dependency PRs** are recognized by a `dependabot/` head branch, because `pr.view` returns no
-  author. A Dependabot PR that does not close itself within 90 s of its closing comment is closed
-  with `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at
-  `close` (its merge commit in `mergeCommit` when the wait saw it).
+- **Dependency PRs** are the ones the Dependabot bot opened, whatever their head branch is called. A
+  Dependabot PR that does not close itself within 90 s of its closing comment is closed with
+  `pr.close`, and `notes` says so. One merged instead of closed meanwhile is `blocked` at `close`
+  (its merge commit in `mergeCommit` when the wait saw it).
 - **The follow-up epic** gets each new follow-up as a sub-issue, then one `- [ ] #N title` line each
   at the end of its checklist, as natively. A body that someone else keeps editing is left alone
   after five reads, and `notes` names the lines it lacks.
@@ -241,8 +241,10 @@ invalid input fails before the run starts.
   retarget is not repeated. A missing link is a note, and land closes the issue explicitly.
 - **A retarget with nothing to push** leaves CI as it ran against the old base, since only the push
   restarts it; the ledger notes this, which explains a required check that never registers.
-- **Stale heads.** Before the waits, a poll confirms GitHub reports the pushed head, because the
-  waits accept only an ancestor as a stale view, not the head a rebase push leased against.
+- **Stale heads.** After a push, a poll confirms that GitHub reports the new head before the closing
+  keyword is edited and Codex is asked for a review: `pr.edit` refuses to write while it reads
+  another head. The waits that follow get the head the push replaced as `previousHead`, so a late
+  view of it does not end them.
 - **Codex in `github` mode** counts as having reviewed when a Codex thread exists; the summary-row
   and reaction history the native helper read is the `codexReviewer` wait's business now.
 - **Thread replies and alert dismissals** that fail fail the run (resumable; the writes are
@@ -252,16 +254,16 @@ invalid input fails before the run starts.
 
 ## Known limitations
 
-- `summarizeChecks` counts every run of a check in the rollup, including a run that a concurrency
-  group cancelled for a newer duplicate, as the native script did before #645. This repository's CI
-  uses `cancel-in-progress`, so a live gate can read a cancelled duplicate as a failure and spend a
-  repair round or block. Filed as #665; not reimplemented here.
+- CI is judged on the latest run of each check. A second workflow run of the same event that skips a
+  job with `if:` hides an earlier failure of that job on the same head, from the gate and from the
+  land guards; see the [`checks` rules](../../docs/github.md#reads).
 - Claude Code runs headless with the roster's `allowedTools` shell patterns (or a `toolchain`'s); a
   command a prompt does not anticipate is denied rather than prompted. The roster limits (for
   example `Surgeon` at 200 turns, USD 25 and two hours) can be raised on resume with
   `--profile Surgeon.maxTurns=…`, or with `'*.maxTurns=…'` when the run has a `toolchain`.
-- `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the few raw `gh api` reads in
-  `lib/prepare.ts` and the polls.
+- `HOST/OWNER/REPO` (GitHub Enterprise) is not supported by the remaining raw `gh` calls: the head
+  repository check before the sync, and the polls that wait for a pushed head, a closing link and a
+  closed issue.
 
 ## Rehearsal
 
@@ -276,23 +278,25 @@ any multi-line literal in `workflows/`, and rehearses the cases in
 is fingerprinted) with `execute --dry-run --harness fixture:<case>.fixtures.json`: `clean-land` (a
 stacked PR retargeted to `main` with nothing to push, noted, merged in round 1), `fix-round` (a
 stacked PR retargeted before the push, a Codex thread fixed with a commit and replied to, a review
-finding filed under a new follow-up epic and listed in its checklist, a new thread that only the
-gate's refresh read after CI sees triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the
-planned `Addressed in` reply), `dependabot-close` (a Dependabot PR that stays open after its closing
-comment and is closed by the workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its
-check fails as `dirty worktree` and the surgeon's repair is checked instead), `blocked-gate` (red
-CI, a rerun that fails again, `maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were
-already re-run: the gate still waits, records the flake and calls no fixer), `land-red-ci` (the gate
-sees green CI but the land-time wait sees red: blocked at `land`, no merge), `land-required-check`
-(a required check that the gate and the land-time wait see green is missing from the land guards'
-rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a fork: blocked at
-`prepare` before any git command or push), `land-retry` (the first merge attempt passes its guards
-but its PUT fails; the retry rereads them, finds a new unanswered thread and blocks at `land`
-without a second PUT), `multi-issue` (a PR that closes three issues of its repository and one of
-another: reviewed against its own three, of which land confirms two and leaves the one whose closing
-reference is gone by the merge), `multi-issue-keep-open` (the review finds one of them unfinished:
-blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose checks all failed:
-no CI wait or rollup read, merged with the note that CI was not consulted), and `toolchain`
+finding filed under a new follow-up epic and listed in its checklist, a gate whose first view of the
+PR still shows the replaced head, a new thread that only the gate's refresh read after CI sees
+triaged, merged in round 2), `stop-at-fix` (`until: fix`, with the planned `Addressed in` reply),
+`dependabot-close` (a Dependabot PR that stays open after its closing comment and is closed by the
+workflow), `dirty-fix` (the fixer leaves uncommitted edits, so its check fails as `dirty worktree`
+and the surgeon's repair is checked instead), `blocked-gate` (red CI, a rerun that fails again,
+`maxCiRepairs: 0`), `rerun-reconciled` (red CI whose failed jobs were already re-run: the gate still
+waits, records the flake and calls no fixer), `land-red-ci` (a CodeQL check that settles without
+alerts and green CI at the gate, but the land-time wait sees red: blocked at `land`, no merge),
+`land-required-check` (a required check that the gate and the land-time wait see green is missing
+from the land guards' rollup: blocked at `land`, no merge), `fork-head` (a PR whose head is in a
+fork: blocked at `prepare` before any git command or push), `land-retry` (the first merge attempt
+passes its guards but its PUT fails; the retry rereads them, finds a new unanswered thread and
+blocks at `land` without a second PUT), `multi-issue` (a PR that closes three issues of its
+repository and one of another: reviewed against its own three, of which land confirms two and leaves
+the one whose closing reference is gone by the merge), `multi-issue-keep-open` (the review finds one
+of them unfinished: blocked at `review` before any push), `ci-ignore` (`ci: 'ignore'` on a PR whose
+checks all failed and whose body names an issue that does not exist: no CI wait or rollup read,
+merged without a linked issue and with the note that CI was not consulted), and `toolchain`
 (`fix-round`'s fixtures with a `toolchain` input: the reviewer and the fixer get its shell rules and
 guidance and no npm ones). Every agent call and command is answered by its fixtures
 (`"commands": "fixture"`), no rule may go unused, no command may fail except the simulations a case
@@ -337,12 +341,7 @@ follow-up epic #594:
 
 | Gap                                                                                       | ADR       | Issue |
 | ----------------------------------------------------------------------------------------- | --------- | ----- |
-| `summarizeChecks` counts cancelled duplicate runs and superseded attempts of a check      | 0045      | #665  |
-| Waits accept only an ancestor as a stale head, not the head a rebase push leased against  | 0045      | #666  |
-| `pr.view` returns no author, so a Dependabot PR is recognized by its branch               | 0044      | #667  |
-| No timeline read, and `issue.view` cannot tell an issue from a pull request number        | 0044      | #669  |
 | The Codex harness has no review mode, so `codex review` is a command effect               | 0063      | #670  |
 | `std` has no shell-capable roster fragment and no limits sized for long fix rounds        | 0063      | #671  |
 | `identity: 'version'` is internal, but package mechanics need source-independent identity | 0063/0065 | #672  |
-| Wall-clock settle windows in waits cannot be rehearsed (CodeQL settle, `graceMs`)         | 0045      | #673  |
 | Fixtures for multi-read waits must spell full GraphQL argv                                | 0065      | #675  |

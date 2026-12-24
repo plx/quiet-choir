@@ -32,13 +32,18 @@ import { brandError, isBranded } from '../workflow/runtime/error-brand.js';
 // The helper-refinements key is the same kind of contract: a rehearsal skips the marked schemas.
 import { helperRefinements } from '../workflow/runtime/helper-refinements.js';
 import { pollIdentityKey, type InternalPollIdentity } from '../workflow/runtime/poll-identity.js';
+// And the poll-clock key: a rehearsed check tells the waits its virtual time (ADR 0045).
+import { pollClockKey, type InternalPollClock } from '../workflow/runtime/poll-clock.js';
 import {
   codeScanningRead,
   commitSha,
   compareRead,
+  fullSha,
   INCOMPLETE_COLLECTION_PARAM,
   issueCommentsRead,
   issueCommentsRestRead,
+  issueKindRead,
+  issueTimelineRead,
   issueViewRead,
   parseGithubRepo,
   prHeadRead,
@@ -52,6 +57,7 @@ import {
   type GithubCodeScanning,
   type GithubCodeScanningState,
   type GithubIssue,
+  type GithubIssueKind,
   type GithubIssueWithComments,
   type GithubPrListState,
   type GithubPullRequest,
@@ -60,6 +66,7 @@ import {
   type GithubRepo,
   type GithubRepoInfo,
   type GithubReviewThread,
+  type GithubTimelineEvent,
 } from './github-model.js';
 import {
   aggregateReview,
@@ -144,6 +151,8 @@ export {
   codeScanningResponseSchema,
   compareResponseSchema,
   issueCommentsResponseSchema,
+  issueKindResponseSchema,
+  issueTimelineResponseSchema,
   issueViewResponseSchema,
   parseGithubRepo,
   pullRequestHeadResponseSchema,
@@ -264,15 +273,19 @@ export type {
   GithubCodeScanningState,
   GithubCodeScanningUnavailable,
   GithubComment,
+  GithubExistingIssue,
   GithubIssue,
+  GithubIssueKind,
   GithubIssueRef,
   GithubIssueWithComments,
+  GithubMissingIssue,
   GithubPrListState,
   GithubPullRequest,
   GithubPullRequestSummary,
   GithubRepo,
   GithubRepoInfo,
   GithubReviewThread,
+  GithubTimelineEvent,
   RawActor,
   RawCheckContext,
   RawCheckRun,
@@ -285,6 +298,9 @@ export type {
   RawIssue,
   RawIssueCommentsPage,
   RawIssueCommentsResponse,
+  RawIssueKind,
+  RawIssueKindResponse,
+  RawIssueTimelineResponse,
   RawIssueViewResponse,
   RawPageInfo,
   RawPullRequest,
@@ -306,6 +322,7 @@ export type {
   RawReviewThreadsPage,
   RawReviewThreadsResponse,
   RawStatusContext,
+  RawTimelineEvent,
 } from './github-model.js';
 
 /**
@@ -407,15 +424,39 @@ export interface GithubPullRequestReads {
   ): Promise<GithubReviewThread[]>;
 }
 
-/** Issue reads. A pull request number makes gh exit 1, so the read rejects. */
+/** Issue reads. */
 export interface GithubIssueReads {
-  /** One issue with every comment; paginated over comments in one exec. */
+  /**
+   * Whether `number` names an issue, a pull request or nothing the login can see, with its title and
+   * state: one `gh api repos/O/R/issues/N`. `missing` is GitHub's 404 (which it also answers for a
+   * repository the login cannot see) or 410, or an issue transferred to another repository; every
+   * other failure rejects. It replays like any completed read, so ask again under a fresh ID.
+   */
+  kind(
+    id: string,
+    args: { readonly number: number },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubIssueKind>;
+  /**
+   * The timeline of an issue or pull request, in GitHub's order; paginated in one exec. `events` keeps
+   * only those event names, such as `['base_ref_changed']`. It filters in the mapper and is not part
+   * of the step identity. `maxOutputBytes` defaults to 8 MiB, because the rows carry whole comments.
+   */
+  timeline(
+    id: string,
+    args: { readonly number: number; readonly events?: readonly string[] },
+    policy?: GithubReadPolicy,
+  ): Promise<GithubTimelineEvent[]>;
+  /**
+   * One issue with every comment; paginated over comments in one exec. A pull request number makes
+   * gh exit 1, so the read rejects; see {@link GithubIssueReads.kind}.
+   */
   view(
     id: string,
     args: { readonly number: number; readonly comments: true },
     policy?: GithubReadPolicy,
   ): Promise<GithubIssueWithComments>;
-  /** One issue with its labels. */
+  /** One issue with its labels. A pull request number rejects. */
   view(
     id: string,
     args: { readonly number: number; readonly comments?: false },
@@ -735,10 +776,17 @@ export type GithubWaitChecksOptions = GithubWaitBound &
      */
     readonly graceMs?: number;
     /**
-     * Milliseconds from the first check during which a head that `sha` descends from is a stale
-     * view, not a move; default 0 (strict).
+     * Milliseconds from the first check during which a head that `sha` descends from, or
+     * `previousHead`, is a stale view, not a move; default 0 (strict).
      */
     readonly staleGraceMs?: number;
+    /**
+     * The full SHA of the head that the push of `sha` replaced. `sha` does not descend from it after
+     * a rebase, so without this option a wait that starts while GitHub still reports it ends with
+     * `head-moved`. Inside `staleGraceMs`, which must be positive, it is a stale view. `sha` itself
+     * (a push that changed nothing) is the same as omitting it.
+     */
+    readonly previousHead?: string;
     /**
      * Checks that must exist before a successful rollup counts: check run (job) or status context
      * names exactly as the rollup shows them, such as `test (22)`, not workflow names. They add to
@@ -782,6 +830,8 @@ export type GithubWaitReviewOptions = GithubWaitBound &
     readonly reviewers: readonly ReviewerBot[];
     /** As for `waitChecks`; default 0. */
     readonly staleGraceMs?: number;
+    /** As for `waitChecks`. */
+    readonly previousHead?: string;
     /** Retained stdout bytes of each read, default 1048576. */
     readonly maxOutputBytes?: number;
   };
@@ -989,7 +1039,12 @@ export function github(
         read(id, reviewThreadsRead(repo, args.number), policy),
       ...writes.pr,
     },
-    issue: { view: issueView, ...writes.issue },
+    issue: {
+      view: issueView,
+      kind: async (id, args, policy) => read(id, issueKindRead(repo, args.number), policy),
+      timeline: async (id, args, policy) => read(id, issueTimelineRead(repo, args), policy),
+      ...writes.issue,
+    },
     codeScanning: {
       alerts: async (id, args, policy) => read(id, codeScanningRead(repo, args), policy),
     },
@@ -1012,12 +1067,13 @@ export function github(
 // Waits (ADR 0045)
 
 /**
- * A wait's identity value; bump the version whenever the wait's observable meaning changes. An
- * option that enters the input only when given (such as `waitChecks`' `requiredChecks`) needs no
- * bump: no recorded wait carries it, so none changes meaning, and the version is shared by every
- * wait kind.
+ * Each wait kind's identity version; bump a kind's own version whenever its observable meaning
+ * changes, so waits of the other kinds keep resuming. An option that enters the input only when
+ * given (such as `requiredChecks` and `previousHead`) needs no bump: no recorded wait carries it, so
+ * none changes meaning. The rules of `summarizeChecks` are part of what `waitChecks` and
+ * `waitReview` mean.
  */
-const WAIT_VERSION = 1;
+const WAIT_VERSION = { waitChecks: 2, waitPr: 1, waitReview: 2 } as const;
 const DEFAULT_TOLERATE = 5;
 const CHECKS_EVERY: PollInterval = { initialMs: 30_000, maxMs: 120_000 };
 const REVIEW_EVERY: PollInterval = 30_000;
@@ -1044,6 +1100,19 @@ function requiredCheckNames(value: unknown): string[] {
   )
     throw new Error('waitChecks requiredChecks must be an array of nonempty strings.');
   return [...new Set(value as readonly string[])].sort();
+}
+
+/** `previousHead` as it enters a wait's input: only when given and not `sha` itself. */
+function replacedHead(
+  value: unknown,
+  sha: string,
+  staleGraceMs: number,
+  name: string,
+): { readonly previousHead?: string } {
+  if (value === undefined) return {};
+  const previousHead = fullSha(value, `${name} previousHead`);
+  if (staleGraceMs === 0) throw new Error(`${name} previousHead needs a positive staleGraceMs.`);
+  return previousHead === sha ? {} : { previousHead };
 }
 
 /** Validate what every wait shares, before the wait opens. */
@@ -1087,6 +1156,14 @@ function waitBase(
       onError: { tolerate, classify: classifyWaitError },
     },
   };
+}
+
+/**
+ * The time of a check: the wall clock, not the run clock, which observers do not have (ADR 0045).
+ * Under rehearsal it is ahead by the virtual time of the check, so the waits' windows can pass.
+ */
+function checkTime(context: PollContext & InternalPollClock): number {
+  return Date.now() + (context[pollClockKey] ?? 0);
 }
 
 /** The connection a schema failure names, as in `read`, rethrown as IncompleteCollectionError. */
@@ -1135,9 +1212,9 @@ function githubWaits(
   repo: GithubRepo,
 ): Pick<GithubClient, 'waitChecks' | 'waitPr' | 'waitReview'> {
   /**
-   * Pin the observed head: within the stale grace, a head that `sha` descends from (GitHub's
-   * compare says `ahead`) is a stale view; any other head is moved. A 404 compare means GitHub
-   * does not relate the two, so the head moved.
+   * Pin the observed head: within the stale grace, `previousHead` and a head that `sha` descends
+   * from (GitHub's compare says `ahead`) are stale views; any other head is moved. A 404 compare
+   * means GitHub does not relate the two, so the head moved.
    */
   async function pinHead(
     context: PollContext,
@@ -1149,6 +1226,7 @@ function githubWaits(
       readonly startedAt: number;
       readonly staleGraceMs: number;
       readonly stale: readonly string[];
+      readonly previousHead?: string;
       readonly maxOutputBytes: number | undefined;
     },
   ): Promise<{ readonly head: 'same' | 'stale' | 'moved'; readonly stale: readonly string[] }> {
@@ -1182,20 +1260,20 @@ function githubWaits(
       const { pr, sha, bound, policy } = waitBase('waitChecks', options);
       const graceMs = nonNegative(options.graceMs, DEFAULT_GRACE_MS, 'waitChecks graceMs');
       const staleGraceMs = nonNegative(options.staleGraceMs, 0, 'waitChecks staleGraceMs');
+      const replaced = replacedHead(options.previousHead, sha, staleGraceMs, 'waitChecks');
       const requiredChecks = requiredCheckNames(options.requiredChecks);
       // Only a nonempty list enters the input, so a wait without it keeps its identity.
       const required = requiredChecks.length ? { requiredChecks } : {};
       const maxOutputBytes = options.maxOutputBytes;
       const source: PollOptions<WaitChecksTerminal> & InternalPollIdentity = {
-        input: { repo: repoKey(repo), pr, sha, graceMs, staleGraceMs, ...required },
+        input: { repo: repoKey(repo), pr, sha, graceMs, staleGraceMs, ...replaced, ...required },
         schema: waitChecksValueSchema,
         every: options.every ?? CHECKS_EVERY,
         ...bound,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitChecks', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitChecks', version: WAIT_VERSION.waitChecks },
         observe: async (context) => {
-          // Wall clock, not the run clock: observers have none (ADR 0045).
-          const now = Date.now();
+          const now = checkTime(context);
           const previous = parseNote(checksNoteSchema, context.previous.note);
           const startedAt = previous?.startedAt ?? now;
           const view = await observeRead(context, id, prHeadRead(repo, pr), maxOutputBytes);
@@ -1205,6 +1283,7 @@ function githubWaits(
             startedAt,
             staleGraceMs,
             stale: previous?.stale ?? [],
+            ...replaced,
             maxOutputBytes,
           });
           const waiting = { headRefOid: view.headRefOid, failed: [], pending: [] };
@@ -1251,7 +1330,7 @@ function githubWaits(
         every: options.every ?? CHECKS_EVERY,
         ...bound,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitPr', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitPr', version: WAIT_VERSION.waitPr },
         command: spec.argv,
         output: spec.schema,
         done: (raw) => {
@@ -1270,6 +1349,7 @@ function githubWaits(
       const reviewers = validateReviewers(options.reviewers);
       const names = reviewers.map(({ bot }) => bot.name);
       const staleGraceMs = nonNegative(options.staleGraceMs, 0, 'waitReview staleGraceMs');
+      const replaced = replacedHead(options.previousHead, sha, staleGraceMs, 'waitReview');
       const maxOutputBytes = options.maxOutputBytes;
       const read = <R, T>(context: PollContext, spec: GithubReadSpec<R, T>): Promise<T> =>
         observeRead(context, id, spec, maxOutputBytes);
@@ -1280,6 +1360,7 @@ function githubWaits(
           sha,
           since,
           staleGraceMs,
+          ...replaced,
           reviewers: reviewers.map(({ bot, reads }) => ({
             name: bot.name,
             login: bot.login,
@@ -1292,9 +1373,9 @@ function githubWaits(
         ...bound,
         observeTimeoutMs: REVIEW_OBSERVE_TIMEOUT_MS,
         ...policy,
-        [pollIdentityKey]: { helper: 'github.waitReview', version: WAIT_VERSION },
+        [pollIdentityKey]: { helper: 'github.waitReview', version: WAIT_VERSION.waitReview },
         observe: async (context) => {
-          const now = Date.now();
+          const now = checkTime(context);
           const previous = parseNote(reviewNoteSchema, context.previous.note);
           const startedAt = previous?.startedAt ?? now;
           const bots: Record<string, BotNote> = { ...previous?.bots };
@@ -1305,6 +1386,7 @@ function githubWaits(
             startedAt,
             staleGraceMs,
             stale: previous?.stale ?? [],
+            ...replaced,
             maxOutputBytes,
           });
           const early = (status: 'head-moved' | 'closed') =>

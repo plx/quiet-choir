@@ -20,8 +20,11 @@ import {
   NodeProcessRunner,
   runWorkflow,
   z,
+  type ProcessRunner,
   type WorkflowContext,
 } from '../src/index.js';
+import { github, type GithubClient } from '../src/integrations/github.js';
+import { parseGithubRepo, prHeadRead } from '../src/integrations/github-model.js';
 
 // The package imports `quiet-choir`, which resolves to dist/, and npm run check typechecks and
 // tests before it builds. So the import maps to src/ here, and the modules load by a computed
@@ -39,7 +42,22 @@ const { runCheck } = await lib<{
     input: { workdir: string; pr: number; dir: string; label: string; command: string },
   ) => Promise<unknown>;
 }>('checks');
-const { ownedAgent } = await lib<{
+const { ownedAgent, sync } = await lib<{
+  sync: (
+    ctx: WorkflowContext,
+    id: string,
+    input: {
+      pr: number;
+      repo: string;
+      base: string;
+      paths: { root: string; workdir: string; stateDir: string; dir: string };
+      headRefName: string;
+      baseRefName: string;
+      parent: null;
+      open: readonly [];
+      retargeted: boolean;
+    },
+  ) => Promise<unknown>;
   ownedAgent: <T>(
     ctx: WorkflowContext,
     id: string,
@@ -47,6 +65,9 @@ const { ownedAgent } = await lib<{
     attempt: () => Promise<T>,
   ) => Promise<{ value: T } | { refused: string }>;
 }>('git');
+const { wasStacked } = await lib<{
+  wasStacked: (ctx: WorkflowContext, gh: GithubClient, number: number) => Promise<boolean>;
+}>('prepare');
 const { landMerge } = await lib<{
   landMerge: (
     ctx: WorkflowContext,
@@ -296,6 +317,104 @@ describe('ownedAgent', () => {
   });
 });
 
+describe('sync of a PR into the default branch', () => {
+  const git = (dir: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).trim();
+
+  /** Sync PR 1, whose branch `feature` is one commit behind main and has no recorded fork point. */
+  async function synced(retargeted: boolean): Promise<unknown> {
+    const origin = join(real, 'origin');
+    const main = join(real, 'main');
+    await repository(origin);
+    git(origin, 'checkout', '-q', '-b', 'feature');
+    await writeFile(join(origin, 'feature.txt'), 'feature\n');
+    git(origin, 'add', '.');
+    git(origin, 'commit', '-q', '-m', 'feature');
+    git(origin, 'checkout', '-q', 'main');
+    await writeFile(join(origin, 'later.txt'), 'later\n');
+    git(origin, 'add', '.');
+    git(origin, 'commit', '-q', '-m', 'later');
+    git(real, 'clone', '-q', origin, main);
+    git(main, 'config', 'user.name', 't');
+    git(main, 'config', 'user.email', 't@example.com');
+    const root = join(real, 'root');
+    const stateDir = join(root, 'state');
+    const run = await runWorkflow(
+      definition((ctx) =>
+        sync(ctx, 'sync', {
+          pr: 1,
+          repo: 'acme/widgets',
+          base: 'main',
+          paths: {
+            root,
+            workdir: join(root, 'worktree'),
+            stateDir,
+            dir: join(stateDir, 'pr-1'),
+          },
+          headRefName: 'feature',
+          baseRefName: 'main',
+          parent: null,
+          open: [],
+          retargeted,
+        }),
+      ),
+      { ...setup(), cwd: main },
+    );
+    return run.output;
+  }
+
+  it('refuses one that was stacked before, without a recorded fork point', async () => {
+    expect(await synced(true)).toMatchObject({
+      status: 'blocked',
+      reason: expect.stringContaining('PR was stacked on another branch') as unknown,
+    });
+  });
+
+  it('rebases one that never was, from the merge base', async () => {
+    expect(await synced(false)).toMatchObject({
+      status: 'rebased',
+      forkSource: 'merge-base',
+      ownCommits: 1,
+    });
+  });
+
+  it.each([
+    ['base_ref_changed', true],
+    ['automatic_base_change_succeeded', true],
+    ['base_ref_force_pushed', false],
+  ])('reads a %s event of the timeline as stacked: %s', async (event, stacked) => {
+    const processRunner: ProcessRunner = {
+      run: (request) => {
+        expect(request.command).toEqual([
+          'gh',
+          'api',
+          '--hostname',
+          'ghe.example',
+          '--paginate',
+          'repos/acme/widgets/issues/42/timeline?per_page=100',
+        ]);
+        return Promise.resolve({
+          code: 0,
+          signal: null,
+          stdout: JSON.stringify([{ event: 'committed' }, { event, id: 1 }]),
+          stderr: '',
+          truncated: false,
+          durationMs: 1,
+        });
+      },
+    };
+    const run = await runWorkflow(
+      definition((ctx) => wasStacked(ctx, github(ctx, { repo: 'ghe.example/acme/widgets' }), 42)),
+      { ...setup(), processRunner },
+    );
+    expect(run.output).toBe(stacked);
+  });
+});
+
 describe('landMerge on a GitHub stack (#747)', () => {
   const head = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567';
   const input = {
@@ -472,6 +591,7 @@ describe('landMerge', () => {
     oid: string;
     checks: readonly string[];
     failed?: readonly string[];
+    runs?: readonly unknown[];
   }): Promise<string> {
     const bin = join(real, 'bin');
     await mkdir(bin);
@@ -510,6 +630,7 @@ describe('landMerge', () => {
                         nodes: [
                           ...rollup.checks.map((name) => run(name)),
                           ...(rollup.failed ?? []).map((name) => run(name, 'FAILURE')),
+                          ...(rollup.runs ?? []),
                         ],
                       },
                     },
@@ -542,7 +663,7 @@ describe('landMerge', () => {
         '#!/bin/sh',
         `case "$*" in`,
         `  *"-X PUT"*) echo put >> '${puts}'; echo "$*" >> '${puts}.args'; echo '{"merged":true,"sha":"mmm"}';;`,
-        `  *"commits(last: 1)"*) echo '${rollupBody}';;`,
+        `  *"commits(last: 1)"*) echo "$*" > '${puts}.head'; echo '${rollupBody}';;`,
         `  *reviewThreads*) echo '${threads}';;`,
         `  *code-scanning*) echo '[]';;`,
         `  *) if [ -f '${puts}' ]; then echo '${pull(true)}'; else echo '${pull(false)}'; fi;;`,
@@ -593,6 +714,29 @@ describe('landMerge', () => {
     );
     expect(ignored.output).toMatchObject({ merged: true, mergeCommit: 'mmm' });
     expect(await puts(file)).toBe('put\n');
+  });
+
+  it('merges past a cancelled duplicate run and a failed attempt (#665)', async () => {
+    const ran = (conclusion: string, second: number) => ({
+      __typename: 'CheckRun',
+      name: 'test (26)',
+      status: 'COMPLETED',
+      conclusion,
+      startedAt: `2026-10-20T10:00:0${String(second)}Z`,
+      detailsUrl: null,
+      checkSuite: {
+        workflowRun: { databaseId: second, event: 'pull_request', workflow: { name: 'CI' } },
+      },
+    });
+    const file = await fakeGh({
+      oid: head,
+      checks: [],
+      runs: [ran('CANCELLED', 1), ran('FAILURE', 2), ran('SUCCESS', 3)],
+    });
+    expect(await land(['test (26)'])).toMatchObject({ merged: true, mergeCommit: 'mmm' });
+    // The step's own copy of the head query stays the one the waits send.
+    const [, , ...argv] = prHeadRead(parseGithubRepo(input.repo), input.pr).argv;
+    expect(await puts(`${file}.head`)).toBe(`api ${argv.join(' ')}\n`);
   });
 
   it('refuses a required check that is absent at landing, without merging', async () => {

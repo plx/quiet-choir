@@ -443,24 +443,26 @@ calling the transport. Write new decisions with `ctx.decide` (see
 [decision providers](decisions.md)).
 
 `quiet-choir/github` exports `github(ctx, { repo })` with typed reads (`repo.info`, `pr.view`,
-`pr.list`, `pr.reviewThreads`, `issue.view`, `codeScanning.alerts`). Each read is one
-`ctx.exec.json` over `gh api` argv with your ID, labelled `{ integration: 'github', op }`;
-authentication stays in `gh`. A truncated connection throws `IncompleteCollectionError` and is never
-checkpointed, and code scanning that is not set up returns `status: 'unavailable'`. A completed read
-replays forever under its ID, so observe new state with a fresh ID keyed by round or head SHA. See
-[GitHub snapshots](patterns.md#github-snapshots-through-gh) and [GitHub reads](github.md).
+`pr.list`, `pr.reviewThreads`, `issue.view`, `issue.kind`, `issue.timeline`, `codeScanning.alerts`).
+Each read is one `ctx.exec.json` over `gh api` argv with your ID, labelled
+`{ integration: 'github', op }`; authentication stays in `gh`. A truncated connection throws
+`IncompleteCollectionError` and is never checkpointed, and code scanning that is not set up returns
+`status: 'unavailable'`. A completed read replays forever under its ID, so observe new state with a
+fresh ID keyed by round or head SHA. See [GitHub snapshots](patterns.md#github-snapshots-through-gh)
+and [GitHub reads](github.md).
 
 Its waits `gh.waitChecks(id, { pr, sha, timeoutMs })`, `gh.waitPr(id, { pr, sha, until })` and
 `gh.waitReview(id, { pr, sha, since, reviewers })` are one `ctx.poll` each, so one `wait` record
 however many checks, and are head-pinned: `success`, `clean` and `merged` are reported only for
-`sha`, any other head ends with `head-moved` (after an optional `staleGraceMs` for an ancestor
-view), and a closed pull request with `closed`. They tolerate a bounded run of transient gh errors
-and return `timeout` at the deadline; `waitChecks`' `requiredChecks` names checks that must register
-before a successful rollup counts. Reviewers are `ReviewerBot` adapters (`name`, `login`, `reads`, a
-pure `observe(activity, context)` returning `pending`, `running`, `clean`, `findings` or `error`,
-with a note kept in the wait's checkpoint); `codexReviewer()` keeps Codex's two-check debounce and
-`codeqlReviewer({ settleMs })` counts alerts that land after the CodeQL check. Take `since` from
-`ctx.now` after pushing `sha`. See [GitHub waits](github.md#waits).
+`sha`, any other head ends with `head-moved` (after an optional `staleGraceMs` for an ancestor view,
+or for the `previousHead` that a rebase push replaced), and a closed pull request with `closed`.
+They tolerate a bounded run of transient gh errors and return `timeout` at the deadline;
+`waitChecks`' `requiredChecks` names checks that must register before a successful rollup counts.
+Reviewers are `ReviewerBot` adapters (`name`, `login`, `reads`, a pure `observe(activity, context)`
+returning `pending`, `running`, `clean`, `findings` or `error`, with a note kept in the wait's
+checkpoint); `codexReviewer()` keeps Codex's two-check debounce and `codeqlReviewer({ settleMs })`
+counts alerts that land after the CodeQL check. Take `since` from `ctx.now` after pushing `sha`. See
+[GitHub waits](github.md#waits).
 
 Its writes are one version-identified `ctx.step` each (`github.comment/1` and so on), so pass the
 full workflow context (`github(ctx, ...)` needs `exec`, `poll` and `step`).

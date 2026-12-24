@@ -3,9 +3,9 @@
 // `gh` on PATH for the GitHub mechanics.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defineWorkflow,
@@ -96,12 +96,7 @@ const { runCheck } = await lib<{
     error: string | null;
   }>;
 }>('checks');
-const { appendLedger, issueState } = await lib<{
-  issueState: (
-    ctx: WorkflowContext,
-    id: string,
-    input: { repo: string; number: number },
-  ) => Promise<{ number: number; title: string; state: string } | null>;
+const { appendLedger } = await lib<{
   appendLedger: (
     ctx: WorkflowContext,
     id: string,
@@ -477,52 +472,5 @@ describe('appendLedger', () => {
       lines: 1,
     });
     expect(await readFile(file, 'utf8')).toBe(`${line}\n`);
-  });
-});
-
-describe('issue reads', () => {
-  /** A fake `gh` whose #21 is an open issue, whose #30 is a pull request and whose others 404. */
-  async function fakeGh() {
-    const bin = join(real, 'bin');
-    await mkdir(bin);
-    const script = [
-      '#!/usr/bin/env node',
-      "const fs = require('node:fs');",
-      'const args = process.argv.slice(2);',
-      `fs.appendFileSync(${JSON.stringify(join(real, 'gh.log'))}, args.join(' ') + '\\n');`,
-      "if (args.includes('repos/acme/widgets/issues/21')) {",
-      "  process.stdout.write(JSON.stringify({ number: 21, title: 'Registry', state: 'open', pull_request: null }));",
-      "} else if (args.includes('repos/acme/widgets/issues/30')) {",
-      "  process.stdout.write(JSON.stringify({ number: 30, title: 'A PR', state: 'open', pull_request: { url: 'x' } }));",
-      '} else {',
-      "  process.stderr.write('gh: Not Found (HTTP 404)\\n');",
-      '  process.exit(1);',
-      '}',
-    ].join('\n');
-    await writeFile(join(bin, 'gh'), `${script}\n`);
-    await chmod(join(bin, 'gh'), 0o755);
-    vi.stubEnv('PATH', `${bin}${delimiter}${process.env['PATH'] ?? ''}`);
-  }
-  const repo = 'acme/widgets';
-
-  it('issueState reads an issue, and is null for a 404 or a pull request', async () => {
-    await fakeGh();
-    const state = (number: number) =>
-      inWorkflow(real, (ctx) => issueState(ctx, 'state', { repo, number }));
-    expect(await state(21)).toEqual({ number: 21, title: 'Registry', state: 'OPEN' });
-    expect(await state(99)).toBeNull();
-    expect(await state(30)).toBeNull();
-  });
-
-  it('issueState reads a host-qualified repository through --hostname', async () => {
-    await fakeGh();
-    expect(
-      await inWorkflow(real, (ctx) =>
-        issueState(ctx, 'state', { repo: 'ghe.example/acme/widgets', number: 21 }),
-      ),
-    ).toEqual({ number: 21, title: 'Registry', state: 'OPEN' });
-    expect((await readFile(join(real, 'gh.log'), 'utf8')).trim()).toBe(
-      'api --hostname ghe.example repos/acme/widgets/issues/21 --jq {number,title,state,pull_request}',
-    );
   });
 });

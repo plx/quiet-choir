@@ -101,20 +101,16 @@ export async function preparePr(
   const link = linkedIssue(pr, info.nameWithOwner);
   let issue: Issue | null = null;
   let issueDoc: GithubIssueWithComments | null = null;
-  // A number from a body keyword or a branch name may name a pull request, which issue.view rejects.
+  // A number from a body keyword or a branch name may name a pull request, or no issue of this
+  // repository at all; issue.view rejects both.
   const readIssue = async (n: number): Promise<GithubIssueWithComments | null> => {
-    const kind = await ctx.exec.json(
-      ctx.id('issue-kind', n),
-      [
-        'gh',
-        'api',
-        `repos/${info.nameWithOwner}/issues/${String(n)}`,
-        '--jq',
-        '{pullRequest: (.pull_request != null)}',
-      ],
-      { schema: z.object({ pullRequest: z.boolean() }), ...policy },
-    );
-    if (kind.pullRequest) return null;
+    const { kind } = await gh.issue.kind(ctx.id('issue-kind', n), { number: n }, policy);
+    if (kind !== 'issue') {
+      ctx.log(
+        `#${String(n)} is ${kind === 'missing' ? 'not in this repository' : 'a pull request'}`,
+      );
+      return null;
+    }
     return gh.issue.view(ctx.id('issue', n), { number: n, comments: true }, policy);
   };
   if (link !== null) {
@@ -168,6 +164,20 @@ export async function preparePr(
     key: pr.headRefOid,
   });
   return { info, pr, issue, also, parent, children, open, later, threads, alerts };
+}
+
+/** Whether GitHub's timeline shows the PR was ever retargeted, i.e. stacked on another branch. */
+export async function wasStacked(
+  ctx: WorkflowContext,
+  gh: GithubClient,
+  number: number,
+): Promise<boolean> {
+  const retargets = await gh.issue.timeline(
+    ctx.id('retargets', number),
+    { number, events: ['base_ref_changed', 'automatic_base_change_succeeded'] },
+    { ...policy, maxOutputBytes: 64 * 1024 * 1024 },
+  );
+  return retargets.length > 0;
 }
 
 /**
@@ -238,7 +248,7 @@ export function summary(prepared: Prepared, paths: Paths): PrSummary {
     title: pr.title,
     state: pr.state,
     isDraft: pr.isDraft,
-    isDependency: isDependency(pr.headRefName),
+    isDependency: isDependency(pr),
     baseRef: pr.baseRefName,
     headRef: pr.headRefName,
     headSha: pr.headRefOid,

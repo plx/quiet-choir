@@ -37,9 +37,10 @@ query($owner: String!, $name: String!, $number: Int!) {
                 nodes {
                   __typename
                   ... on CheckRun {
-                    name status conclusion detailsUrl checkSuite { workflowRun { databaseId } }
+                    name status conclusion startedAt detailsUrl
+                    checkSuite { workflowRun { databaseId event workflow { name } } }
                   }
-                  ... on StatusContext { context state targetUrl }
+                  ... on StatusContext { context state targetUrl createdAt }
                 }
               }
             }
@@ -161,7 +162,7 @@ export interface LandInput {
 export function landMerge(ctx: WorkflowContext, id: string, input: LandInput): Promise<Landed> {
   return ctx.step(id, {
     identity: 'version',
-    version: 'merge-down.land/2',
+    version: 'merge-down.land/3',
     input: { ...input },
     schema: Landed,
     retry: { maxAttempts: 3, on: ['process', 'timeout'] },

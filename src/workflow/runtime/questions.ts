@@ -22,6 +22,7 @@ import {
   type AnyPollSource,
   type PollObservation,
 } from './poll-command.js';
+import { pollClockKey, type InternalPollClock } from './poll-clock.js';
 import type { PollContext, WaitRecord, WaitSources, WorkflowClock } from './wait-model.js';
 
 /**
@@ -943,7 +944,7 @@ export class RunQuestions {
     waiter.signal.addEventListener('abort', forward, { once: true });
     const started = clockNow(this.#clock) + offset;
     const limitMs = poll.observeTimeoutMs ?? defaultObserveTimeoutMs;
-    const context: PollContext = {
+    const context: PollContext & InternalPollClock = {
       reportUsage: () => {
         throw new Error('Usage reporting is only available inside an active local step callback.');
       },
@@ -954,6 +955,7 @@ export class RunQuestions {
       // The run's observe dependency binds the real one to its process runners.
       exec: unavailableExec(id),
       previous,
+      ...(offset === 0 ? {} : { [pollClockKey]: offset }),
     };
     const observation = (async (): Promise<ObservedPoll> =>
       this.#deps.observe
