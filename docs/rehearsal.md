@@ -564,9 +564,24 @@ a Git working tree, or when Git cannot run, a placeholder of forty zeros stands 
 with a warning that the real run fails. A dry-run resume of an interrupted real attempt reuses its
 recorded base.
 
-Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside the checkout (after existing symlinks are resolved, as a real run resolves them) fail with the real configuration error, and a source checkout with uncommitted or untracked changes records the real warning in `worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and keeps the cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does; when that asks for another root, it records the real warning in `worktreeWarnings` too. Every merge without a recorded preparation, a no-op included, first makes the real merge's target checks: a `branch` target with an invalid name, one checked out in any worktree (the current checkout included; use `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with uncommitted changes to tracked files fail with the real run's error. The worktree listing waits only for other runs in the same process, not for the repository's lock file, so a `git worktree add` in another process can rarely make it fail. Like the real check, `git status` may run a configured clean filter, such as git-lfs, on a file whose timestamps changed.
+Before the run has a worktree ledger, the first effect with a `worktree`, `ctx.worktree` or merge
+makes the checks a real run makes when it creates one: Git older than 2.38 and a cache root inside
+the checkout (after existing symlinks are resolved, as a real run resolves them) fail with the real
+configuration error, and a source checkout with uncommitted or untracked changes records the real
+warning in `worktreeWarnings`. A dry-run resume of a run that already has a ledger skips them and
+keeps the cache root the ledger pinned, whatever `worktrees.root` now says, as the real resume does;
+when that asks for another root, it records the real warning in `worktreeWarnings` too. Every merge
+without a recorded preparation, a no-op included, first makes the real merge's target checks: a
+`branch` target with an invalid name, one checked out in any worktree (the current checkout
+included; use `target: 'checkout'` for it) or a symbolic ref, and a `checkout` target with
+uncommitted changes to tracked files fail with the real run's error. The worktree listing waits only
+for other runs in the same process, not for the repository's lock file, so a `git worktree add` in
+another process can rarely make it fail. Like the real check, `git status` may run a configured
+clean filter, such as git-lfs, on a file whose timestamps changed.
 
-A branch that depends on a captured change, such as `if (edit.worktree.commit)`, takes the unchanged path in rehearsal, so a workflow that publishes only what was captured stops before it publishes. To reach that path, rehearse with a fixture harness in a temporary repository.
+A branch that depends on a captured change, such as `if (edit.worktree.commit)`, takes the unchanged
+path in rehearsal, so a workflow that publishes only what was captured stops before it publishes. To
+reach that path, rehearse with a fixture harness in a temporary repository.
 
 ## Synthesis and report
 
