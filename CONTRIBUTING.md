@@ -332,11 +332,11 @@ The split depends only on the test files, their recorded durations and the shard
 shard job computes the same one and each test file runs in exactly one shard. A file without a
 recorded duration, such as a new one, counts as the median.
 
-One file runs on one worker, so no shard ends before its slowest file. The nine workers of three
-shards each had about 220 s of tests in December 2026. Split a file that takes longer than that, as
-`test/workflow-package-commands.test.ts` was split from `test/workflow-package-cli.test.ts`.
+One file runs on one worker, so no shard ends before its slowest file. In December 2026 the nine
+workers of three shards each had about 240 s of tests, and the slowest file took 237 s.
 `test/duration-sequencer.test.ts` fails when the recorded durations put the slowest shard 15% above
-the mean.
+the mean. If one file is the cause, split it, as `test/workflow-package-commands.test.ts` was split
+from `test/workflow-package-cli.test.ts`.
 
 Refresh the durations when the shard jobs drift apart, or after adding a slow file:
 
