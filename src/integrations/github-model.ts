@@ -1515,6 +1515,14 @@ export function mapReviewThreads(raw: RawReviewThreadsResponse): GithubReviewThr
   );
 }
 
+/** Unresolved threads whose last comment is not the viewer's: nobody has answered them. @internal */
+export function untriagedThreads(
+  threads: readonly GithubReviewThread[],
+  viewer: string,
+): GithubReviewThread[] {
+  return threads.filter((thread) => !thread.isResolved && thread.lastAuthor !== viewer);
+}
+
 function mapIssueFields(issue: RawIssue): GithubIssue {
   return {
     number: issue.number,

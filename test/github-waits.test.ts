@@ -39,7 +39,6 @@ import {
   decidePr,
   headDecision,
   parseSummaryRows,
-  untriagedThreads,
   waitPrValueSchema,
   type WaitPrPoll,
 } from '../src/integrations/github-wait-model.js';
@@ -54,6 +53,7 @@ import {
   prHeadRead,
   prStateRead,
   summarizeChecks,
+  untriagedThreads,
 } from '../src/integrations/github-model.js';
 import { parseHarnessFixtures } from '../src/harnesses/fixture.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
@@ -1066,7 +1066,7 @@ describe('aggregation, threads, heads and classification', () => {
           thread('d', false, null),
         ],
         'viewer-login',
-      ),
+      ).map(({ id }) => id),
     ).toEqual(['a', 'd']);
   });
 

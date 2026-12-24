@@ -15,13 +15,17 @@ import { helperRefinements } from '../workflow/runtime/helper-refinements.js';
 import type { ExecOptions, JsonValue, StepContext, WorkflowContext, z } from '../index.js';
 import {
   choice,
+  codeScanningRead,
   fullSha,
+  issueCommentsRestRead,
   positiveInteger,
+  prHeadRead,
   repoInfoRead,
+  reviewThreadsRead,
   text,
+  type GithubReadSpec,
   type GithubRepo,
 } from './github-model.js';
-import { issueCommentsRestRead } from './github-model.js';
 import {
   addSubIssueResponseSchema,
   ADD_SUB_ISSUE_MUTATION,
@@ -31,7 +35,9 @@ import {
   alertReadArgv,
   alertResponseSchema,
   alertSettled,
+  alertsRefusal,
   checkBodyLength,
+  checksRefusal,
   commentPostResponseSchema,
   commentResultSchema,
   createDecision,
@@ -40,6 +46,7 @@ import {
   findMarked,
   githubKeyMarker,
   graphqlWrite,
+  guardedPrMergeResultSchema,
   issueCreateResultSchema,
   isMissing,
   issueEdit,
@@ -111,6 +118,7 @@ import {
   threadReadArgv,
   threadReadResponseSchema,
   threadReplyResultSchema,
+  threadsRefusal,
   truncateDismissComment,
   uniqueLabels,
   uniqueRuns,
@@ -124,6 +132,8 @@ import {
   type GithubIssueCloseReason,
   type GithubIssueCreateOptions,
   type GithubErrorBody,
+  type GithubGuardedPrMergeOptions,
+  type GithubGuardedPrMergeResult,
   type GithubIssueCreateResult,
   type GithubIssueEditOptions,
   type GithubIssueEditResult,
@@ -149,6 +159,7 @@ import {
   type GithubThreadReplyOptions,
   type GithubThreadReplyResult,
   type GithubWriteRequest,
+  type GuardedMerge,
   type MergeFailure,
   type PullResponse,
 } from './github-write-model.js';
@@ -262,11 +273,18 @@ export interface GithubWriteOps {
       args: GithubPrCloseOptions,
       policy?: GithubWriteSettings,
     ) => Promise<GithubPrCloseResult>;
-    readonly merge: (
-      id: string,
-      args: GithubPrMergeOptions,
-      policy?: GithubWriteSettings,
-    ) => Promise<GithubPrMergeResult>;
+    readonly merge: {
+      (
+        id: string,
+        args: GithubGuardedPrMergeOptions,
+        policy?: GithubWriteSettings,
+      ): Promise<GithubGuardedPrMergeResult>;
+      (
+        id: string,
+        args: GithubPrMergeOptions,
+        policy?: GithubWriteSettings,
+      ): Promise<GithubPrMergeResult>;
+    };
   };
   /** See `GithubChecksWrites`. */
   readonly checks: {
@@ -278,7 +296,7 @@ export interface GithubWriteOps {
   };
 }
 
-/** Bounds of a confirmation: merge-down's land loop, 20 reads 3 seconds apart. @internal */
+/** Bounds of a confirmation: 20 reads 3 seconds apart by default. @internal */
 export interface ConfirmBounds {
   /** Reads, the first at once. */
   readonly attempts: number;
@@ -409,6 +427,43 @@ function runAttempts(
   return { record, map };
 }
 
+/** The guards of a merge as they enter its recorded input; null or false for one not asked for. */
+interface MergeGuards extends Readonly<Record<string, JsonValue>> {
+  readonly checks: { readonly required: string[] } | null;
+  readonly threads: boolean;
+  readonly alerts: boolean;
+}
+
+/** Validate the `guards` option of `pr.merge`: null without it, otherwise at least one guard. */
+function mergeGuards(value: unknown): MergeGuards | null {
+  if (value === undefined) return null;
+  const label = 'github pr.merge guards';
+  if (value === null || typeof value !== 'object') throw new Error(`${label} must be an object.`);
+  const given = value as Readonly<Record<string, unknown>>;
+  const flag = (name: string): boolean => {
+    const wanted = given[name];
+    if (wanted !== undefined && typeof wanted !== 'boolean')
+      throw new Error(`${label}.${name} must be a boolean.`);
+    return wanted === true;
+  };
+  const checks = given['checks'];
+  let required: string[] | null;
+  if (typeof checks === 'object' && checks !== null) {
+    const names: unknown = Reflect.get(checks, 'required');
+    if (!Array.isArray(names))
+      throw new Error(`${label}.checks.required must be an array of check names.`);
+    required = names.map((name) => text(name, `${label}.checks.required name`));
+  } else required = flag('checks') ? [] : null;
+  const guards = {
+    checks: required === null ? null : { required },
+    threads: flag('threads'),
+    alerts: flag('alerts'),
+  };
+  if (guards.checks === null && !guards.threads && !guards.alerts)
+    throw new Error(`${label} needs at least one of checks, threads and alerts.`);
+  return guards;
+}
+
 function optionalText(value: unknown, label: string): string | null {
   return value === undefined ? null : text(value, label);
 }
@@ -462,6 +517,8 @@ export function githubWrites(
     readonly key: string;
     /** Run a read. */
     read<R>(argv: [string, ...string[]], schema: z.ZodType<R>): Promise<R>;
+    /** Run one of the client's own reads. */
+    get<R, T>(spec: GithubReadSpec<R, T>): Promise<T>;
     /** Run a write with its body on stdin. */
     write<R>(request: GithubWriteRequest, schema: z.ZodType<R>): Promise<R>;
     /** Run a write without a body whose stdout is JSON, accepting `okExitCodes`. */
@@ -481,15 +538,25 @@ export function githubWrites(
       ...(settings.timeoutMs === undefined ? {} : { timeoutMs: settings.timeoutMs }),
       ...(settings.maxOutputBytes === undefined ? {} : { maxOutputBytes: settings.maxOutputBytes }),
     };
+    async function read<R>(
+      argv: [string, ...string[]],
+      schema: z.ZodType<R>,
+      okExitCodes: readonly number[] = [0],
+    ): Promise<R> {
+      try {
+        return await context.exec.json(argv, {
+          schema: helperRefinements(schema),
+          okExitCodes,
+          ...limits,
+        });
+      } catch (error) {
+        return helpers.rethrow(error, id);
+      }
+    }
     return {
       key: context.idempotencyKey,
-      async read(argv, schema) {
-        try {
-          return await context.exec.json(argv, { schema: helperRefinements(schema), ...limits });
-        } catch (error) {
-          return helpers.rethrow(error, id);
-        }
-      },
+      read: (argv, schema) => read(argv, schema),
+      get: async (spec) => spec.map(await read(spec.argv, spec.schema, spec.okExitCodes)),
       write: (request, schema) =>
         context.exec.json(request.argv, {
           schema: helperRefinements(schema),
@@ -517,14 +584,40 @@ export function githubWrites(
     body: string,
   ): Promise<GithubCommentResult> {
     const marked = withMarker(body, gh.key);
-    const spec = issueCommentsRestRead(repo, number);
-    const existing = findMarked(spec.map(await gh.read(spec.argv, spec.schema)), gh.key);
+    const existing = findMarked(await gh.get(issueCommentsRestRead(repo, number)), gh.key);
     if (existing !== undefined) return { id: existing.id, url: existing.url, created: false };
     const posted = await gh.write(
       restWrite(repo, 'POST', `issues/${String(number)}/comments`, { body: marked }),
       commentPostResponseSchema,
     );
     return { id: posted.id, url: posted.html_url, created: true };
+  }
+
+  /**
+   * The first guard of a merge that refuses it, from this attempt's own reads, or null when all
+   * pass. The viewer is read only when an unresolved thread needs it.
+   */
+  async function refusedGuard(
+    gh: Gh,
+    merge: GuardedMerge,
+    { checks, threads, alerts }: MergeGuards,
+  ): Promise<GithubGuardedPrMergeResult | null> {
+    if (checks !== null) {
+      const head = await gh.get(prHeadRead(repo, merge.number));
+      const refused = checksRefusal(merge, head, checks.required);
+      if (refused !== null) return refused;
+    }
+    if (threads) {
+      const read = await gh.get(reviewThreadsRead(repo, merge.number));
+      if (read.some((thread) => !thread.isResolved)) {
+        const { viewer } = await gh.get(repoInfoRead(repo));
+        const refused = threadsRefusal(merge, read, viewer);
+        if (refused !== null) return refused;
+      }
+    }
+    if (!alerts) return null;
+    const ref = `refs/pull/${String(merge.number)}/merge`;
+    return alertsRefusal(merge, await gh.get(codeScanningRead(repo, { ref })));
   }
 
   /** File an issue, or find the one filed before, and link it to its parent. */
@@ -561,8 +654,7 @@ export function githubWrites(
             : (await gh.read(parentIdReadArgv(repo, parent), parentIdResponseSchema)).data
                 .repository.wanted;
         const marked = withMarker(body, gh.key, issueKey);
-        const info = repoInfoRead(repo);
-        const viewer = info.map(await gh.read(info.argv, info.schema)).viewer;
+        const { viewer } = await gh.get(repoInfoRead(repo));
         // The REST list, not search: search's index lags, and would miss exactly the issue a
         // crashed attempt has just created. Newest first, so that issue is on the first page.
         let found: { number: number; html_url: string; node_id: string } | undefined;
@@ -1037,7 +1129,7 @@ export function githubWrites(
         );
       },
 
-      merge: (id, args, policy) => {
+      merge: ((id: string, args: unknown, policy: unknown) => {
         const given = options(args, 'pr.merge');
         const settings = helpers.policy(policy);
         const number = positiveInteger(given['number'], 'github pr.merge number');
@@ -1045,11 +1137,19 @@ export function githubWrites(
         const method = choice(given['method'] ?? 'squash', mergeMethods, 'github pr.merge method');
         const base =
           given['base'] === undefined ? null : branch(given['base'], 'github pr.merge base');
-        return step(
+        const guards = mergeGuards(given['guards']);
+        return step<GithubGuardedPrMergeResult>(
           'pr.merge',
           id,
-          { number, sha, method, ...(base === null ? {} : { base }) },
-          prMergeResultSchema,
+          // A merge without guards keeps the input and schema, and so the identity, it had before.
+          {
+            number,
+            sha,
+            method,
+            ...(base === null ? {} : { base }),
+            ...(guards === null ? {} : { guards }),
+          },
+          guards === null ? prMergeResultSchema : guardedPrMergeResultSchema,
           settings,
           async (gh) => {
             const read = () => gh.read(pullReadArgv(repo, number), pullResponseSchema);
@@ -1078,6 +1178,9 @@ export function githubWrites(
             // retargeted after an earlier attempt failed.
             const precheck = mergePrecheck(before, sha, base);
             if (precheck !== 'put') return settled(before, precheck, null);
+            const refused =
+              guards === null ? null : await refusedGuard(gh, { number, sha }, guards);
+            if (refused !== null) return refused;
             // gh exits 1 on an HTTP error and prints GitHub's error body.
             const response = await gh.json(
               mergeArgv(repo, number, method, sha),
@@ -1161,8 +1264,8 @@ export function githubWrites(
               };
             }
             if ('merged' in response) {
-              // Merged now: wait until the pull request says so, as merge-down's land does, so a
-              // following read never sees it open.
+              // Merged now: wait until the pull request says so, so a following read never sees it
+              // open.
               const seen = await confirm(read, (pull) => pull.merged, gh.bounds);
               if (!seen.done)
                 throw new Error(
@@ -1179,7 +1282,7 @@ export function githubWrites(
             return settled(after, failure, failure === 'merged' ? null : response.message);
           },
         );
-      },
+      }) as GithubWriteOps['pr']['merge'],
     },
 
     checks: {

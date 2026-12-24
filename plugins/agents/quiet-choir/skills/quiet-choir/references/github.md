@@ -549,7 +549,7 @@ checks, so the rehearsal suspends.
 | `pr.create(id, { head, base, title, body, draft? })`        | `{ number, url, nodeId, state, created }`                                                                  |
 | `pr.edit(id, { number, expectHead, title?, body?, base? })` | `{ number, edited, reason, head, changed }`                                                                |
 | `pr.close(id, { number, comment? })`                        | `{ number, state, acted, comment }`                                                                        |
-| `pr.merge(id, { number, sha, method?, base? })`             | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
+| `pr.merge(id, { number, sha, method?, base?, guards? })`    | `{ merged: true, number, mergeCommit, head, acted }` or `{ merged: false, number, reason, head, message }` |
 | `checks.rerunFailed(id, { sha, attempt?, attempts? })`      | `{ rerun, skipped, confirmed }`                                                                            |
 
 Each write is exactly one `ctx.step` under your ID, so it leaves one step record, and a completed
@@ -694,10 +694,11 @@ your own through `ctx.exec` or a step of your own is, unless it reconciles.
   Not covered: the head is not checked, so commits pushed since you looked do not stop the close.
 - `pr.merge`: atomic; the `PUT` carries `sha` and GitHub merges only while the head is that SHA;
   also reconciled by its read. A stacked pull request is merged only as the lowest open one of its
-  stack, pinned the same way. Not covered: readiness (base branch, review threads, alerts, checks)
-  is the caller's, since GitHub enforces only branch protection; a merge at `sha` by someone else
-  also returns `merged: true` (with `acted: false`); a change to the stack between its read and the
-  asynchronous request.
+  stack, pinned the same way. Not covered: readiness that no `base` or `guards` names is the
+  caller's, since GitHub enforces only branch protection; the guards are read just before the `PUT`,
+  not with it, so a thread or a check that changes in between is not seen; a merge at `sha` by
+  someone else also returns `merged: true` (with `acted: false`); a change to the stack between its
+  read and the asynchronous request.
 - `checks.rerunFailed`: check-then-act on the attempt baseline (see
   [rerunning failed runs](#rerunning-failed-runs)). Not covered: a rerun of the same run started by
   someone else between the list and the `POST`; GitHub refuses to rerun a running workflow with an
@@ -770,9 +771,9 @@ merged one returns `acted: false` and its `state` with no write.
 
 ### Merging
 
-`pr.merge(id, { number, sha, method?, base? })` merges at exactly the full head SHA `sha`, with
-`method` `squash` (default), `merge` or `rebase`. `base`, when given, is the base branch the merge
-expects. It reads the pull request first:
+`pr.merge(id, { number, sha, method?, base?, guards? })` merges at exactly the full head SHA `sha`,
+with `method` `squash` (default), `merge` or `rebase`. `base`, when given, is the base branch the
+merge expects. It reads the pull request first:
 
 | Read or response                                      | Result                                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------- |
@@ -821,9 +822,28 @@ closed, moved or retargeted. Any other answer (an HTTP error, an unknown status)
 read, as does a request still pending after the polls, so the step's retry asks again; a 409 that
 names a pending request polls that request.
 
-Readiness is the caller's policy: check the base branch with `pr.view`, and the review threads, open
-alerts and checks with [`waitChecks` and `waitReview`](#waits) (or `pr.reviewThreads` and
-`codeScanning.alerts`) on the same `sha` before merging; see the [land example](#land-example).
+`guards` names what else must hold right before the merge. Every attempt reads it again, so a retry
+or a resume never merges on what an earlier attempt read:
+
+| Guard                                      | Refuses with                                                                                                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks: true` or `{ required: ['NAME'] }` | `reason: 'checks'`, a `state` and the names in `checks`: `failure` or `pending` checks of `sha`, `missing` required ones, or `stale` when GitHub still reports the checks of another commit |
+| `threads: true`                            | `reason: 'threads'` and the `threads` that are unresolved and whose last comment is not the authenticated viewer's                                                                          |
+| `alerts: true`                             | `reason: 'alerts'` and the open code-scanning `alerts` on `refs/pull/N/merge`                                                                                                               |
+
+The guards are read in that order after the pull request, and the first one that does not hold ends
+the step with `merged: false`, without a merge; its `message` says what it found in one line. A pull
+request already merged at `sha` returns before them. Checks count by the rules of
+[`summarizeChecks`](#reads). A commit without checks passes unless a name is required, and so does a
+repository without code scanning. A guard does not wait: a pending check refuses, and an analysis
+that has not run yet has no alerts, so wait with [`waitChecks` and `waitReview`](#waits) first. A
+read that fails fails the attempt, so pass a `retry`. A refusal is a result like any other: to try
+again later, merge under a new ID. An asynchronous merge that an earlier attempt requested is not
+withdrawn when a guard refuses the next attempt.
+
+Any other readiness is the caller's policy. Without `guards`, so are the review threads, the open
+alerts and the checks: read them on the same `sha` before merging. See the
+[land example](#land-example).
 
 ### Rerunning failed runs
 
@@ -975,8 +995,9 @@ export default defineWorkflow({
 ## Land example
 
 When the gate says `land` or `fix-ci`, this step merges at the gated head or reruns the failed runs,
-once per round. The gate already checked CI, the reviewers, untriaged threads and open alerts on
-`sha`; `base` is the branch it must still target, which every attempt of the merge checks again.
+once per round. The gate already waited for CI and the reviewers on `sha`. Every attempt of the
+merge checks again that the pull request still targets `base`, that no check is red, and that no
+thread or alert has come in since.
 
 ```ts
 import { defineWorkflow, z } from 'quiet-choir';
@@ -1007,7 +1028,12 @@ export default defineWorkflow({
       );
       return rerun.rerun.length ? 'rerun' : 'blocked';
     }
-    const merge = await gh.pr.merge(ctx.id('merge', sha), { number: pr, sha, base }, policy);
+    const guards = { checks: true, threads: true, alerts: true };
+    const merge = await gh.pr.merge(
+      ctx.id('merge', sha),
+      { number: pr, sha, base, guards },
+      policy,
+    );
     if (merge.merged) return 'landed';
     return merge.reason === 'head-moved' ? 'restart' : 'blocked';
   },

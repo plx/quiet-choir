@@ -1098,6 +1098,18 @@ describe('quiet-choir/github write identity', () => {
     'pr.close': (gh, policy) => gh.pr.close('write', { number: 9, comment: 'golden' }, policy),
     'pr.merge': (gh, policy) =>
       gh.pr.merge('write', { number: 9, sha: 'a'.repeat(40), method: 'rebase' }, policy),
+    // The guards enter the input, and the result schema has their refusals; the version stays /2,
+    // because the merge without guards above keeps its digest.
+    'pr.merge guarded': (gh, policy) =>
+      gh.pr.merge(
+        'write',
+        {
+          number: 9,
+          sha: 'a'.repeat(40),
+          guards: { checks: { required: ['test'] }, threads: true },
+        },
+        policy,
+      ),
     'checks.rerunFailed': (gh, policy) =>
       gh.checks.rerunFailed(
         'write',
@@ -1129,6 +1141,8 @@ describe('quiet-choir/github write identity', () => {
     'issue.create keyed': '0d98f9c352f5c2841e42b3bac968645ff486ae82fb1ebe9f61d713243a8c1dd2',
     // Recaptured on #589 (github.pr.merge/2: the base-changed refusal).
     'pr.merge': '8fb130b7dba3f9b79f64e78e4d7cf6b0e1489f341d1f0460ffcefa0c47417075',
+    // Captured on #679.
+    'pr.merge guarded': 'caae7b5efe52d6332531e3eda7022157cdefee14dff6e8cc385d1c558a829b98',
     // Recaptured on #356 (github.checks.rerunFailed/2).
     'checks.rerunFailed': 'dd4d4c5fa9ff65da339c3165d55c730a090b7cff22b5d0fb48d375efd08458f3',
   };
@@ -1136,9 +1150,7 @@ describe('quiet-choir/github write identity', () => {
   const opOf = (name: string): string => name.split(' ')[0] ?? name;
   // Every op is at /1 except those a later change bumped.
   const versionOf = (name: string): string =>
-    name === 'checks.rerunFailed' || name === 'pr.merge'
-      ? `github.${name}/2`
-      : `github.${opOf(name)}/1`;
+    `github.${opOf(name)}/${['checks.rerunFailed', 'pr.merge'].includes(opOf(name)) ? '2' : '1'}`;
 
   async function identityOfWrite(
     runId: string,

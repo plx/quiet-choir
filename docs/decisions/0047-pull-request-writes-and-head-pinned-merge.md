@@ -1,7 +1,7 @@
 # 0047: Pull request writes and a head-pinned merge
 
-- Status: accepted; amended by #747 (stacked pull requests) and #668 (`pr.close`), see the
-  amendments below
+- Status: accepted; amended by #747 (stacked pull requests), #668 (`pr.close`) and #679 (landing
+  guards), see the amendments below
 - Issue: #162 (slice C2 of #21)
 - Builds on: [0044](0044-gh-backed-github-reads.md) (GitHub reads),
   [0045](0045-head-pinned-github-waits.md) (head pinning, versioned helper identity) and
@@ -56,7 +56,8 @@ input, `meta` `{ integration: 'github', op }`, and every gh command through `Ste
   reasons gain `closed`, because a caller loop needs it as data. `not-mergeable` is claimed only on
   GitHub's 405, so a 403, 404, 422 or a body without `status` (older GitHub Enterprise Server) costs
   an attempt rather than a wrong verdict. Readiness (base branch, threads, alerts) stays with the
-  caller, who has the 0044 reads and 0045 waits; the op never enables auto-merge or a merge queue.
+  caller, who has the 0044 reads and 0045 waits (amended by #679: the caller can hand parts of it to
+  the step as `guards`); the op never enables auto-merge or a merge queue.
 - **Confirmation loop.** After a successful `PUT` the step reads the pull request until it reports
   merged, at most 20 reads 3 seconds apart, as `land` does; exhausting it throws, and the retry's
   first read reconciles. The loop is an internal helper with an injected sleep, so its lag and
@@ -130,8 +131,7 @@ above. The synchronous endpoint stays the default.
 - **No version bump.** `github.pr.merge/2` stays: every path that changed used to throw, so no
   completed step's result means anything new.
 
-`merge-down`'s land step has the same fallback in its own versioned step. It needs no stack read:
-its base guard already requires the default branch.
+`merge-down`'s land step had the same fallback in its own versioned step until #679.
 
 ## Amendment: closing a pull request (#668)
 
@@ -140,3 +140,38 @@ check-then-act on its state, with an optional comment that is reconciled and pos
 or merged one returns `acted: false` with its state. The state comes from the answer to the `PATCH`,
 so a pull request merged after the read is reported as `merged`. It takes no `expectHead`: closing
 publishes nothing, and a closed pull request can be reopened.
+
+## Amendment: landing guards on the merge (#679, 2026-12)
+
+The decision above left the review threads, the open alerts and the checks to the caller. A caller
+can only read them in an earlier step, and that step's result is saved. When the merge then fails, a
+retry or a resume merges on the old reads. `merge-down` therefore had its own copy of the whole
+merge, with the guards inside, and the fix for stacked pull requests (#747) had to be written twice.
+
+`pr.merge` now takes optional `guards`: `checks` (`true`, or the names that must be there),
+`threads` and `alerts`. Every attempt that would send the `PUT` first reads what they name, with the
+client's own reads of 0044 and 0045, inside the same step. `merge-down` uses them and has no copy.
+
+- **Three guards, each optional.** They are the ones that `merge-down` had. What makes a pull
+  request ready is still the caller's policy, and approvals, labels and drafts are not guards. There
+  is no guard for the base, since `base` is one already.
+- **A refusal is data.** It is `merged: false` with the guard's name as `reason`, what it found and
+  a one-line `message`. The first guard that does not hold ends the step. A read that fails throws,
+  so a guard that could not be read never lets a merge through.
+- **After the first read.** A pull request merged at `sha` is a success whatever the guards would
+  say, or a retry could report a merge it made itself as refused. Closed, moved and retargeted pull
+  requests keep their own reasons.
+- **The rules are the ones the waits use.** Checks count as in `summarizeChecks`, and a commit
+  without checks passes unless a name is required. The checks of another commit than `sha` refuse as
+  `stale`. A thread is answered when its last comment is the authenticated viewer's, as in
+  `waitReview`. A repository without code scanning has no alerts. A guard never waits; the waits of
+  0045 do that before the merge.
+- **Not atomic.** GitHub checks `sha` with the `PUT`, but not the guards, which are read a moment
+  before it. A guard that refuses also does not withdraw an asynchronous merge that an earlier
+  attempt requested.
+- **No version bump.** A merge without `guards` keeps its input, result schema and behaviour, so it
+  keeps its identity. With them, the guards enter the input and the result schema has their
+  refusals.
+
+A separate `pr.land` op was the alternative. It would keep `pr.merge` smaller, but the two merges
+would have to be kept in step.

@@ -9,7 +9,7 @@
     "status": "blocked",
     "blocked": {
       "stage": "land",
-      "reason": "required checks missing at landing: test (22)"
+      "reason": "required checks missing: test (22)"
     },
     "mergeCommit": null
   }

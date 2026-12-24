@@ -132,22 +132,21 @@ a failed step attempt (`<agent step>-owner`) in the run record. Restart a blocke
 
 Every mechanical step is a durable effect that costs no model call. There is no Clerk or Copyist and
 no verified relay: no nonces, FNV hashes or saved `last/` outputs. GitHub reads, waits and writes go
-through `quiet-choir/github`, except the merge; git, the check suite and the merge run as versioned
-`ctx.step` callbacks (`lib/git.ts`, `lib/checks.ts`, `lib/land.ts`) that read before they write, so
-a step retried after a crash finds the state the last attempt left (a push that already happened is
-skipped, fork points are never overwritten, leftovers of a crashed rebase are reset, a PR already
-merged at the gated head is reported merged). Agents never write to GitHub.
+through `quiet-choir/github`; git and the check suite run as versioned `ctx.step` callbacks
+(`lib/git.ts`, `lib/checks.ts`) that read before they write, so a step retried after a crash finds
+the state the last attempt left (a push that already happened is skipped, fork points are never
+overwritten, leftovers of a crashed rebase are reset). Agents never write to GitHub.
 
-The land guards and the merge are one step, `land/merge` (`merge-down.land/3`), rather than
-checkpointed reads followed by `pr.merge`: a resume reuses completed reads, so a merge attempt that
-failed after them would otherwise be retried on stale guards. Every attempt of the step, a retry's
-(up to three on a process failure or timeout) or a resumed run's, reads the PR's state, head and
-base, its CI rollup (which must be the gated head's; pending or failed checks, or a missing required
-check, block), the unresolved threads whose last comment is not the viewer's and the open
-code-scanning alerts, and only then issues the REST merge (`PUT pulls/N/merge` with `sha` set to the
-gated head, or `PUT pulls/N/merge-async` with the same `sha` when GitHub refuses the first for a
-stacked PR; never auto-merge or a merge queue). A guard that fails, or a merge GitHub refuses, is
-`blocked` at `land`.
+The land guards and the merge are one step, `land/merge`: [`pr.merge`](../../docs/github.md#merging)
+with `base` and `guards`. A resume reuses completed reads, so guards read in steps of their own
+would be stale when a failed merge is retried. Every attempt, a retry's (up to three) or a resumed
+run's, reads the PR's state, head and base, its CI rollup (which must be the gated head's; pending
+or failed checks, or a missing required check, block), the unresolved threads whose last comment is
+not the viewer's and the open code-scanning alerts, and only then merges the gated head (never
+auto-merge or a merge queue). A PR already merged at that head is reported merged. A guard that
+fails, or a merge GitHub refuses, is `blocked` at `land`. Any other answer (a 403, a 502) fails the
+run, and a resume tries again. A PR that someone merged at another head fails the run too, and there
+is nothing left to resume.
 
 The check suite runs inside the workflow (input `checkCommand`, default `npm run check`, with
 `npm ci` when package.json or the lockfile changed) as one step with a 45-minute deadline. Its
