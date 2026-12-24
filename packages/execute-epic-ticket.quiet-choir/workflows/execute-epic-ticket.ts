@@ -263,6 +263,7 @@ export default defineWorkflow({
     let target: Target | null = null;
     let worked: Candidate = first;
     let planFile: string | null = null;
+    let landingPlan: Pick<PlanBody, 'approach' | 'outOfScope'> | null = null;
     for (const c of list) {
       const n = c.number;
       const id = (...parts: (string | number)[]): string => ctx.id('ticket', n, ...parts);
@@ -578,6 +579,7 @@ export default defineWorkflow({
       const [firstId, ...otherIds] = ids;
       if (firstId === undefined) return blocked('plan', 'the plan lists no acceptance criteria');
       planFile = join(dir, 'plan.json');
+      landingPlan = plan;
       await ctx.writeFile(id('state', 'plan.json'), planFile, JSON.stringify(plan, null, 2), {
         allowOutsideCwd: true,
       });
@@ -970,7 +972,7 @@ export default defineWorkflow({
           standingNotes: A.standingNotes,
           ticket: T.number,
           epic: E,
-          planFile,
+          plan: landingPlan,
           verifyOnPr: record.verifyOnPr ?? [],
           deviations: record.deviations ?? [],
         }),

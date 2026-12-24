@@ -22,6 +22,9 @@
   an interrupted removal, and names the process and the tombstone. Prune lists such a run as
   `locked`. If the process no longer works on the run, delete the tombstone directory and retry.
   `workflow inspect` shows the lock in a `Lock moved aside` line and in `ownership.displaced`.
+- Quote the plan's approach and scope in what execute-epic-ticket tells its landing child (#691).
+  The note named the path of `plan.json`, which merge-down's agents cannot read. They now get the
+  text as background, not as a decision.
 - Let the editing agents of the merge-down and execute-epic-ticket packages delete a scratch file
   they left in the worktree (#690). Such a file fails the next check as `dirty worktree`, and the
   prompts named no command that could remove it. `Mechanic` and `Surgeon` may now run

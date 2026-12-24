@@ -590,7 +590,7 @@ describe('landingNotes and ledgerLine', () => {
     standingNotes: ['Keep the API frozen.'],
     ticket: 9,
     epic: 7,
-    planFile: '/state/epic-7/issue-9/plan.json',
+    plan: null,
     verifyOnPr: [],
     deviations: [],
   };
@@ -600,19 +600,28 @@ describe('landingNotes and ledgerLine', () => {
     expect(plain).toHaveLength(2);
     expect(plain[0]).toBe('Keep the API frozen.');
     expect(plain[1]).toContain(
-      'This PR implements #9 of epic #7 and was written by the execute-epic-ticket workflow from the plan in /state/epic-7/issue-9/plan.json.',
+      'This PR implements #9 of epic #7 and was written by the execute-epic-ticket workflow. Judge it against',
     );
     const full = landingNotes({
       ...facts,
-      planFile: null,
       verifyOnPr: [{ id: 'a2', check: 'CI job\nunder 10 minutes' }],
       deviations: [{ id: 'a3', reason: 'Measured 900 lines.' }],
     });
     expect(full).toHaveLength(4);
-    expect(full[1]).not.toContain('from the plan');
     expect(full[2]).toContain('[a2] CI job under 10 minutes');
     expect(full[3]).toContain('[a3] Measured 900 lines.');
     for (const note of full) expect(note).not.toContain('\n');
+  });
+
+  it('quotes the plan as background, because the child cannot read its file (#691)', () => {
+    const plan = { approach: 'Add the widget,\nthen document it.', outOfScope: ['Themes (#10).'] };
+    const notes = landingNotes({ ...facts, plan });
+    expect(notes).toHaveLength(3);
+    expect(notes[2]).toBe(
+      'Background, not a decision: the plan\'s approach was "Add the widget, then document it.", and it left out "Themes (#10).". An unmet acceptance criterion stays unmet whatever the plan says.',
+    );
+    const [, , whole] = landingNotes({ ...facts, plan: { ...plan, outOfScope: [] } });
+    expect(whole).not.toContain('left out');
   });
 
   it('writes one JSON line per landing', () => {

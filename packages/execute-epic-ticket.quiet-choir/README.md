@@ -146,6 +146,11 @@ only the head the suite passed at, from a clean tree on the ticket branch. Every
 filed or confirmed open before the PR opens, and an obsolete ticket closes only with the skeptic's
 agreement.
 
+The landing child is told, as standing notes, what this run knows about the PR: its ticket and epic,
+the plan's approach and out-of-scope list (quoted as background, because the child's agents cannot
+read this run's state directory), the criteria that only the PR could show, and the deviations the
+implementer reported. A ticket that was already in flight has no plan to quote.
+
 ## Input
 
 | Field               | Default                                 | Meaning                                                                                                                                                                                     |
@@ -265,21 +270,21 @@ and rehearses the cases in
 [`packages/rehearsals/execute-epic-ticket/`](../rehearsals/execute-epic-ticket) with
 `execute --dry-run --harness fixture:<case>.fixtures.json`: `ready-landed` (plan, implement with a
 verify-on-pr criterion and a follow-up, publish, then the merge-down child landing from merge-down's
-clean-land rules under `land/`, and the report), `obsolete-closed` (the skeptic agrees; close and
-tick), `needs-decision` (comment, ensure and add the label), `split` (two slices filed, the second
-depending on the first, the checklist insert and the split marker), `epic-done`, `stalled`,
-`task-list` (an epic with no sub-issues: its checklist's issues are read, and one is closed and one
-held), `mixed-epic` (a ticket of another epic that only the checklist names is picked, beside a
-deleted one and a pull request), `unreadable-outside` (a dependency that 404s counts as open, and an
-unrelated ready ticket is still picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR
-named by the prefix puts its ticket in flight, and the given label and `needs-decision` hold theirs)
-and `toolchain` (`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer
-and the landing child's reviewer get its shell rules and guidance and no npm ones). Every agent call
-and command is answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For
-`ready-landed` and `toolchain` the script also requires the `land` frame of `merge-down-pr` to be
-completed in the dry-run report's `summary`, which has the shape of
-`workflow inspect --json --summary`. It runs in `npm run check` and in the Package rehearsals CI
-job.
+clean-land rules under `land/`, whose reviewer is told the plan's approach, and the report),
+`obsolete-closed` (the skeptic agrees; close and tick), `needs-decision` (comment, ensure and add
+the label), `split` (two slices filed, the second depending on the first, the checklist insert and
+the split marker), `epic-done`, `stalled`, `task-list` (an epic with no sub-issues: its checklist's
+issues are read, and one is closed and one held), `mixed-epic` (a ticket of another epic that only
+the checklist names is picked, beside a deleted one and a pull request), `unreadable-outside` (a
+dependency that 404s counts as open, and an unrelated ready ticket is still picked), `conventions`
+(with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its ticket in flight, and the
+given label and `needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a
+`toolchain` input: the planner, the implementer and the landing child's reviewer get its shell rules
+and guidance and no npm ones). Every agent call and command is answered by the fixtures
+(`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and `toolchain` the script
+also requires the `land` frame of `merge-down-pr` to be completed in the dry-run report's `summary`,
+which has the shape of `workflow inspect --json --summary`. It runs in `npm run check` and in the
+Package rehearsals CI job.
 
 ## Measurements
 

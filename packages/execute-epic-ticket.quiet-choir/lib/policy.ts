@@ -421,22 +421,28 @@ export interface LandingFacts {
   readonly standingNotes: readonly string[];
   readonly ticket: number;
   readonly epic: number;
-  readonly planFile: string | null;
+  /** What the ticket's plan said, or null for a ticket this run did not plan. */
+  readonly plan: { readonly approach: string; readonly outOfScope: readonly string[] } | null;
   readonly verifyOnPr: readonly { readonly id: string; readonly check: string }[];
   readonly deviations: readonly { readonly id: string; readonly reason: string }[];
 }
 
 /**
  * The merge-down child's standing notes: the run's own, then the native landing notes, each one
- * line: what the PR implements, the verify-on-pr checks and the deviations to judge (only when
- * there are any).
+ * line: what the PR implements, the plan's approach and scope, the verify-on-pr checks and the
+ * deviations to judge (each only when there are any). The plan is quoted, not named by its path: the
+ * child's agents cannot read this run's state directory.
  */
 export function landingNotes(facts: LandingFacts): string[] {
   const oneLine = (text: string): string => text.replace(/\s*\r?\n\s*/g, ' ').trim();
-  const plan = facts.planFile ? ` from the plan in ${facts.planFile}` : '';
   return [
     ...facts.standingNotes,
-    `This PR implements #${String(facts.ticket)} of epic #${String(facts.epic)} and was written by the execute-epic-ticket workflow${plan}. Judge it against the ticket's acceptance criteria; work the epic's other tickets own is out of scope (see the epic's checklist).`,
+    `This PR implements #${String(facts.ticket)} of epic #${String(facts.epic)} and was written by the execute-epic-ticket workflow. Judge it against the ticket's acceptance criteria; work the epic's other tickets own is out of scope (see the epic's checklist).`,
+    ...(facts.plan === null
+      ? []
+      : [
+          `Background, not a decision: the plan's approach was "${oneLine(facts.plan.approach)}"${facts.plan.outOfScope.length ? `, and it left out ${facts.plan.outOfScope.map((s) => `"${oneLine(s)}"`).join(', ')}` : ''}. An unmet acceptance criterion stays unmet whatever the plan says.`,
+        ]),
     ...(facts.verifyOnPr.length
       ? [
           `These acceptance criteria could only be checked once the PR existed; CI has run on it, so check each one now (e.g. \`gh run view\` timings, code-scanning alerts) and treat an unmet one as a fix: ${facts.verifyOnPr.map((c) => `[${c.id}] ${oneLine(c.check)}`).join(' ')}`,
