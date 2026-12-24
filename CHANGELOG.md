@@ -244,7 +244,6 @@
   before, the merge stopped at the first one and kept its paths only in the message. Messages and
   kinds are unchanged, except that a refused fast-forward reads `Git merge failed`, not
   `Git -c failed`. Run records are now schema revision 25; older records replay without the fields.
-  `Git -c failed`. Run records are now schema revision 23; older records replay without the fields.
 - Widen the tested Claude Code range to 2.1.283..2.1.357 (#437). `configuration doctor` and runs no
   longer warn inside it. The zero-cost contracts passed on Linux with 2.1.283, 2.1.290, 2.1.293,
   2.1.314, 2.1.335 and 2.1.357: `test:contract`, `test:contract -- --stream` and
