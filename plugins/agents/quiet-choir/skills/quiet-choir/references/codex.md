@@ -65,14 +65,14 @@ warning. Restricted mode skips `config.toml` and execpolicy rules, but Codex sti
 `$HOME/.agents/skills`, project `AGENTS.md` or `AGENTS.override.md` and `.agents/skills` from the
 Git root down to `cwd`, and `<cwd>/.codex/skills`, plus managed layers. Memories load only with
 `features.memories`. The run records these files as paths and digests, warns about user-level ones,
-and `workflow doctor` names them. Set `instructions: 'none'` to run a call without the `AGENTS`
-files and the skill listing: the child gets a private temporary `CODEX_HOME` holding only a copy of
-`auth.json` (a refreshed token is written back under a lock), `--config project_doc_max_bytes=0` and
-`--config skills.include_instructions=false`. A prompt that contains `$skill-name` still loads that
-skill from `$HOME/.agents/skills`, project `.agents/skills` or `<cwd>/.codex/skills`. It is rejected
-with `inherit`, enters identity only as `'none'`, and drops guidance users may expect; pass needed
-instructions in the prompt or explicit `config`. Custom providers need explicit `config` or an
-inherited role. Authentication still uses `CODEX_HOME`. See
+and `configuration doctor` names those. Set `instructions: 'none'` to run a call without the
+`AGENTS` files and the skill listing: the child gets a private temporary `CODEX_HOME` holding only a
+copy of `auth.json` (a refreshed token is written back under a lock),
+`--config project_doc_max_bytes=0` and `--config skills.include_instructions=false`. A prompt that
+contains `$skill-name` still loads that skill from `$HOME/.agents/skills`, project `.agents/skills`
+or `<cwd>/.codex/skills`. It is rejected with `inherit`, enters identity only as `'none'`, and drops
+guidance users may expect; pass needed instructions in the prompt or explicit `config`. Custom
+providers need explicit `config` or an inherited role. Authentication still uses `CODEX_HOME`. See
 [harness isolation](harness-isolation.md); the workflow's own TypeScript remains outside this
 boundary.
 

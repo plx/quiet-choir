@@ -592,6 +592,12 @@ of a merge (#796,
 merge step fills these fields. A merge's recorded result (`steps[].merge.result`) gains the optional
 `base` it started from (#768). Revision-24 records read, replay and resume unchanged, and nothing
 backfills the fields. A revision-24 build refuses to resume, fork or rewrite a revision-25 record.
+Revision 26 (#436) is nested-only: instruction sources in `harnesses` and `projectInstructions` gain
+the kinds `rule`, `command` and `memory`, which an inherit-mode Claude call can load
+([harness isolation](harness-isolation.md)). Revision-25 records read and resume unchanged. A
+revision-25 build cannot parse a record that holds a source of a new kind (its kind enum rejects
+it), so every read of that record is the `run.incompatible` upgrade refusal described below; it
+refuses to rewrite any other revision-26 record.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

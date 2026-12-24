@@ -77,7 +77,8 @@ export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O>
   }
   /**
    * Report the instruction files this call loads that depend on the call, spawning nothing: Codex
-   * project files for `request.cwd`, or the user CLAUDE.md for an inherit-mode Claude call.
+   * project files for `request.cwd`, or the user, project and added-directory files of an
+   * inherit-mode Claude call.
    */
   public projectInstructions(
     request: AgentRequest<O>,

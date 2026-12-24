@@ -620,6 +620,47 @@ it('reports the user CLAUDE.md for inherit-mode Claude only, honoring CLAUDE_CON
   ).toEqual(claudeMd(join(configured, 'CLAUDE.md'), `${text} configured`));
 });
 
+it('reports added-directory files for Claude by isolation mode and by the effective opt-in', async () => {
+  const optIn = 'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD';
+  const added = join(directory, 'added');
+  const cwd = join(directory, 'work');
+  await mkdir(join(added, '.claude', 'skills', 'one'), { recursive: true });
+  await mkdir(join(added, '.claude', 'rules'));
+  await mkdir(cwd);
+  await writeFile(join(added, 'CLAUDE.md'), 'added');
+  await writeFile(join(added, '.claude', 'rules', 'r.md'), 'rule');
+  await writeFile(join(added, '.claude', 'skills', 'one', 'SKILL.md'), 'skill');
+  vi.stubEnv('CLAUDE_CONFIG_DIR', undefined);
+  const report = async (options: Record<string, unknown>, harness = new CliHarness()) => {
+    const detected = await harness.projectInstructions(
+      { harness: 'claude', cwd, outputSchema: null, options: { prompt: 'x', ...options } },
+      testInvocation(),
+    );
+    return detected?.sources.map((source) => source.kind);
+  };
+  const addDirs = ['../added'];
+  const env = { set: { [optIn]: '1' } };
+  // Restricted calls report nothing, unless their own environment opts in and they add a directory.
+  expect(await report({ addDirs })).toBeUndefined();
+  expect(await report({ env })).toBeUndefined();
+  expect(await report({ addDirs, env: { set: { [optIn]: '0' } } })).toBeUndefined();
+  expect(await report({ addDirs, env })).toEqual(['claude-md', 'rule']);
+  // An exported value is scrubbed from the child, so it changes nothing unless scrubbing is off.
+  vi.stubEnv(optIn, '1');
+  expect(await report({ addDirs })).toBeUndefined();
+  expect(await report({ addDirs }, new CliHarness({ scrubEnv: false }))).toEqual([
+    'claude-md',
+    'rule',
+  ]);
+  vi.stubEnv(optIn, undefined);
+  expect(await report({ addDirs, isolation: 'inherit' })).toEqual(['skill']);
+  expect(await report({ addDirs, isolation: 'inherit', env })).toEqual([
+    'skill',
+    'claude-md',
+    'rule',
+  ]);
+});
+
 it('records the Claude user CLAUDE.md for an inherit call after a restricted call at the same cwd', async () => {
   const binary = join(directory, await fakeBinary());
   const config = join(directory, 'claude-config');

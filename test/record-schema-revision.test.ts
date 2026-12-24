@@ -117,6 +117,8 @@ const revisionDigests: Readonly<Record<string, string>> = {
   '24': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
   // Revision 25 (#796, #768) changed only the nested settled failure and merge result, so it repeats 24.
   '25': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
+  // Revision 26 (#436) changed only the nested instruction source kinds, so it repeats 25.
+  '26': '76e465c736a943b3ea1b9383259e31640509d566ce15046a1a9387fdd579846c',
 };
 // digest(readRun(...)) of the installed pre-revision fixture, computed on unmodified main 91a6d2f.
 const preRevisionReadDigest = '714b6cb068de5c933b7ba04a26d1f931f589f7c9910f76f0e5c8cc493eb13016';
@@ -184,6 +186,9 @@ const revisionTwentyThreeReadDigest =
   '2d7aff703c64c3eae8cdf22c2f08447b0353984c2203ffe624552ad3830200d9';
 // digest(readRun(...)) of the installed settled-merges fixture, computed on unmodified main effb37c.
 const settledMergesReadDigest = 'a4016d24a548f250e70954fdba1994d481933dcb7a103824a595a46e8d917eae';
+// digest(readRun(...)) of the installed instruction-sources fixture, computed on unmodified main 2ffd18f.
+const instructionSourcesReadDigest =
+  'ada8883149f88b9b19ba6a5c8f863e7db3ac73d0dbb684fbef204c80ae848061';
 
 // Digests of the run-level (without steps) and step JSON Schemas (recordShapeSchemas) per revision,
 // with the zod version that produced them. They start at revision 17: older revisions cannot be
@@ -233,6 +238,11 @@ const shapeDigests: Readonly<Record<string, { zod: string; run: string; steps: s
   '25': {
     zod: '4.6.7',
     run: 'd358e4de6e18134908770b36d5153a1b3b4854c8ca4746fa91ec6a3213ca6a55',
+    steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
+  },
+  '26': {
+    zod: '4.6.7',
+    run: '3505935c6fe199172d6a3bbd48e1ccaf5694602090051f5b885a603258e76c7f',
     steps: '4835f00d26b405594a308bbb3b6c6486f60e27886b301a48dbedcefe73660a66',
   },
 };
@@ -1902,7 +1912,7 @@ describe('revision-nine records (a grant failure before recoveryCause, #284)', (
     expect(saved.recoveryCause).toBeUndefined();
     expect(recordSchemaDrift(saved)).toBeUndefined();
     expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
-    expect(SUPPORTED_SCHEMA_REVISION).toBe(25);
+    expect(SUPPORTED_SCHEMA_REVISION).toBe(26);
   });
 
   it('round-trip every recovery cause through the record parser', async () => {
@@ -3857,6 +3867,80 @@ describe('records with settled merges before their reasons (#796)', () => {
     const saved = await readRun({ stateDir, runId });
     expect(saved.steps).toEqual(original.steps);
     expect(saved.schemaRevision).toBe(SUPPORTED_SCHEMA_REVISION);
+  });
+});
+
+describe('records before rule, command and memory instruction sources (#436)', () => {
+  const runId = 'revision-twenty-two';
+  const claudeMd = {
+    scope: 'user',
+    kind: 'claude-md',
+    path: '/home/fixture/.claude/CLAUDE.md',
+    sha256: 'e'.repeat(64),
+  } as const;
+  async function install(): Promise<void> {
+    const fixture = await readFile(
+      new URL('./fixtures/schema-revision/instruction-sources-checkpoint.json', import.meta.url),
+      'utf8',
+    );
+    await mkdir(join(stateDir, runId));
+    await writeFile(paths(runId).snapshot, fixture);
+    await writeFile(paths(runId).journal, '');
+  }
+
+  it('read exactly as on main', async () => {
+    await install();
+    const record = await readRun({ stateDir, runId });
+    expect(record.schemaRevision).toBe(22);
+    expect(recordSchemaDrift(record)).toBeUndefined();
+    expect(digest(record)).toBe(instructionSourcesReadDigest);
+    expect(record.projectInstructions).toEqual([
+      { harness: 'claude', cwd: '/', sources: [claudeMd] },
+    ]);
+    expect(record.steps['write']?.status).toBe('failed');
+  });
+
+  it('resume, take the new source kinds and are saved with the current revision', async () => {
+    await install();
+    const original = await readRun({ stateDir, runId });
+    const sources = [
+      claudeMd,
+      ...(['rule', 'command', 'memory'] as const).map((kind) => ({
+        scope: 'project' as const,
+        kind,
+        path: `/${kind}.md`,
+        sha256: 'f'.repeat(64),
+      })),
+    ];
+    const invoked: string[] = [];
+    const harness: Harness = {
+      projectInstructions: () => Promise.resolve({ sources }),
+      invoke: (request) => {
+        invoked.push(request.stepId);
+        return Promise.resolve({ text: 'ok', sessionId: null });
+      },
+    };
+    const result = await runWorkflow(
+      defineWorkflow({
+        name: 'schema-revision',
+        version: '1',
+        input: z.null(),
+        output: z.null(),
+        async run(ctx) {
+          await ctx.claude.text('read', { prompt: 'x' });
+          await ctx.claude.text('write', { prompt: 'y' });
+          return null;
+        },
+      }),
+      { ...options, stateDir, runId, resume: true, harness, policy: [{ transcripts: 'off' }] },
+    );
+    expect(result.status).toBe('completed');
+    expect(invoked).toEqual(['write']);
+    const saved = await readRun({ stateDir, runId });
+    expect(saved.steps['read']).toEqual(original.steps['read']);
+    expect(saved.projectInstructions).toEqual([{ harness: 'claude', cwd: '/', sources }]);
+    expect(recordSchemaDrift(saved)).toBeUndefined();
+    expect((await rawSnapshot(runId))['schemaRevision']).toBe(SUPPORTED_SCHEMA_REVISION);
   });
 });
 

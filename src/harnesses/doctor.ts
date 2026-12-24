@@ -15,7 +15,7 @@ import { prepareInvocation } from './invocation.js';
 import { runProcess, type ProcessResult } from './process.js';
 import { parseClaude, parseCodex } from './protocol.js';
 import { detectCodexInstructionSources } from './codex-instructions.js';
-import { claudeConfigDirOf, detectClaudeUserInstructionSources } from './claude-instructions.js';
+import { claudeConfigDirOf, detectClaudeInstructionSources } from './claude-instructions.js';
 import { userHomeOf } from './instruction-files.js';
 import { readInheritedCodexConfig, type InheritedCodexConfig } from './doctor-config.js';
 import { gradeHarnessVersion, testedHarnessVersions } from './tested-versions.js';
@@ -102,6 +102,9 @@ export interface DoctorReport {
 export const strictVersionFailure = '; --strict treats an untested patch version as a failure';
 /** Message suffix that marks the Codex unverified-effort warning promoted to a failure by `strict`. */
 export const strictEnumFailure = '; --strict treats unverified effort values as a failure';
+
+/** Instruction files the inherited-defaults check names before it only counts the rest. */
+const maxNamedSources = 5;
 /** Derive the report-level result from per-check statuses; shared by the registry path. */
 export function summarizeDoctorChecks(
   checks: readonly Pick<DoctorCheck, 'harness' | 'check' | 'status' | 'message'>[],
@@ -549,19 +552,22 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
     });
     await check('inherited-defaults', async () => {
       if (harness === 'claude') {
-        // Inherit mode also loads the user CLAUDE.md; name it by path and digest, never contents.
-        const claudeMd = await detectClaudeUserInstructionSources({
+        // Inherit mode also loads CLAUDE.md files; name them by path and digest, never contents.
+        const detection = await detectClaudeInstructionSources({
+          inherit: true,
           configDir: claudeConfigDirOf(process.env),
           cwd: options.cwd ?? process.cwd(),
           home: userHomeOf(process.env),
           ...(options.signal ? { signal: options.signal } : {}),
         });
-        const named = claudeMd.sources.map(
-          (source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`,
-        );
+        const total = detection.sources.length;
+        const named = detection.sources
+          .slice(0, maxNamedSources)
+          .map((source) => `${source.path} (sha256 ${source.sha256.slice(0, 12)})`);
+        if (total > named.length) named.push(`${String(total - named.length)} more`);
         return {
           ok: true,
-          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets.${named.length ? ` Inherit-mode calls also load the user instruction file${named.length === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${named.length === 1 ? 'it' : 'them'}.` : ''}${claudeMd.warnings.length ? ` ${claudeMd.warnings.join(' ')}` : ''}`,
+          message: `Restricted mode skips user/project settings; omitted model/effort use remaining native defaults. Doctor does not read Claude authentication/settings secrets. ${total ? `Inherit-mode calls also load the instruction file${total === 1 ? '' : 's'} ${named.join(', ')}; restricted calls skip ${total === 1 ? 'it' : 'them'}. ` : ''}Inherit-mode calls also load skills and commands from their addDirs directories, which each run records.${detection.warnings.length ? ` ${detection.warnings.join(' ')}` : ''}`,
         };
       }
       const home = codexHome(options);

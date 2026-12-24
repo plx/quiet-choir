@@ -679,26 +679,37 @@ it('names user-level Codex instruction files in the inherited-defaults check wit
   expect(JSON.stringify(present)).not.toContain(canary);
 });
 
-it('names the inherit-only Claude user CLAUDE.md in the inherited-defaults check without leaking contents', async () => {
+it('names inherit-only Claude instruction files in the inherited-defaults check without leaking contents', async () => {
   const config = join(directory, 'claude-config');
   await mkdir(config);
   vi.stubEnv('CLAUDE_CONFIG_DIR', config);
   // A HOME that is not an ancestor of the cwd keeps the host's ~/.claude/CLAUDE.md out.
   vi.stubEnv('HOME', join(directory, 'user-home'));
-  const options = { harness: 'claude', claudeBinary: await binary('claude') } as const;
+  const cwd = join(directory, 'claude-project');
+  await mkdir(join(cwd, '.claude', 'rules'), { recursive: true });
+  const options = { harness: 'claude', claudeBinary: await binary('claude'), cwd } as const;
   const check = (report: DoctorReport) =>
     report.checks.find((entry) => entry.check === 'inherited-defaults')?.message ?? '';
 
   const absent = check(await probeHarnessContracts(options));
   expect(absent).toContain('Restricted mode skips user/project settings');
   expect(absent).not.toContain('CLAUDE.md');
+  expect(absent).toContain('load skills and commands from their addDirs directories');
 
   const canary = 'DOCTOR_CLAUDE_MD_CANARY_5521';
   await writeFile(join(config, 'CLAUDE.md'), canary);
   const report = await probeHarnessContracts(options);
   const message = check(report);
   expect(message).toContain(
-    `Inherit-mode calls also load the user instruction file ${join(config, 'CLAUDE.md')} (sha256 ${createHash('sha256').update(canary).digest('hex').slice(0, 12)}); restricted calls skip it.`,
+    `Inherit-mode calls also load the instruction file ${join(config, 'CLAUDE.md')} (sha256 ${createHash('sha256').update(canary).digest('hex').slice(0, 12)}); restricted calls skip it.`,
   );
   expect(JSON.stringify(report)).not.toContain(canary);
+
+  // Project files are named too; beyond five, the rest is only counted.
+  for (const name of ['a', 'b', 'c', 'd', 'e'])
+    await writeFile(join(cwd, '.claude', 'rules', `${name}.md`), name);
+  const many = check(await probeHarnessContracts(options));
+  expect(many).toContain(`${join('.claude', 'rules', 'd.md')} (sha256 `);
+  expect(many).not.toContain(join('.claude', 'rules', 'e.md'));
+  expect(many).toContain('), 1 more; restricted calls skip them.');
 });

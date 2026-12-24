@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { InstructionSource } from '../harness-kit.js';
-import { Collector, kindOf, maxSkills, SkillBudget, userHomeOf } from './instruction-files.js';
+import { Collector, kindOf, maxListed, SkillBudget, userHomeOf } from './instruction-files.js';
 
 /*
  * Discovery rules measured against codex-cli 0.157.1 (2026-10-05) and re-measured on 0.160.0
@@ -171,14 +171,14 @@ export async function detectCodexProjectInstructionSources(
   await found.skills('project', join(cwd, '.codex', 'skills'), budget);
   if (budget.omitted)
     found.warnings.push(
-      `Codex loads ${String(budget.omitted)} more project skill file${budget.omitted === 1 ? '' : 's'} for ${cwd} than the ${String(maxSkills)} recorded.`,
+      `Codex loads ${String(budget.omitted)} more project skill file${budget.omitted === 1 ? '' : 's'} for ${cwd} than the ${String(maxListed)} recorded.`,
     );
   return { sources: found.sources, warnings: found.warnings };
 }
 
 /**
  * Detect every instruction file Codex loads for one call whatever the isolation mode: the user
- * files, then the project files for `cwd`. `workflow doctor` reports this combined view; the
+ * files, then the project files for `cwd`. `configuration doctor` reports this combined view; the
  * runtime records the two levels separately. @internal
  */
 export async function detectCodexInstructionSources(

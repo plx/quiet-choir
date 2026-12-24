@@ -241,18 +241,20 @@ map scope stops waiting for it, and the run aborts `invocation.signal` and await
 releasing ownership when no effect still needs the result. They can also implement optional
 `projectInstructions(request, invocation)` (registered adapters:
 `projectInstructions(request, signal, invocation)`), which the runtime calls once per distinct
-resolved `request.cwd`, resolved isolation mode and explicit env edits per run invocation,
-concurrently with `metadata` and before the first live call there, with the same shared discovery
-signal. An adapter can therefore be called several times for one `cwd`, such as once for
+resolved `request.cwd`, resolved isolation mode, explicit env edits and `addDirs` per run
+invocation, concurrently with `metadata` and before the first live call there, with the same shared
+discovery signal. An adapter can therefore be called several times for one `cwd`, such as once for
 `restricted` and once for `inherit` calls, or once per `env.set` value. It returns
 `{ sources, warnings? }` as paths and digests, or `undefined` to record nothing. The run stores each
 result in `projectInstructions`, one entry per harness and `cwd`: the first result there in a run
 invocation replaces the entry, and later ones add their files to it, deduplicated by kind and path
 (at most 128 entries, oldest dropped), and adds its warnings to `harnessWarnings`; a rejection
 becomes one warning and never fails the call. `CliHarness` reports Codex project `AGENTS.md` and
-skill files here without spawning a process, and for an `inherit` Claude call the user `CLAUDE.md`
-from Claude's configuration directory (`scope: 'user'`, `kind: 'claude-md'`); restricted Claude
-reports nothing. Its `metadata` reports only user-level Codex files. See
+skill files here without spawning a process, and for an `inherit` Claude call the `CLAUDE.md`, rule,
+import and auto-memory files it loads and the skills and commands of its `addDirs`. A restricted
+Claude call reports nothing, unless its own environment makes Claude load `CLAUDE.md` files from
+`addDirs`. A source's `kind` is `agents`, `agents-override`, `skill`, `claude-md`, `rule`, `command`
+or `memory`. The adapter's `metadata` reports only user-level Codex files. See
 [harness isolation](harness-isolation.md) for the discovery rules and
 [process lifecycle](process-lifecycle.md) for adapter migration and orphan recovery.
 

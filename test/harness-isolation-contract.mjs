@@ -1,10 +1,17 @@
 // Opt-in native CLI regression. Fresh homes, dummy keys, and local fake APIs only.
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+import { promisify } from 'node:util';
 import { CliHarness } from '../dist/index.js';
+import {
+  claudeConfigDirOf,
+  detectClaudeInstructionSources,
+  loadsAddedClaudeMd,
+} from '../dist/harnesses/claude-instructions.js';
 import { materializeInvocation } from '../dist/harnesses/invocation.js';
 import { runProcess } from '../dist/harnesses/process.js';
 import { fakeApi } from './contracts/local-api.mjs';
@@ -14,7 +21,13 @@ const providers =
   process.argv.length === 2
     ? ['claude', 'codex']
     : process.argv.slice(2).map((arg) => arg.slice(2));
-const root = await mkdtemp(join(tmpdir(), 'choir-isolation-contract-'));
+const root = await realpath(await mkdtemp(join(tmpdir(), 'choir-isolation-contract-')));
+// Claude loads no CLAUDE.md, rule or import for a cwd below its own temporary directory.
+assert(
+  !providers.includes('claude') ||
+    !root.startsWith(join(await realpath('/tmp'), `claude-${process.getuid?.() ?? ''}`) + sep),
+  `Claude 2.1.335 and later load no CLAUDE.md below ${root}; set TMPDIR to another directory.`,
+);
 const report = {
   date: new Date().toISOString(),
   transport: 'local fake APIs and dummy keys; no inference',
@@ -74,9 +87,52 @@ const skill = async (directory, name, marker) => {
   );
 };
 
+/** Write files that hold a marker of their own, `%` in their text, creating their directories. */
+const canaries = async (files) => {
+  for (const [path, marker, text = '%'] of files) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, `${text.replaceAll('%', `${marker}_MARKER`)}\n`);
+  }
+};
+/** The name Claude gives a project's directory in its configuration directory. */
+const projectName = (path) => path.replaceAll(/[^A-Za-z0-9]/gu, '-');
+
+/** Every file of one call's directory that holds a marker, apart from those the call names itself. */
+async function markedFiles(home) {
+  const files = [];
+  for (const entry of await readdir(home, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(home, path);
+    if (name.startsWith(`plugin${sep}`) || name === join('outside', 'file.txt')) continue;
+    const marker = /\b[A-Z][A-Z0-9_]*_MARKER\b/u.exec(await readFile(path, 'utf8'))?.[0];
+    if (marker !== undefined) files.push({ path, name, marker });
+  }
+  return files;
+}
+
+/** The marked files that reached the request, and how they differ from the detected sources. */
+async function compareDetection(home, bodies, sources) {
+  // Escaped newlines would hide the start of a marker.
+  const text = JSON.stringify(bodies).replaceAll('\\n', ' ');
+  const recorded = new Set(await Promise.all(sources.map((source) => realpath(source.path))));
+  const result = { reached: [], recordedOnly: [], reachedOnly: [] };
+  for (const { path, name, marker } of await markedFiles(home)) {
+    // The project name in the configuration directory holds the temporary path.
+    const label = name.replace(/projects\/[^/]*?(-project(?:-[^/]*)?)?\//u, 'projects/<root>$1/');
+    const reached = new RegExp(`\\b${marker}\\b`, 'u').test(text);
+    if (reached) result.reached.push(label);
+    if (reached && !recorded.has(path)) result.reachedOnly.push(label);
+    if (!reached && recorded.has(path)) result.recordedOnly.push(label);
+  }
+  for (const list of Object.values(result)) list.sort();
+  return result;
+}
+
 // extras.prepare({ home, project, config }) adjusts the instruction layout; extras.subdir
 // runs the call from a directory below the project; extras.env({ home }) overrides child
-// environment variables such as HOME; extras.timeoutMs shortens the call's deadline.
+// environment variables such as HOME; extras.timeoutMs shortens the call's deadline;
+// extras.unmodelled allows files that quiet-choir documents as not detected.
 async function execute(provider, name, options = {}, tool, extras = {}) {
   const home = join(root, name),
     project = join(home, 'project'),
@@ -258,6 +314,19 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
         : {}),
     },
   };
+  // What quiet-choir would record for this call, before the CLI can write anything.
+  const detected =
+    provider === 'claude'
+      ? await detectClaudeInstructionSources({
+          inherit: request.options.isolation === 'inherit',
+          configDir: claudeConfigDirOf(environment),
+          cwd,
+          home: environment.HOME,
+          addDirs: request.options.addDirs,
+          addedClaudeMd: loadsAddedClaudeMd(environment),
+        })
+      : { sources: [], warnings: [] };
+  assert.deepEqual(detected.warnings, []);
   let invocation;
   try {
     const plan = new CliHarness().plan(request);
@@ -322,7 +391,13 @@ async function execute(provider, name, options = {}, tool, extras = {}) {
     // clones into CODEX_HOME/.tmp.
     const synced = (await listing(config)).find((entry) => /^\.tmp[\\/]plugins/u.test(entry));
     assert(synced === undefined, `${name}: Codex started its plugin sync: ${synced}`);
+    // Every Claude call: a file that reaches the request on its own must be in the run record.
+    const detection =
+      provider === 'claude' ? await compareDetection(home, bodies, detected.sources) : undefined;
+    if (detection && !extras.unmodelled)
+      assert.deepEqual(detection.reachedOnly, [], `${name}: loaded files were not detected`);
     return {
+      detection,
       plan,
       warnings,
       configUnchanged: JSON.stringify(await listing(config)) === JSON.stringify(configBefore),
@@ -420,6 +495,141 @@ try {
       homeClaudeMdReachedWithoutConfigDir: true,
       ancestorHomeClaudeMdReachedWithConfigDir: claudeReached(inherited, markers.homeClaudeMd),
     });
+    // Every input of an inherit call that quiet-choir detects, from a directory below the Git root
+    // with HOME moved off the walk. The lists are recorded, so a change in Claude shows as a diff:
+    // `reached` loads, and `recordedOnly` is recorded although this version does not load it.
+    const pkg = (project) => join(project, 'pkg');
+    const instructions = await execute(
+      'claude',
+      'inherit-instructions',
+      { isolation: 'inherit' },
+      undefined,
+      {
+        subdir: 'pkg',
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ home, project, config }) => {
+          await mkdir(join(project, '.git'));
+          const cwd = pkg(project);
+          const docs = join(cwd, 'docs');
+          const memory = join(config, 'projects', projectName(project), 'memory');
+          await canaries([
+            [join(home, 'CLAUDE.md'), 'ABOVE_CLAUDE_MD'],
+            [join(home, '.claude', 'rules', 'above.md'), 'ABOVE_RULE'],
+            [join(project, '.claude', 'CLAUDE.md'), 'ROOT_DOT_CLAUDE_MD', '%\n@../root-import.md'],
+            [join(project, 'root-import.md'), 'ROOT_IMPORT'],
+            [join(project, 'CLAUDE.local.md'), 'ROOT_LOCAL'],
+            [join(project, '.claude', 'rules', 'root.md'), 'ROOT_RULE'],
+            [
+              join(cwd, 'CLAUDE.md'),
+              'CWD_CLAUDE_MD',
+              [
+                '%',
+                '@docs/hop1.md',
+                'Read @docs/sentence.md.',
+                '`@docs/code-span.md`',
+                '```',
+                '@docs/fenced.md',
+                '```',
+                '<!-- @docs/comment.md -->',
+                '@../outside-cwd.md',
+              ].join('\n'),
+            ],
+            [join(docs, 'hop1.md'), 'HOP1', '%\n@hop2.md'],
+            [join(docs, 'hop2.md'), 'HOP2', '%\n@hop3.md'],
+            [join(docs, 'hop3.md'), 'HOP3', '%\n@hop4.md'],
+            [join(docs, 'hop4.md'), 'HOP4', '%\n@hop5.md'],
+            [join(docs, 'hop5.md'), 'HOP5'],
+            [join(docs, 'sentence.md'), 'SENTENCE'],
+            [join(docs, 'code-span.md'), 'CODE_SPAN'],
+            [join(docs, 'fenced.md'), 'FENCED'],
+            [join(docs, 'comment.md'), 'COMMENT'],
+            [join(project, 'outside-cwd.md'), 'OUTSIDE_CWD'],
+            [join(cwd, '.claude', 'CLAUDE.md'), 'CWD_DOT_CLAUDE_MD'],
+            [join(cwd, 'CLAUDE.local.md'), 'CWD_LOCAL'],
+            [join(cwd, '.claude', 'rules', 'nested', 'deep.md'), 'DEEP_RULE'],
+            [join(cwd, '.claude', 'rules', 'all.md'), 'ALL_RULE', '---\npaths: "**"\n---\n%'],
+            [
+              join(cwd, '.claude', 'rules', 'scoped.md'),
+              'SCOPED_RULE',
+              '---\npaths:\n  - "src/**"\n---\n%\n@../../docs/from-scoped.md',
+            ],
+            [join(docs, 'from-scoped.md'), 'FROM_SCOPED'],
+            [join(cwd, 'AGENTS.md'), 'CWD_AGENTS'],
+            [join(cwd, 'below', 'CLAUDE.md'), 'BELOW_CLAUDE_MD'],
+            [join(config, 'rules', 'user.md'), 'USER_RULE', `%\n@${join(home, 'far.md')}`],
+            [join(home, 'far.md'), 'USER_IMPORT'],
+            [join(memory, 'MEMORY.md'), 'MEMORY_INDEX', '%\n@topic.md'],
+            [join(memory, 'topic.md'), 'MEMORY_TOPIC'],
+          ]);
+        },
+      },
+    );
+    // A linked worktree: Claude keeps the main checkout's memory, and below that checkout it reads
+    // only CLAUDE.local.md from it.
+    const worktree = (name, subdir) =>
+      execute('claude', name, { isolation: 'inherit' }, undefined, {
+        subdir,
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ project, config }) => {
+          const tree = join(project, subdir);
+          const git = (...args) =>
+            promisify(execFile)(
+              'git',
+              ['-C', project, '-c', 'user.name=fixture', '-c', 'user.email=f@example.com', ...args],
+              { windowsHide: true },
+            );
+          await git('init', '--quiet');
+          await git('commit', '--quiet', '--allow-empty', '--message', 'fixture');
+          await git('worktree', 'add', '--quiet', '--detach', tree);
+          await canaries([
+            [join(project, 'CLAUDE.local.md'), 'MAIN_LOCAL'],
+            [join(project, '.claude', 'rules', 'main.md'), 'MAIN_RULE'],
+            [join(tree, 'CLAUDE.md'), 'TREE_CLAUDE_MD'],
+            [join(tree, '.claude', 'rules', 'tree.md'), 'TREE_RULE'],
+            ...[
+              [project, 'MAIN_MEMORY'],
+              [tree, 'TREE_MEMORY'],
+            ].map(([path, marker]) => [
+              join(config, 'projects', projectName(path), 'memory', 'MEMORY.md'),
+              marker,
+            ]),
+          ]);
+        },
+      });
+    const linked = await worktree('inherit-linked-worktree', join('..', 'project-tree'));
+    const nested = await worktree('inherit-nested-worktree', join('.claude', 'worktrees', 'one'));
+    // Not modelled: the user approved imports from outside cwd for this project.
+    const approved = await execute(
+      'claude',
+      'inherit-approved-import',
+      { isolation: 'inherit' },
+      undefined,
+      {
+        subdir: 'pkg',
+        unmodelled: true,
+        env: ({ home }) => ({ HOME: movedHome({ home }) }),
+        prepare: async ({ project, config }) => {
+          await mkdir(join(project, '.git'));
+          await writeFile(
+            join(config, '.claude.json'),
+            JSON.stringify({
+              projects: { [project]: { hasClaudeMdExternalIncludesApproved: true } },
+            }),
+          );
+          await canaries([
+            [join(pkg(project), 'CLAUDE.md'), 'CWD_CLAUDE_MD', '%\n@../outside-cwd.md'],
+            [join(project, 'outside-cwd.md'), 'OUTSIDE_CWD'],
+          ]);
+        },
+      },
+    );
+    for (const [name, run] of [
+      ['claude-inherit-instructions', instructions],
+      ['claude-inherit-linked-worktree', linked],
+      ['claude-inherit-nested-worktree', nested],
+      ['claude-inherit-approved-import', approved],
+    ])
+      report.cases.push({ name, version: run.version, ...run.detection });
     const restored = await execute(
       'claude',
       'explicit-opt-ins',
@@ -523,6 +733,13 @@ try {
       addedDirOptions({ isolation: 'inherit' }),
       readOutside,
     );
+    const addedInheritOptIn = await execute(
+      'claude',
+      'added-dir-inherit-claude-md-opt-in',
+      addedDirOptions({ isolation: 'inherit' }),
+      readOutside,
+      { env: () => ({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: 'true' }) },
+    );
     assert(
       addedInherit.skills.includes(addedSkillName),
       'an inherit call did not list the added directory skill',
@@ -554,6 +771,11 @@ try {
         name: 'claude-added-dir-inherit',
         version: addedInherit.version,
         ...addedFacts(addedInherit),
+      },
+      {
+        name: 'claude-added-dir-inherit-claude-md-opt-in',
+        version: addedInheritOptIn.version,
+        ...addedFacts(addedInheritOptIn),
       },
     );
   }

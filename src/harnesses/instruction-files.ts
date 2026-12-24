@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { Dirent } from 'node:fs';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -14,8 +14,11 @@ import type { InstructionSource } from '../harness-kit.js';
  * the caller's signal rejects.
  */
 
-/** Skill files listed individually per detection, across all its skill roots, before the remainder is only counted. @internal */
-export const maxSkills = 64;
+/**
+ * Files of one sort (skills, and for Claude also rules, commands and imports) listed individually
+ * per detection before the remainder is only counted. @internal
+ */
+export const maxListed = 64;
 
 /**
  * Directory levels below a skill root that are searched for SKILL.md files. Measured against
@@ -24,8 +27,8 @@ export const maxSkills = 64;
  */
 export const maxSkillDepth = 6;
 
-/** Directories read per skill root before the listing stops with a warning. */
-const maxSkillDirectories = 2000;
+/** Directories read per skill or rule root before the listing stops with a warning. */
+const maxDirectories = 2000;
 
 /**
  * The home directory a child with this environment resolves. An unset or empty HOME resolves to the
@@ -67,30 +70,48 @@ export async function kindOf(path: string): Promise<'file' | 'directory' | 'abse
 
 const nonWhitespace = /[^\p{White_Space}]/u;
 
+/** One inspected instruction file. @internal */
+export interface InspectedFile {
+  /** SHA-256 hex digest of the raw bytes. */
+  readonly sha256: string;
+  /** Whether the file holds any character that is not Unicode White_Space. */
+  readonly hasContent: boolean;
+  /** The leading characters a caller asked for, to parse only; detection never records them. */
+  readonly head: string;
+}
+
 /**
- * Digest of the raw bytes, plus whether the file holds any character that is not Unicode
- * White_Space, found in the same streaming pass without buffering the file. @internal
+ * Digest of the raw bytes, whether the file has content, and its first `keep` characters, found in
+ * one streaming pass that buffers no more than those characters. @internal
  */
 export async function inspect(
   path: string,
   signal: AbortSignal | undefined,
-): Promise<{ sha256: string; hasContent: boolean }> {
+  keep = 0,
+): Promise<InspectedFile> {
   const hash = createHash('sha256');
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   let hasContent = false;
+  let head = '';
+  const decode = (chunk?: Buffer): void => {
+    if (hasContent && head.length >= keep) return;
+    const text = chunk ? decoder.decode(chunk, { stream: true }) : decoder.decode();
+    hasContent ||= nonWhitespace.test(text);
+    head += text.slice(0, keep - head.length);
+  };
   const sink = new Writable({
     write(chunk: Buffer, _encoding, done) {
       hash.update(chunk);
-      if (!hasContent) hasContent = nonWhitespace.test(decoder.decode(chunk, { stream: true }));
+      decode(chunk);
       done();
     },
     final(done) {
-      if (!hasContent) hasContent = nonWhitespace.test(decoder.decode());
+      decode();
       done();
     },
   });
   await pipeline(createReadStream(path), sink, ...(signal ? [{ signal }] : []));
-  return { sha256: hash.digest('hex'), hasContent };
+  return { sha256: hash.digest('hex'), hasContent, head };
 }
 
 /** Sorted by UTF-16 code units, independent of locale. */
@@ -100,7 +121,7 @@ const byName = (left: string, right: string): number => (left < right ? -1 : lef
 export class SkillBudget {
   /** Skill files recorded as sources. */
   public listed = 0;
-  /** Skill files found beyond {@link maxSkills}, counted but not listed. */
+  /** Skill files found beyond {@link maxListed}, counted but not listed. */
   public omitted = 0;
 }
 
@@ -129,6 +150,23 @@ export class Collector {
     );
   }
 
+  /**
+   * Inspect one file, with its first `keep` characters. Returns `absent` when no file is there, and
+   * `failed` after recording a read problem.
+   */
+  public async read(path: string, keep = 0): Promise<InspectedFile | 'absent' | 'failed'> {
+    const signal = this.#signal;
+    signal?.throwIfAborted();
+    try {
+      return (await kindOf(path)) === 'file' ? await inspect(path, signal, keep) : 'absent';
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (absent(error)) return 'absent';
+      this.fail(path, error);
+      return 'failed';
+    }
+  }
+
   /** Record one file if present; returns whether it counts as found (a read problem does). */
   public async add(
     scope: InstructionSource['scope'],
@@ -136,20 +174,56 @@ export class Collector {
     path: string,
     ifBlank: 'record' | 'skip' = 'record',
   ): Promise<boolean> {
-    const signal = this.#signal;
-    signal?.throwIfAborted();
-    try {
-      if ((await kindOf(path)) !== 'file') return false;
-      const { sha256, hasContent } = await inspect(path, signal);
-      if (!hasContent && ifBlank === 'skip') return false;
-      this.sources.push({ scope, kind, path, sha256 });
-      return true;
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (absent(error)) return false;
-      this.fail(path, error);
-      return true;
-    }
+    const file = await this.read(path);
+    if (file === 'absent') return false;
+    if (file === 'failed') return true;
+    if (!file.hasContent && ifBlank === 'skip') return false;
+    this.sources.push({ scope, kind, path, sha256: file.sha256 });
+    return true;
+  }
+
+  /**
+   * Paths of the `.md` files anywhere below `root`, in sorted order. Links are followed, but each
+   * real directory is read once. `noun` names one such file in a warning, such as `rule`.
+   */
+  public async markdown(root: string, noun: string): Promise<string[]> {
+    const files: string[] = [];
+    const visited = new Set<string>();
+    // An object, so the flag read after the recursive walk is not narrowed to its initial value.
+    const walk = { truncated: false };
+    const visit = async (directory: string): Promise<void> => {
+      this.#signal?.throwIfAborted();
+      try {
+        const real = await realpath(directory);
+        if (visited.has(real)) return;
+        if (visited.size >= maxDirectories) {
+          walk.truncated = true;
+          return;
+        }
+        visited.add(real);
+        const entries = await readdir(directory, { withFileTypes: true });
+        for (const entry of entries.sort((left, right) => byName(left.name, right.name))) {
+          const path = join(directory, entry.name);
+          if (
+            entry.isDirectory() ||
+            (entry.isSymbolicLink() && (await kindOf(path)) === 'directory')
+          )
+            await visit(path);
+          else if (entry.name.endsWith('.md')) files.push(path);
+        }
+      } catch (error) {
+        if (!absent(error)) this.fail(directory, error);
+      }
+    };
+    await visit(root);
+    if (walk.truncated) this.#stopped(noun, root);
+    return files;
+  }
+
+  #stopped(noun: string, root: string): void {
+    this.warnings.push(
+      `Stopped listing ${this.#label} ${noun}s under ${root} after ${String(maxDirectories)} directories; more ${noun} files may load.`,
+    );
   }
 
   /**
@@ -168,7 +242,7 @@ export class Collector {
     const walk = { visited: 0, truncated: false };
     const visit = async (directory: string, depth: number): Promise<void> => {
       signal?.throwIfAborted();
-      if (walk.visited >= maxSkillDirectories) {
+      if (walk.visited >= maxDirectories) {
         walk.truncated = true;
         return;
       }
@@ -186,7 +260,7 @@ export class Collector {
       }
       if (entries.some((entry) => entry.name === 'SKILL.md')) {
         const file = join(directory, 'SKILL.md');
-        if (budget.listed < maxSkills) {
+        if (budget.listed < maxListed) {
           if (await this.add(scope, 'skill', file)) budget.listed += 1;
         } else {
           try {
@@ -203,9 +277,6 @@ export class Collector {
           await visit(join(directory, entry.name), depth + 1);
     };
     await visit(root, 0);
-    if (walk.truncated)
-      this.warnings.push(
-        `Stopped listing ${this.#label} skills under ${root} after ${String(maxSkillDirectories)} directories; more skill files may load.`,
-      );
+    if (walk.truncated) this.#stopped('skill', root);
   }
 }

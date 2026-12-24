@@ -3100,14 +3100,16 @@ export async function runWorkflow<
               const processContext = processInvocation(id, context);
               let cliVersion: string | null = null;
               // Project files follow the cwd, some files load only in one isolation mode (Claude's
-              // user CLAUDE.md in inherit), and env edits can move them (CLAUDE_CONFIG_DIR, HOME,
-              // CODEX_HOME), so detection runs once per distinct cwd, mode and env edits. It starts
-              // before metadata is awaited, so a first call waits for the slower of the two.
+              // CLAUDE.md files in inherit), env edits can move them (CLAUDE_CONFIG_DIR, HOME,
+              // CODEX_HOME), and added directories can hold more, so detection runs once per distinct
+              // cwd, mode, env edits and addDirs. It starts before metadata is awaited, so a first
+              // call waits for the slower of the two.
               let projectDetection: Promise<void> | undefined;
               if (liveAdapter.projectInstructions) {
                 const cwd = resolve(liveRequest.cwd);
                 const env = digest(environmentEdits(liveRequest.options.env));
-                const key = `${resolveIsolation(liveRequest.options).isolation}\0${env}\0${cwd}`;
+                const added = digest(liveRequest.options.addDirs ?? []);
+                const key = `${resolveIsolation(liveRequest.options).isolation}\0${env}\0${added}\0${cwd}`;
                 let byCwd = projectRequests.get(registration);
                 if (!byCwd)
                   projectRequests.set(registration, (byCwd = new Map<string, Promise<void>>()));

@@ -1,10 +1,10 @@
 {
-  "capturedAt": "2026-12-24T00:07:16.563Z",
+  "capturedAt": "2026-12-24T00:44:09.615Z",
   "transport": "local fake APIs and dummy keys; no inference",
   "cases": [
     {
       "name": "claude-restricted",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "inheritedHooksExecuted": true,
       "restrictedHooksExecuted": false,
       "projectInstructionsExcluded": true,
@@ -14,12 +14,82 @@
     },
     {
       "name": "claude-user-instructions",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "userClaudeMdReachedInherit": true,
       "userClaudeMdReachedRestricted": false,
       "homeClaudeMdReachedWithConfigDir": false,
       "homeClaudeMdReachedWithoutConfigDir": true,
-      "ancestorHomeClaudeMdReachedWithConfigDir": true
+      "ancestorHomeClaudeMdReachedWithConfigDir": false
+    },
+    {
+      "name": "claude-inherit-instructions",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        ".claude/rules/above.md",
+        "CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "config/rules/user.md",
+        "far.md",
+        "project/.claude/CLAUDE.md",
+        "project/.claude/rules/root.md",
+        "project/CLAUDE.local.md",
+        "project/CLAUDE.md",
+        "project/pkg/.claude/CLAUDE.md",
+        "project/pkg/.claude/rules/all.md",
+        "project/pkg/.claude/rules/nested/deep.md",
+        "project/pkg/CLAUDE.local.md",
+        "project/pkg/CLAUDE.md",
+        "project/pkg/docs/from-scoped.md",
+        "project/pkg/docs/hop1.md",
+        "project/pkg/docs/hop2.md",
+        "project/pkg/docs/hop3.md",
+        "project/pkg/docs/hop4.md",
+        "project/pkg/docs/sentence.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-linked-worktree",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "project-tree/.claude/rules/tree.md",
+        "project-tree/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-nested-worktree",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "config/projects/<root>-project/memory/MEMORY.md",
+        "project/.claude/worktrees/one/.claude/rules/tree.md",
+        "project/.claude/worktrees/one/CLAUDE.md",
+        "project/CLAUDE.local.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": []
+    },
+    {
+      "name": "claude-inherit-approved-import",
+      "version": "2.1.357 (Claude Code)",
+      "reached": [
+        ".claude/CLAUDE.md",
+        "config/CLAUDE.md",
+        "project/CLAUDE.md",
+        "project/outside-cwd.md",
+        "project/pkg/CLAUDE.md"
+      ],
+      "recordedOnly": [],
+      "reachedOnly": ["project/outside-cwd.md"]
     },
     {
       "name": "claude-explicit-opt-ins",
@@ -37,7 +107,7 @@
     },
     {
       "name": "claude-added-dir-restricted",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "addedDirInstructionsExcluded": true,
       "addedDirSkillsExcluded": true,
       "claudeMdReachedRequest": false,
@@ -51,7 +121,7 @@
     },
     {
       "name": "claude-added-dir-restricted-claude-md-opt-in",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "claudeMdReachedRequest": true,
       "dotClaudeClaudeMdReachedRequest": true,
       "claudeLocalMdReachedRequest": false,
@@ -63,11 +133,23 @@
     },
     {
       "name": "claude-added-dir-inherit",
-      "version": "2.1.293 (Claude Code)",
+      "version": "2.1.357 (Claude Code)",
       "claudeMdReachedRequest": false,
       "dotClaudeClaudeMdReachedRequest": false,
       "claudeLocalMdReachedRequest": false,
       "ruleReachedRequest": false,
+      "skillReachedRequest": true,
+      "commandReachedRequest": true,
+      "skillListed": true,
+      "commandListed": true
+    },
+    {
+      "name": "claude-added-dir-inherit-claude-md-opt-in",
+      "version": "2.1.357 (Claude Code)",
+      "claudeMdReachedRequest": true,
+      "dotClaudeClaudeMdReachedRequest": true,
+      "claudeLocalMdReachedRequest": true,
+      "ruleReachedRequest": true,
       "skillReachedRequest": true,
       "commandReachedRequest": true,
       "skillListed": true,
