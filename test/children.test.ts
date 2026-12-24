@@ -1,12 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { expect } from 'vitest';
 import {
   defineRoster,
   defineWorkflow,
   readRun,
-  runWorkflow,
   writeAnswer,
   z,
   type WorkflowDeclaration,
@@ -16,22 +14,14 @@ import {
 import { describeWorkflow } from '../src/workflow/runtime/definition.js';
 import { workflowSnapshot } from '../src/workflow/runtime/compatibility.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
+import { it } from './setup/state-dir.js';
 
-const directories: string[] = [];
-async function directory() {
-  const path = await mkdtemp(join(tmpdir(), 'choir-children-'));
-  directories.push(path);
-  return path;
-}
-afterEach(async () => {
-  await Promise.all(
-    directories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
-  );
-});
 const base = { version: '1', input: z.null(), output: z.null() };
 
-it('runs typed and named three-level composition with scoped effects, frames, phases and events', async () => {
-  const stateDir = await directory();
+it('runs typed and named three-level composition with scoped effects, frames, phases and events', async ({
+  stateDir,
+  runs,
+}) => {
   const events: WorkflowEvent[] = [];
   let calls = 0;
   const tournament = defineWorkflow({
@@ -84,7 +74,7 @@ it('runs typed and named three-level composition with scoped effects, frames, ph
       events.push(event);
     },
   };
-  const run = await runWorkflow(root, { ...options, input: null });
+  const run = await runs.run(root, { ...options, input: null });
   expect(run.output).toBe('chosen');
   expect(run.children).toMatchObject({
     spec: {
@@ -109,7 +99,7 @@ it('runs typed and named three-level composition with scoped effects, frames, ph
   expect(
     events.filter((event) => event.type === 'child.completed').map((event) => event.frame),
   ).toEqual(['spec/design', 'spec']);
-  await runWorkflow(root, { ...options, resume: true });
+  await runs.run(root, { ...options, resume: true });
   expect(calls).toBe(1);
   const description = describeWorkflow(root);
   expect(description.children[0]?.children[0]).toMatchObject({
@@ -119,8 +109,10 @@ it('runs typed and named three-level composition with scoped effects, frames, ph
   });
 });
 
-it('attributes a replayed step to a same-ID child frame after a refactor from a root scope', async () => {
-  const stateDir = await directory();
+it('attributes a replayed step to a same-ID child frame after a refactor from a root scope', async ({
+  stateDir,
+  runs,
+}) => {
   const options = { stateDir, runId: 'reframe' };
   const initial = defineWorkflow({
     name: 'reframe-root',
@@ -132,7 +124,7 @@ it('attributes a replayed step to a same-ID child frame after a refactor from a 
       );
     },
   });
-  await runWorkflow(initial, { ...options, input: null });
+  await runs.run(initial, { ...options, input: null });
   expect((await readRun(options)).steps['review/x']?.frame).toBeUndefined();
 
   const child = defineWorkflow({
@@ -149,7 +141,7 @@ it('attributes a replayed step to a same-ID child frame after a refactor from a 
       return ctx.workflow('review', child, null);
     },
   };
-  await runWorkflow(changed, { ...options, resume: true, acceptCodeChange: true });
+  await runs.run(changed, { ...options, resume: true, acceptCodeChange: true });
   const after = await readRun(options);
   expect(after.steps['review/x']?.frame).toBe('review');
   const { summary } = await inspectRun(options);
@@ -158,8 +150,10 @@ it('attributes a replayed step to a same-ID child frame after a refactor from a 
   expect(reviewChild?.usage).toEqual(summary.usage);
 });
 
-it('rejects changed child versions even on completed embedded-run resume and checks empty frames', async () => {
-  const stateDir = await directory();
+it('rejects changed child versions even on completed embedded-run resume and checks empty frames', async ({
+  stateDir,
+  runs,
+}) => {
   let version = '1';
   const root = defineWorkflow({
     name: 'parent',
@@ -172,9 +166,9 @@ it('rejects changed child versions even on completed embedded-run resume and che
       );
     },
   });
-  await runWorkflow(root, { stateDir, runId: 'version', input: null });
+  await runs.run(root, { stateDir, runId: 'version', input: null });
   version = '2';
-  const refusal = runWorkflow(root, { stateDir, runId: 'version', resume: true });
+  const refusal = runs.run(root, { stateDir, runId: 'version', resume: true });
   await expect(refusal).rejects.toThrow(/child.*leaf-review@1 -> leaf-review@2/u);
   // A completed frame has a committed outcome, so the unfinished-frame retry hint does not apply.
   await expect(refusal).rejects.not.toThrow(/accept-code-change/u);
@@ -184,12 +178,14 @@ it('rejects changed child versions even on completed embedded-run resume and che
     run: () => Promise.resolve(null),
   });
   await expect(
-    runWorkflow(withoutChild, { stateDir, runId: 'version', resume: true }),
+    runs.run(withoutChild, { stateDir, runId: 'version', resume: true }),
   ).rejects.toThrow('skipped completed or settled child frames');
 });
 
-it('validates child input before effects and output before returning, with ordinary catchable failures', async () => {
-  const stateDir = await directory();
+it('validates child input before effects and output before returning, with ordinary catchable failures', async ({
+  stateDir,
+  runs,
+}) => {
   let calls = 0;
   const child = defineWorkflow({
     name: 'required',
@@ -228,15 +224,17 @@ it('validates child input before effects and output before returning, with ordin
       return null;
     },
   });
-  const run = await runWorkflow(root, { stateDir, runId: 'io', input: null });
+  const run = await runs.run(root, { stateDir, runId: 'io', input: null });
   expect(run.status).toBe('completed');
   expect(run.children?.['invalid-output']?.status).toBe('failed');
   expect(run.children?.['invalid-input']).toBeUndefined();
   expect(calls).toBe(1);
 });
 
-it('supports the configured deep chain with compact IDs and stops recursion with a frame chain', async () => {
-  const stateDir = await directory();
+it('supports the configured deep chain with compact IDs and stops recursion with a frame chain', async ({
+  stateDir,
+  runs,
+}) => {
   const recursive: WorkflowDefinition<number, null> = defineWorkflow({
     name: 'recursive',
     version: '1',
@@ -247,7 +245,7 @@ it('supports the configured deep chain with compact IDs and stops recursion with
       return depth ? ctx.workflow('long-child-stage-for-port', recursive, depth - 1) : null;
     },
   });
-  const run = await runWorkflow(recursive, {
+  const run = await runs.run(recursive, {
     stateDir,
     runId: 'depth',
     input: 8,
@@ -259,12 +257,14 @@ it('supports the configured deep chain with compact IDs and stops recursion with
   expect(Object.keys(run.steps).every((id) => id.length <= 200)).toBe(true);
   expect(Object.keys(run.children ?? {}).some((id) => id.startsWith('child:'))).toBe(true);
   await expect(
-    runWorkflow(recursive, { stateDir, runId: 'limit', input: 9, maxChildDepth: 8 }),
+    runs.run(recursive, { stateDir, runId: 'limit', input: 9, maxChildDepth: 8 }),
   ).rejects.toThrow(/maxChildDepth 8: recursive > recursive/u);
 });
 
-it('drops delegated Claude-only limits from a Codex call in a child workflow', async () => {
-  const stateDir = await directory();
+it('drops delegated Claude-only limits from a Codex call in a child workflow', async ({
+  stateDir,
+  runs,
+}) => {
   const seen: { options: object; policy: object | undefined }[] = [];
   const child = defineWorkflow({
     name: 'child',
@@ -283,7 +283,7 @@ it('drops delegated Claude-only limits from a Codex call in a child workflow', a
       return ctx.workflow('child', child, null);
     },
   });
-  const run = await runWorkflow(root, {
+  const run = await runs.run(root, {
     stateDir,
     runId: 'codex-child',
     input: null,
@@ -306,8 +306,7 @@ it('drops delegated Claude-only limits from a Codex call in a child workflow', a
   expect(attempt?.policy).toHaveProperty('timeoutMs', 300_000);
 });
 
-it('suspends and resumes a child question in the same run', async () => {
-  const stateDir = await directory();
+it('suspends and resumes a child question in the same run', async ({ stateDir, runs }) => {
   const child = defineWorkflow({
     name: 'question',
     ...base,
@@ -325,18 +324,20 @@ it('suspends and resumes a child question in the same run', async () => {
     },
   });
   const options = { stateDir, runId: 'question' };
-  const suspended = await runWorkflow(root, { ...options, input: null });
+  const suspended = await runs.run(root, { ...options, input: null });
   expect(suspended.status).toBe('suspended');
   expect(suspended.children?.['child']?.status).toBe('suspended');
   expect(suspended.steps['child/answer']?.frame).toBe('child');
   await writeAnswer({ ...options, stepId: 'child/answer', value: 'chosen' });
-  const resumed = await runWorkflow(root, { ...options, resume: true });
+  const resumed = await runs.run(root, { ...options, resume: true });
   expect(resumed.output).toBe('chosen');
   expect(resumed.children?.['child']?.status).toBe('completed');
 });
 
-it('claims child frames on settled-map replay without executing the mapper or child body again', async () => {
-  const stateDir = await directory();
+it('claims child frames on settled-map replay without executing the mapper or child body again', async ({
+  stateDir,
+  runs,
+}) => {
   let bodies = 0;
   const child = defineWorkflow({
     name: 'child',
@@ -357,15 +358,17 @@ it('claims child frames on settled-map replay without executing the mapper or ch
       return null;
     },
   });
-  await runWorkflow(root, { stateDir, runId: 'map', input: null });
-  await runWorkflow(root, { stateDir, runId: 'map', resume: true });
+  await runs.run(root, { stateDir, runId: 'map', input: null });
+  await runs.run(root, { stateDir, runId: 'map', resume: true });
   expect(bodies).toBe(2);
   const saved = await readRun({ stateDir, runId: 'map' });
   expect(saved.maps?.['items']?.items[0]?.children).toEqual(['items/0/child']);
 });
 
-it('checks declared child identity before replay skips a settled mapper and rejects unverifiable dynamic children', async () => {
-  const stateDir = await directory();
+it('checks declared child identity before replay skips a settled mapper and rejects unverifiable dynamic children', async ({
+  stateDir,
+  runs,
+}) => {
   const make = (version: string, declared: boolean) => {
     const child = defineWorkflow({
       name: 'child',
@@ -385,17 +388,19 @@ it('checks declared child identity before replay skips a settled mapper and reje
       },
     });
   };
-  await runWorkflow(make('1', true), { stateDir, runId: 'declared', input: null });
+  await runs.run(make('1', true), { stateDir, runId: 'declared', input: null });
   await expect(
-    runWorkflow(make('2', true), { stateDir, runId: 'declared', resume: true }),
+    runs.run(make('2', true), { stateDir, runId: 'declared', resume: true }),
   ).rejects.toThrow('child@1 -> child@2');
   await expect(
-    runWorkflow(make('1', false), { stateDir, runId: 'dynamic', input: null }),
+    runs.run(make('1', false), { stateDir, runId: 'dynamic', input: null }),
   ).rejects.toThrow("must appear in its parent's children declaration");
 });
 
-it('checks skipped declared descendants when their dynamic parent is rediscovered on resume', async () => {
-  const stateDir = await directory();
+it('checks skipped declared descendants when their dynamic parent is rediscovered on resume', async ({
+  stateDir,
+  runs,
+}) => {
   let bodies = 0;
   const make = (version: string) => {
     const leaf = defineWorkflow({
@@ -424,17 +429,19 @@ it('checks skipped declared descendants when their dynamic parent is rediscovere
       run: (ctx) => ctx.workflow('middle', middle, null),
     });
   };
-  await runWorkflow(make('1'), { stateDir, runId: 'dynamic-parent', input: null });
-  await runWorkflow(make('1'), { stateDir, runId: 'dynamic-parent', resume: true });
+  await runs.run(make('1'), { stateDir, runId: 'dynamic-parent', input: null });
+  await runs.run(make('1'), { stateDir, runId: 'dynamic-parent', resume: true });
   expect(bodies).toBe(1);
   await expect(
-    runWorkflow(make('2'), { stateDir, runId: 'dynamic-parent', resume: true }),
+    runs.run(make('2'), { stateDir, runId: 'dynamic-parent', resume: true }),
   ).rejects.toThrow(/middle\/items\/0\/leaf.*leaf@1 -> leaf@2/u);
   expect(bodies).toBe(1);
 });
 
-it('validates a dynamic child declaration tree before its frame or effects', async () => {
-  const stateDir = await directory();
+it('validates a dynamic child declaration tree before its frame or effects', async ({
+  stateDir,
+  runs,
+}) => {
   let effects = 0;
   const leaf = (version: string) =>
     defineWorkflow({ name: 'leaf', ...base, version, run: () => Promise.resolve(null) });
@@ -464,15 +471,17 @@ it('validates a dynamic child declaration tree before its frame or effects', asy
       return null;
     },
   });
-  const run = await runWorkflow(root, { stateDir, runId: 'dynamic-duplicates', input: null });
+  const run = await runs.run(root, { stateDir, runId: 'dynamic-duplicates', input: null });
   expect(run.status).toBe('completed');
   expect(effects).toBe(0);
   expect(run.children?.['middle']).toBeUndefined();
   expect(run.steps['middle/effect']).toBeUndefined();
 });
 
-it('does not let raw read capabilities or nested aliases escape delegated roles', async () => {
-  const stateDir = await directory();
+it('does not let raw read capabilities or nested aliases escape delegated roles', async ({
+  stateDir,
+  runs,
+}) => {
   let calls = 0;
   const child = defineWorkflow({
     name: 'raw',
@@ -492,7 +501,7 @@ it('does not let raw read capabilities or nested aliases escape delegated roles'
     },
   });
   await expect(
-    runWorkflow(root, {
+    runs.run(root, {
       stateDir,
       runId: 'raw',
       input: null,
@@ -508,8 +517,10 @@ it('does not let raw read capabilities or nested aliases escape delegated roles'
   expect(calls).toBe(0);
 });
 
-it('shares run budgets across frames and resumes with per-frame usage retained', async () => {
-  const stateDir = await directory();
+it('shares run budgets across frames and resumes with per-frame usage retained', async ({
+  stateDir,
+  runs,
+}) => {
   let calls = 0;
   const child = defineWorkflow({
     name: 'agent',
@@ -537,11 +548,11 @@ it('shares run budgets across frames and resumes with per-frame usage retained',
       },
     },
   };
-  await expect(
-    runWorkflow(root, { ...options, input: null, maxRunAgentAttempts: 2 }),
-  ).rejects.toThrow('maxRunAgentAttempts');
+  await expect(runs.run(root, { ...options, input: null, maxRunAgentAttempts: 2 })).rejects.toThrow(
+    'maxRunAgentAttempts',
+  );
   expect(calls).toBe(2);
-  const run = await runWorkflow(root, { ...options, resume: true, maxRunAgentAttempts: 3 });
+  const run = await runs.run(root, { ...options, resume: true, maxRunAgentAttempts: 3 });
   expect(calls).toBe(3);
   expect(run.steps['one/call']?.attempts).toBe(1);
   expect(Object.values(run.steps).map((step) => step.frame)).toEqual(['one', 'two', 'three']);
@@ -567,8 +578,10 @@ it('keeps child metadata out of runtime identity and describes recursive declara
   );
 });
 
-it('withdraws an unawaited parked child when the root body finishes', async () => {
-  const stateDir = await directory();
+it('withdraws an unawaited parked child when the root body finishes', async ({
+  stateDir,
+  runs,
+}) => {
   const child = defineWorkflow({
     name: 'parked',
     ...base,
@@ -586,14 +599,16 @@ it('withdraws an unawaited parked child when the root body finishes', async () =
       return null;
     },
   });
-  const run = await runWorkflow(root, { stateDir, runId: 'withdraw', input: null });
+  const run = await runs.run(root, { stateDir, runId: 'withdraw', input: null });
   expect(run.status).toBe('completed');
   expect(run.children?.['child']?.status).toBe('cancelled');
   expect(run.steps['child/answer']?.status).toBe('withdrawn');
 });
 
-it('journals new frames without quadratic serialized child collections', async () => {
-  const stateDir = await directory();
+it('journals new frames without quadratic serialized child collections', async ({
+  stateDir,
+  runs,
+}) => {
   const sizes: number[] = [];
   const child = defineWorkflow({ name: 'empty', ...base, run: () => Promise.resolve(null) });
   const root = defineWorkflow({
@@ -607,16 +622,15 @@ it('journals new frames without quadratic serialized child collections', async (
       return null;
     },
   });
-  await runWorkflow(root, { stateDir, runId: '20', input: 20 });
-  await runWorkflow(root, { stateDir, runId: '40', input: 40 });
+  await runs.run(root, { stateDir, runId: '20', input: 20 });
+  await runs.run(root, { stateDir, runId: '40', input: 40 });
   expect(sizes[0]).toBeGreaterThan(0);
   expect(sizes[1]).toBeLessThan((sizes[0] ?? 0) * 2.8);
 });
 
-it.each([true, false])(
+it.for([true, false])(
   'rejects child/map frame collisions before committing ambiguous replay (child first: %s)',
-  async (childFirst) => {
-    const stateDir = await directory();
+  async (childFirst, { stateDir, runs }) => {
     const child = defineWorkflow({ name: 'empty', ...base, run: () => Promise.resolve(null) });
     const root = defineWorkflow({
       name: 'parent',
@@ -636,14 +650,16 @@ it.each([true, false])(
         return null;
       },
     });
-    await expect(runWorkflow(root, { stateDir, runId: 'collision', input: null })).rejects.toThrow(
+    await expect(runs.run(root, { stateDir, runId: 'collision', input: null })).rejects.toThrow(
       /collides|Duplicate child frame/u,
     );
   },
 );
 
-it('cancels a running child frame when the run is interrupted externally', async () => {
-  const stateDir = await directory();
+it('cancels a running child frame when the run is interrupted externally', async ({
+  stateDir,
+  runs,
+}) => {
   const controller = new AbortController();
   let started: (() => void) | undefined;
   const ready = new Promise<void>((resolve) => {
@@ -676,7 +692,7 @@ it('cancels a running child frame when the run is interrupted externally', async
     children: [child],
     run: (ctx) => ctx.workflow('child', child, null),
   });
-  const pending = runWorkflow(root, {
+  const pending = runs.run(root, {
     stateDir,
     runId: 'interrupt',
     input: null,
@@ -690,8 +706,10 @@ it('cancels a running child frame when the run is interrupted externally', async
   expect(saved.children?.['child']?.status).toBe('cancelled');
 });
 
-it('cancels a sibling map item child frame when the map aborts on another item failure', async () => {
-  const stateDir = await directory();
+it('cancels a sibling map item child frame when the map aborts on another item failure', async ({
+  stateDir,
+  runs,
+}) => {
   let started: (() => void) | undefined;
   const ready = new Promise<void>((resolve) => {
     started = resolve;
@@ -732,15 +750,17 @@ it('cancels a sibling map item child frame when the map aborts on another item f
       return null;
     },
   });
-  await expect(runWorkflow(root, { stateDir, runId: 'map-cancel', input: null })).rejects.toThrow(
+  await expect(runs.run(root, { stateDir, runId: 'map-cancel', input: null })).rejects.toThrow(
     'item failure',
   );
   const saved = await readRun({ stateDir, runId: 'map-cancel' });
   expect(saved.children?.['items/1/child']?.status).toBe('cancelled');
 });
 
-it('fails, rather than cancels, a child frame whose body throws its own AbortError', async () => {
-  const stateDir = await directory();
+it('fails, rather than cancels, a child frame whose body throws its own AbortError', async ({
+  stateDir,
+  runs,
+}) => {
   const child = defineWorkflow({
     name: 'child',
     ...base,
@@ -757,7 +777,7 @@ it('fails, rather than cancels, a child frame whose body throws its own AbortErr
       return null;
     },
   });
-  const run = await runWorkflow(root, { stateDir, runId: 'own-abort-error', input: null });
+  const run = await runs.run(root, { stateDir, runId: 'own-abort-error', input: null });
   expect(run.status).toBe('completed');
   expect(run.children?.['child']?.status).toBe('failed');
 });
@@ -768,8 +788,10 @@ const pause = () =>
   });
 const typesOf = (events: readonly WorkflowEvent[]) => events.map((event) => event.type);
 
-it('supersedes a failed child frame that a resumed run no longer invokes, once', async () => {
-  const stateDir = await directory();
+it('supersedes a failed child frame that a resumed run no longer invokes, once', async ({
+  stateDir,
+  runs,
+}) => {
   let invoke = true;
   let broken = true;
   const kid = defineWorkflow({
@@ -789,14 +811,14 @@ it('supersedes a failed child frame that a resumed run no longer invokes, once',
     },
   });
   const options = { stateDir, runId: 'supersede-failed' };
-  await expect(runWorkflow(root, { ...options, input: null })).rejects.toThrow('kid broke');
+  await expect(runs.run(root, { ...options, input: null })).rejects.toThrow('kid broke');
   const failed = (await readRun(options)).children?.['kid'];
   expect(failed).toMatchObject({ status: 'failed', error: 'kid broke before its first step' });
   await pause();
 
   invoke = false;
   const events: WorkflowEvent[] = [];
-  const resumed = await runWorkflow(root, {
+  const resumed = await runs.run(root, {
     ...options,
     resume: true,
     onEvent: (event) => {
@@ -821,7 +843,7 @@ it('supersedes a failed child frame that a resumed run no longer invokes, once',
 
   // A later plain resume replays the body again (frames exist) but retires nothing twice.
   const again: WorkflowEvent[] = [];
-  await runWorkflow(root, {
+  await runs.run(root, {
     ...options,
     resume: true,
     onEvent: (event) => {
@@ -835,13 +857,15 @@ it('supersedes a failed child frame that a resumed run no longer invokes, once',
   // Invoking the frame again with the same identity treats it like any unfinished prior frame.
   invoke = true;
   broken = false;
-  const revived = await runWorkflow(root, { ...options, resume: true });
+  const revived = await runs.run(root, { ...options, resume: true });
   expect(revived.children?.['kid']).toMatchObject({ status: 'completed', error: null });
   expect(revived.steps['kid/work']?.status).toBe('completed');
 });
 
-it('supersedes an externally cancelled child frame that a resume skips', async () => {
-  const stateDir = await directory();
+it('supersedes an externally cancelled child frame that a resume skips', async ({
+  stateDir,
+  runs,
+}) => {
   const controller = new AbortController();
   let invoke = true;
   let started: (() => void) | undefined;
@@ -879,7 +903,7 @@ it('supersedes an externally cancelled child frame that a resume skips', async (
     },
   });
   const options = { stateDir, runId: 'supersede-cancelled' };
-  const pending = runWorkflow(root, { ...options, input: null, signal: controller.signal });
+  const pending = runs.run(root, { ...options, input: null, signal: controller.signal });
   await ready;
   controller.abort(new Error('stop'));
   await expect(pending).rejects.toThrow('stop');
@@ -888,7 +912,7 @@ it('supersedes an externally cancelled child frame that a resume skips', async (
   await pause();
 
   invoke = false;
-  const resumed = await runWorkflow(root, { ...options, resume: true });
+  const resumed = await runs.run(root, { ...options, resume: true });
   expect(resumed.status).toBe('completed');
   expect(resumed.children?.['child']).toMatchObject({
     status: 'superseded',
@@ -900,8 +924,10 @@ it('supersedes an externally cancelled child frame that a resume skips', async (
   expect(resumed.steps['child/blocked']?.status).toBe('superseded');
 });
 
-it('supersedes, rather than cancels, a parked child frame the resumed body never invokes', async () => {
-  const stateDir = await directory();
+it('supersedes, rather than cancels, a parked child frame the resumed body never invokes', async ({
+  stateDir,
+  runs,
+}) => {
   let invoke = true;
   const child = defineWorkflow({
     name: 'question',
@@ -920,12 +946,12 @@ it('supersedes, rather than cancels, a parked child frame the resumed body never
     },
   });
   const options = { stateDir, runId: 'supersede-parked' };
-  const suspended = await runWorkflow(root, { ...options, input: null });
+  const suspended = await runs.run(root, { ...options, input: null });
   expect(suspended.children?.['child']?.status).toBe('suspended');
 
   invoke = false;
   const events: WorkflowEvent[] = [];
-  const resumed = await runWorkflow(root, {
+  const resumed = await runs.run(root, {
     ...options,
     resume: true,
     onEvent: (event) => {
@@ -943,8 +969,10 @@ it('supersedes, rather than cancels, a parked child frame the resumed body never
   expect(events.filter((event) => event.type === 'child.superseded')).toHaveLength(1);
 });
 
-it('still fails a resume that skips a failed frame holding a completed step, without superseding it', async () => {
-  const stateDir = await directory();
+it('still fails a resume that skips a failed frame holding a completed step, without superseding it', async ({
+  stateDir,
+  runs,
+}) => {
   let invoke = true;
   const child = defineWorkflow({
     name: 'partial',
@@ -963,13 +991,13 @@ it('still fails a resume that skips a failed frame holding a completed step, wit
     },
   });
   const options = { stateDir, runId: 'supersede-skipped-step' };
-  await expect(runWorkflow(root, { ...options, input: null })).rejects.toThrow('after a step');
+  await expect(runs.run(root, { ...options, input: null })).rejects.toThrow('after a step');
   const before = (await readRun(options)).children?.['child'];
 
   invoke = false;
   const events: WorkflowEvent[] = [];
   await expect(
-    runWorkflow(root, {
+    runs.run(root, {
       ...options,
       resume: true,
       onEvent: (event) => {
@@ -983,8 +1011,10 @@ it('still fails a resume that skips a failed frame holding a completed step, wit
   expect(typesOf(events)).not.toContain('child.superseded');
 });
 
-it('supersedes a grandchild that a revisited parent frame no longer invokes', async () => {
-  const stateDir = await directory();
+it('supersedes a grandchild that a revisited parent frame no longer invokes', async ({
+  stateDir,
+  runs,
+}) => {
   let callLeaf = true;
   const leaf = defineWorkflow({
     name: 'leaf',
@@ -1005,14 +1035,14 @@ it('supersedes a grandchild that a revisited parent frame no longer invokes', as
     run: (ctx) => ctx.workflow('middle', middle, null),
   });
   const options = { stateDir, runId: 'supersede-nested' };
-  await expect(runWorkflow(root, { ...options, input: null })).rejects.toThrow('leaf broke');
+  await expect(runs.run(root, { ...options, input: null })).rejects.toThrow('leaf broke');
   expect((await readRun(options)).children).toMatchObject({
     middle: { status: 'failed' },
     'middle/leaf': { status: 'failed', parent: 'middle' },
   });
 
   callLeaf = false;
-  const resumed = await runWorkflow(root, { ...options, resume: true });
+  const resumed = await runs.run(root, { ...options, resume: true });
   expect(resumed.children).toMatchObject({
     middle: { status: 'completed', error: null },
     'middle/leaf': { status: 'superseded', error: 'leaf broke', parent: 'middle' },
@@ -1023,10 +1053,9 @@ it('supersedes a grandchild that a revisited parent frame no longer invokes', as
 // owns no completed or settled work now adopts the new identity and keeps the old one in history.
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
-it.each([true, false])(
+it.for([true, false])(
   'redefines a failed child frame after version bumps and keeps the history (declared: %s)',
-  async (declared) => {
-    const stateDir = await directory();
+  async (declared, { stateDir, runs }) => {
     let version = '1';
     let broken = true;
     const root = () => {
@@ -1044,7 +1073,7 @@ it.each([true, false])(
       });
     };
     const options = { stateDir, runId: `redefine-${String(declared)}` };
-    await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+    await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
     const first = (await readRun(options)).children?.['kid'];
     expect(first).not.toHaveProperty('redefinitions');
 
@@ -1052,7 +1081,7 @@ it.each([true, false])(
     version = '2';
     const failedAgain: WorkflowEvent[] = [];
     await expect(
-      runWorkflow(root(), {
+      runs.run(root(), {
         ...options,
         resume: true,
         onEvent: (event) => {
@@ -1078,7 +1107,7 @@ it.each([true, false])(
     version = '3';
     broken = false;
     const events: WorkflowEvent[] = [];
-    const resumed = await runWorkflow(root(), {
+    const resumed = await runs.run(root(), {
       ...options,
       resume: true,
       onEvent: (event) => {
@@ -1103,7 +1132,7 @@ it.each([true, false])(
     ]);
 
     // An unchanged re-invocation carries the history forward instead of rebuilding it.
-    const replayed = await runWorkflow(root(), { ...options, resume: true });
+    const replayed = await runs.run(root(), { ...options, resume: true });
     expect(replayed.children?.['kid']?.redefinitions).toEqual(
       saved.children?.['kid']?.redefinitions,
     );
@@ -1118,8 +1147,7 @@ it.for([
   { declared: false, change: 'input' },
 ] as const)(
   'redefines a failed child frame after a $change change (declared: $declared)',
-  async ({ declared, change }) => {
-    const stateDir = await directory();
+  async ({ declared, change }, { stateDir, runs }) => {
     let changed = false;
     let broken = true;
     const root = () => {
@@ -1141,11 +1169,11 @@ it.for([
       });
     };
     const options = { stateDir, runId: `redefine-${change}-${String(declared)}` };
-    await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+    await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
     const before = (await readRun(options)).children?.['kid'];
     changed = true;
     broken = false;
-    const resumed = await runWorkflow(root(), { ...options, resume: true });
+    const resumed = await runs.run(root(), { ...options, resume: true });
     expect(resumed.status).toBe('completed');
     const after = (await readRun(options)).children?.['kid'];
     expect(after?.status).toBe('completed');
@@ -1162,10 +1190,9 @@ it.for([
   },
 );
 
-it.each([true, false])(
+it.for([true, false])(
   'redefines a cancelled child frame on resume (declared: %s)',
-  async (declared) => {
-    const stateDir = await directory();
+  async (declared, { stateDir, runs }) => {
     const controller = new AbortController();
     let version = '1';
     let started: (() => void) | undefined;
@@ -1204,7 +1231,7 @@ it.each([true, false])(
       });
     };
     const options = { stateDir, runId: `redefine-cancelled-${String(declared)}` };
-    const pending = runWorkflow(root(), { ...options, input: null, signal: controller.signal });
+    const pending = runs.run(root(), { ...options, input: null, signal: controller.signal });
     await ready;
     controller.abort(new Error('stop'));
     await expect(pending).rejects.toThrow('stop');
@@ -1212,7 +1239,7 @@ it.each([true, false])(
     await pause();
 
     version = '2';
-    const resumed = await runWorkflow(root(), { ...options, resume: true });
+    const resumed = await runs.run(root(), { ...options, resume: true });
     expect(resumed.status).toBe('completed');
     expect(resumed.children?.['kid']).toMatchObject({
       status: 'completed',
@@ -1222,8 +1249,10 @@ it.each([true, false])(
   },
 );
 
-it('redefines a superseded child frame that a later resume invokes again', async () => {
-  const stateDir = await directory();
+it('redefines a superseded child frame that a later resume invokes again', async ({
+  stateDir,
+  runs,
+}) => {
   let version = '1';
   let invoke = true;
   const root = () => {
@@ -1245,14 +1274,14 @@ it('redefines a superseded child frame that a later resume invokes again', async
     });
   };
   const options = { stateDir, runId: 'redefine-superseded' };
-  await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+  await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
   invoke = false;
-  await runWorkflow(root(), { ...options, resume: true });
+  await runs.run(root(), { ...options, resume: true });
   expect((await readRun(options)).children?.['kid']?.status).toBe('superseded');
 
   invoke = true;
   version = '2';
-  const resumed = await runWorkflow(root(), { ...options, resume: true });
+  const resumed = await runs.run(root(), { ...options, resume: true });
   expect(resumed.children?.['kid']).toMatchObject({
     status: 'completed',
     workflow: { version: '2' },
@@ -1269,8 +1298,7 @@ it.for([
   { declared: false, change: 'input' },
 ] as const)(
   'still refuses a $change change on a completed child frame (declared: $declared)',
-  async ({ declared, change }) => {
-    const stateDir = await directory();
+  async ({ declared, change }, { stateDir, runs }) => {
     let changed = false;
     const root = () => {
       const kid = defineWorkflow({
@@ -1291,9 +1319,9 @@ it.for([
       });
     };
     const options = { stateDir, runId: `completed-${change}-${String(declared)}` };
-    await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('tail');
+    await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('tail');
     changed = true;
-    const refusal = runWorkflow(root(), { ...options, resume: true });
+    const refusal = runs.run(root(), { ...options, resume: true });
     await expect(refusal).rejects.toThrow(/Child frame kid changed: kid@1 -> kid@[12]/u);
     await expect(refusal).rejects.not.toThrow(/accept-code-change/u);
     // The declared tree is checked before any effect; an input change is seen only at invocation.
@@ -1368,16 +1396,15 @@ it.for(
   ]),
 )(
   'refuses to redefine a failed frame holding $holds (declared: $declared)',
-  async ({ declared, terminal, work }) => {
-    const stateDir = await directory();
+  async ({ declared, terminal, work }, { stateDir, runs }) => {
     const { root, bump } = holdingWork(declared, work);
     const options = {
       stateDir,
       runId: `holding-${terminal.replace('/', '-')}-${String(declared)}`,
     };
-    await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+    await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
     bump();
-    const refusal = runWorkflow(root(), { ...options, resume: true });
+    const refusal = runs.run(root(), { ...options, resume: true });
     await expect(refusal).rejects.toThrow(/Child frame kid changed: kid@1 -> kid@2/u);
     await expect(refusal).rejects.toThrow(
       /saved frame is failed, not completed: to retry a fixed child, keep its name, version, input and schemas and resume with --accept-code-change/u,
@@ -1393,10 +1420,9 @@ it.for(
   },
 );
 
-it.each([true, false])(
+it.for([true, false])(
   'refuses to redefine a failed frame whose settled map ran through a parent bound view (declared: %s)',
-  async (declared) => {
-    const stateDir = await directory();
+  async (declared, { stateDir, runs }) => {
     let version = '1';
     const root = () => {
       let shared: Parameters<WorkflowDefinition<null, null>['run']>[0] | undefined;
@@ -1423,13 +1449,13 @@ it.each([true, false])(
       });
     };
     const options = { stateDir, runId: `bound-map-${String(declared)}` };
-    await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+    await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
     expect((await readRun(options)).maps?.['shared/items']).toMatchObject({
       frame: 'kid',
       items: [{ status: 'completed', steps: [], maps: [] }],
     });
     version = '2';
-    const refusal = runWorkflow(root(), { ...options, resume: true });
+    const refusal = runs.run(root(), { ...options, resume: true });
     await expect(refusal).rejects.toThrow(/Child frame kid changed: kid@1 -> kid@2/u);
     await expect(refusal).rejects.toThrow(
       'Its identity cannot be redefined because it holds completed or settled work (shared/items).',
@@ -1456,8 +1482,10 @@ function sharedItems(state: { broken: boolean }) {
     });
 }
 
-it('lets a child adopt an unfinished root map it commits through a bound view', async () => {
-  const stateDir = await directory();
+it('lets a child adopt an unfinished root map it commits through a bound view', async ({
+  stateDir,
+  runs,
+}) => {
   const state = { broken: true };
   const items = sharedItems(state);
   let inChild = false;
@@ -1485,7 +1513,7 @@ it('lets a child adopt an unfinished root map it commits through a bound view', 
     });
   };
   const options = { stateDir, runId: 'adopted-map' };
-  await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow(
+  await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow(
     'Map concurrency must be a positive integer.',
   );
   const unfinished = (await readRun(options)).maps?.['shared/items'];
@@ -1494,14 +1522,14 @@ it('lets a child adopt an unfinished root map it commits through a bound view', 
   // The root never committed an item, so the child that commits it now owns the journal.
   state.broken = false;
   inChild = true;
-  await expect(runWorkflow(root(), { ...options, resume: true })).rejects.toThrow('kid broke');
+  await expect(runs.run(root(), { ...options, resume: true })).rejects.toThrow('kid broke');
   expect((await readRun(options)).maps?.['shared/items']).toMatchObject({
     frame: 'kid',
     seq: unfinished?.seq,
     items: [{ status: 'completed', steps: [], maps: [] }],
   });
   n = 2;
-  const refusal = runWorkflow(root(), { ...options, resume: true });
+  const refusal = runs.run(root(), { ...options, resume: true });
   await expect(refusal).rejects.toThrow(/Child frame kid changed: kid@1 -> kid@1/u);
   await expect(refusal).rejects.toThrow(
     'Its identity cannot be redefined because it holds completed or settled work (shared/items).',
@@ -1509,8 +1537,10 @@ it('lets a child adopt an unfinished root map it commits through a bound view', 
   expect((await readRun(options)).children?.['kid']).not.toHaveProperty('redefinitions');
 });
 
-it('refuses to run a settled map committed in a child frame from another frame', async () => {
-  const stateDir = await directory();
+it('refuses to run a settled map committed in a child frame from another frame', async ({
+  stateDir,
+  runs,
+}) => {
   const items = sharedItems({ broken: false });
   let atRoot = false;
   const root = () => {
@@ -1534,20 +1564,19 @@ it('refuses to run a settled map committed in a child frame from another frame',
     });
   };
   const options = { stateDir, runId: 'moved-map' };
-  await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('kid broke');
+  await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('kid broke');
   const committed = (await readRun(options)).maps?.['shared/items'];
   expect(committed).toMatchObject({ frame: 'kid', items: [{ status: 'completed' }] });
   atRoot = true;
-  await expect(runWorkflow(root(), { ...options, resume: true })).rejects.toThrow(
+  await expect(runs.run(root(), { ...options, resume: true })).rejects.toThrow(
     'Settled map shared/items committed work in child frame kid but is now invoked at the root; a settled map stays in the frame that committed it.',
   );
   expect((await readRun(options)).maps?.['shared/items']).toEqual(committed);
 });
 
-it.each([true, false])(
+it.for([true, false])(
   'refuses to redefine a suspended child frame (declared: %s)',
-  async (declared) => {
-    const stateDir = await directory();
+  async (declared, { stateDir, runs }) => {
     let version = '1';
     const root = () => {
       const kid = defineWorkflow({
@@ -1566,9 +1595,9 @@ it.each([true, false])(
       });
     };
     const options = { stateDir, runId: `redefine-suspended-${String(declared)}` };
-    expect((await runWorkflow(root(), { ...options, input: null })).status).toBe('suspended');
+    expect((await runs.run(root(), { ...options, input: null })).status).toBe('suspended');
     version = '2';
-    const refusal = runWorkflow(root(), { ...options, resume: true });
+    const refusal = runs.run(root(), { ...options, resume: true });
     await expect(refusal).rejects.toThrow(/Child frame kid changed: kid@1 -> kid@2/u);
     await expect(refusal).rejects.toThrow(/saved frame is suspended, not completed/u);
     await expect(refusal).rejects.not.toThrow(/cannot be redefined/u);
@@ -1576,8 +1605,10 @@ it.each([true, false])(
   },
 );
 
-it('refuses a child frame whose parent changed at the same ID, even when unfinished', async () => {
-  const stateDir = await directory();
+it('refuses a child frame whose parent changed at the same ID, even when unfinished', async ({
+  stateDir,
+  runs,
+}) => {
   let wrapped = false;
   const kid = defineWorkflow({
     name: 'kid',
@@ -1598,20 +1629,22 @@ it('refuses a child frame whose parent changed at the same ID, even when unfinis
         : ctx.scope('a', () => ctx.workflow('kid', kid, null)),
   });
   const options = { stateDir, runId: 'redefine-parent' };
-  await expect(runWorkflow(root, { ...options, input: null })).rejects.toThrow('kid broke');
+  await expect(runs.run(root, { ...options, input: null })).rejects.toThrow('kid broke');
   expect((await readRun(options)).children?.['a/kid']).toMatchObject({
     status: 'failed',
     parent: null,
   });
   wrapped = true;
-  await expect(runWorkflow(root, { ...options, resume: true })).rejects.toThrow(
+  await expect(runs.run(root, { ...options, resume: true })).rejects.toThrow(
     /Child frame a\/kid changed: kid@1 -> kid@1/u,
   );
   expect((await readRun(options)).children?.['a/kid']).not.toHaveProperty('redefinitions');
 });
 
-it('refuses at construction to redefine a failed declared child that a committed map item owns', async () => {
-  const stateDir = await directory();
+it('refuses at construction to redefine a failed declared child that a committed map item owns', async ({
+  stateDir,
+  runs,
+}) => {
   let version = '1';
   let bodies = 0;
   const root = () => {
@@ -1637,7 +1670,7 @@ it('refuses at construction to redefine a failed declared child that a committed
     });
   };
   const options = { stateDir, runId: 'redefine-owned' };
-  await expect(runWorkflow(root(), { ...options, input: null })).rejects.toThrow('tail');
+  await expect(runs.run(root(), { ...options, input: null })).rejects.toThrow('tail');
   const saved = await readRun(options);
   expect(saved.children?.['items/0/kid']?.status).toBe('failed');
   expect(saved.maps?.['items']?.items[0]).toMatchObject({
@@ -1645,7 +1678,7 @@ it('refuses at construction to redefine a failed declared child that a committed
     children: ['items/0/kid'],
   });
   version = '2';
-  const refusal = runWorkflow(root(), { ...options, resume: true });
+  const refusal = runs.run(root(), { ...options, resume: true });
   await expect(refusal).rejects.toMatchObject({ code: 'run.incompatible' });
   await expect(refusal).rejects.toThrow(
     'Its identity cannot be redefined because the committed settled map items item 0 owns it.',
@@ -1655,8 +1688,10 @@ it('refuses at construction to redefine a failed declared child that a committed
 
 // Literal addDirs membership is transitive (#707): each child is checked against its immediate
 // parent's delegated roles, so a grandchild cannot regain a directory its middle parent dropped.
-it('refuses a grandchild Claude directory that its middle parent role lacks, under requireGrants', async () => {
-  const stateDir = await directory();
+it('refuses a grandchild Claude directory that its middle parent role lacks, under requireGrants', async ({
+  stateDir,
+  runs,
+}) => {
   const requests: (readonly string[] | undefined)[] = [];
   const reader = (addDirs: string[]) =>
     defineRoster({ reader: { harness: 'claude', tools: ['Read', 'Grep', 'Glob'], addDirs } });
@@ -1693,7 +1728,7 @@ it('refuses a grandchild Claude directory that its middle parent role lacks, und
       return null;
     },
   });
-  const run = await runWorkflow(parent, {
+  const run = await runs.run(parent, {
     stateDir,
     runId: 'grandchild-dirs',
     input: null,
