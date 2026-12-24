@@ -45,6 +45,7 @@ import {
   stepErrorKind,
   type RootCauseSummary,
 } from './failure-kind.js';
+import { validToolUses } from './event-line.js';
 
 /** Inspection states are derived; stale never overwrites the checkpoint status. @internal */
 export type InspectionStatus = RunRecord['status'] | 'stale';
@@ -353,9 +354,7 @@ function optionalAgentFields(
   const value = attempt?.diagnostics?.['toolUses'];
   const promptTemplate = (attempt?.request ?? step.request)?.promptTemplate;
   return {
-    ...(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-      ? { toolUses: value }
-      : {}),
+    ...(validToolUses(value) ? { toolUses: value } : {}),
     ...(step.warnings?.length ? { warnings: boundedWarnings(step.warnings) } : {}),
     ...(promptTemplate === undefined ? {} : { promptTemplate }),
   };
