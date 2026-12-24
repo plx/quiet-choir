@@ -1,6 +1,15 @@
 // What `worktrees.setup` puts in a checkout stays out of the captured snapshot, also when an agent
-// commits it, forces it in or changes the ignore rules (#913).
-import { access, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+// commits it, forces it in or changes the ignore rules (#913, #924).
+import {
+  access,
+  appendFile,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, vi } from 'vitest';
 import {
@@ -161,6 +170,76 @@ describe.for([
     ).toBe('mine');
     expect(warnings).toEqual([warning(name)]);
   });
+});
+
+it.for([
+  ['a per-call checkout', call, ['.gitignore', 'a.txt']],
+  ['the next step on a handle', onHandle('edit', 'next'), ['.gitignore', 'a.txt', 'next.txt']],
+] as const)(
+  'captures the change when the agent ignores what setup created, in %s',
+  async ([, body, changed]) => {
+    const { output, warnings } = await start(
+      body,
+      {
+        async edit(cwd) {
+          await edit(cwd);
+          await appendFile(join(cwd, '.gitignore'), 'node_modules\nlib/\n');
+        },
+        next: (cwd) => writeFile(join(cwd, 'next.txt'), 'next\n'),
+      },
+      {
+        async setup(context) {
+          await link(context);
+          await mkdir(join(context.path, 'lib'), { recursive: true });
+          await writeFile(join(context.path, 'lib', 'built.js'), 'built\n');
+        },
+      },
+    ).run();
+    expect(output).toMatchObject({ files: changed.map((path) => ({ path })) });
+    expect(warnings).toBeUndefined();
+  },
+);
+
+it('captures the change when captureExclude names what Git ignores', async () => {
+  const { output } = await start(
+    call,
+    {
+      async edit(cwd) {
+        await edit(cwd);
+        await writeFile(join(cwd, '.env'), secret);
+        await mkdir(join(cwd, 'node_modules'));
+        await writeFile(join(cwd, 'node_modules', 'x.js'), 'x\n');
+      },
+    },
+    { captureExclude: ['node_modules/**', '.env'] },
+  ).run();
+  expect(output).toMatchObject({ files: [{ path: 'a.txt', status: 'modified' }] });
+});
+
+it('captures the change when the agent links the directory where setup created a file', async () => {
+  const { output, warnings } = await start(
+    call,
+    {
+      async edit(cwd) {
+        await rename(join(cwd, 'dist'), join(cwd, 'out'));
+        await symlink('out', join(cwd, 'dist'));
+      },
+    },
+    {
+      async setup({ path }) {
+        await writeFile(join(path, '.gitignore'), '');
+        await writeFile(join(path, 'dist', 'built.js'), 'built\n');
+      },
+    },
+  ).run();
+  expect(await snapshot(output)).toEqual([
+    '.gitignore',
+    'a.txt',
+    'dist',
+    'out/built.js',
+    'out/kept.js',
+  ]);
+  expect(warnings).toBeUndefined();
 });
 
 it('captures tracked edits as before, also beside prepared files', async () => {

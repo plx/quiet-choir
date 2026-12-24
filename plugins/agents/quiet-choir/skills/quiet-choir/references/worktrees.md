@@ -606,8 +606,9 @@ modifies are captured like agent edits; setup should only add untracked or ignor
 
 This also holds when the agent commits everything, runs `git add --force .env`, or removes the rule
 that ignores `.env`. The snapshot then has the starting commit's state for these names, usually no
-file, and the run warns with the names. An `access: 'read'` call does not fail over them. The limits
-are:
+file, and the run warns with the names. An `access: 'read'` call does not fail over them. An agent
+may also add a prepared name such as `node_modules` to `.gitignore`, and that edit is captured like
+any other. The limits are:
 
 - **Only the snapshot is protected.** The agent can read the file. An agent that pushes a commit
   itself, or makes a branch, can still publish it.

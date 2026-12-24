@@ -398,3 +398,20 @@ need it. The price is the guarantee of #770: in a shared checkout, nobody can te
 overlapping readers wrote a file. So one stray write would fail all of them, or leave verdicts about
 a tree that was not the pinned commit. A pool behind `access: 'read'` can still follow without an
 API change, which is why the guide does not promise readers a checkout of their own.
+
+## Amendment: exclusions that Git accepts (#924, 2026-12-24)
+
+Capture passed each setup path and each `captureExclude` pattern to `git add` as an exclusion. Git
+exits with 1 when the text of a pathspec before its first wildcard names an ignored path, or
+something in one, and it makes no exception for an exclusion. So a step failed after the agent's
+work when the agent added a linked `node_modules` to `.gitignore`. With `captureExclude: ['tmp/**']`
+in a repository that ignores `tmp/`, a step that wrote there failed too. Git also refuses an
+exclusion that names something behind a symbolic link.
+
+- Every exclusion is now a glob with a wildcard in its first segment that changes nothing, such as
+  `[n]ode_modules` and `[n]ode_modules/**`. Neither refusal applies to such a pathspec.
+- Asking `git check-ignore` first was the alternative. It takes another process for each capture,
+  refuses a path behind a symbolic link itself, and cannot answer for a pattern.
+- The wildcard needs an ASCII letter or digit, `_` or `-` in the first segment. A backslash would
+  work for every name, but Git on Windows reads it as a separator. A name without such a character
+  is passed as before.

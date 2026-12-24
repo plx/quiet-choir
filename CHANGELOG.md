@@ -23,6 +23,13 @@
   now claims the steps, settled maps and child frames that the item had completed, and has
   `attempts: 1`. The mapper does not run again. A run that already failed this way must be forked.
   ADR 0008 names two rare kinds of work that are still not claimed.
+- Keep an isolated step's work when the agent ignores what `worktrees.setup` created (#924; amends
+  ADR 0022). If setup linked `node_modules` and the agent added that name to `.gitignore`, the
+  capture failed with Git's `The following paths are ignored`, and the step failed after the agent
+  had done its work. The same happened with a `worktrees.captureExclude` pattern that starts with an
+  ignored name, such as `tmp/**` in a repository that ignores `tmp/`, and when the agent replaced a
+  directory that holds a file from setup with a symbolic link. Such a step now succeeds, and its
+  snapshot holds the agent's change without the files that setup created.
 - Fail a prompt template that prints a null (#777; amends ADR 0064). It printed the word `None` in
   the agent's prompt, and nothing reported it. The render now throws a `PromptError` of kind
   `PrintedNull` before the agent call, with the template, the line and the ways out. A template that
