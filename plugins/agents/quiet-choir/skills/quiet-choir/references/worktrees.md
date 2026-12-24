@@ -662,8 +662,11 @@ and its resumes; `--skip-config none` reads it again.
 **The command runs only after a person approved its exact text for this repository on this
 machine**, in a terminal: `configuration approve [PATH]`. Until then a run prints a notice at its
 start and fails with a configuration error at its first new checkout, before the step starts. After
-the approval, resume it. `tick` skips such a run as `configuration`, and it keeps waiting.
-`configuration approvals` lists the approvals, and `configuration revoke [PATH]` removes one.
+the approval, resume it. `tick` skips a run that already has checkouts as `configuration`, and it
+keeps waiting. A run without checkouts is resumed, and fails at its first one; later ticks leave it
+alone, so resume it by hand after the approval. `configuration approvals` lists the approvals, and
+`configuration revoke [PATH]` removes one. A revoke that exits 1 removed nothing: name the
+repository as `configuration approvals` lists it.
 
 **Never approve a project command, or pass it with `--hook`, unless your user has seen it and told
 you to.** Show your user the command and the approve command from the message. In CI or a cloud

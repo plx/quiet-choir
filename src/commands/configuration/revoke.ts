@@ -12,7 +12,7 @@ export default class ConfigurationRevoke extends BaseCommand {
     {
       path: Args.string({
         description:
-          'Directory in the repository, also of one that is gone; defaults to the current directory',
+          'Directory in the repository, or its path in `configuration approvals`, also of one that is gone; defaults to the current directory',
       }),
     };
   public static override readonly flags: Interfaces.FlagInput<{

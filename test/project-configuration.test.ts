@@ -23,6 +23,7 @@ import { approvalsPath, removeApprovals, saveApproval } from '../src/workflow/lo
 import { WorkflowExecutor } from '../src/workflow/loader/executor.js';
 import { inspectRun } from '../src/workflow/loader/inspection.js';
 import type { ExecuteWorkflowPlan, WorkflowCommandResult } from '../src/workflow/loader/model.js';
+import { StartWorkflowExecutor } from '../src/workflow/loader/start.js';
 import { TickWorkflowExecutor } from '../src/workflow/loader/tick.js';
 import { analyzeTypecheckEntrypoint } from '../src/workflow/typecheck/plan.js';
 import { TypecheckProgramCache } from '../src/workflow/typecheck/program-cache.js';
@@ -354,7 +355,16 @@ describe('while a run works', () => {
     expect(await run.inspect()).toContain('quiet-choir.json, not approved)');
   });
 
-  it('an edit of the file reaches only the next execution, which needs its own approval', async () => {
+  it('an edit of the file does not reach the running execution', async () => {
+    await configure(hook(logs('old')));
+    await approve(logs('old'));
+    const edit = () => configure(hook(logs('new')));
+    const run = await cli('map', { work: { 'each/0/edit-a': edit } });
+    expect(completed(await run.execute()).run.status).toBe('completed');
+    expect(await logged()).toEqual(['old', 'old', 'old']);
+  });
+
+  it('an edit of the file reaches the next execution, which needs its own approval', async () => {
     await configure(hook(logs('old')));
     await approve(logs('old'));
     const run = await cli('nap', { work: { early: () => configure(hook(logs('new'))) } });
@@ -498,6 +508,60 @@ describe('a resume', () => {
     });
     expect(existsSync(join(root, 'state'))).toBe(false);
     expect(completed(await run.execute({ skipConfig: ['project'] })).run.status).toBe('completed');
+  });
+});
+
+describe('workflow start', () => {
+  /** Resume the run in the background, with a runner that only writes its PID and a document. */
+  async function notices() {
+    const marker = join(root, 'pid');
+    await rm(marker, { force: true });
+    const pid = async () => (existsSync(marker) ? Number(await readFile(marker, 'utf8')) : 0);
+    const script = `require('fs').writeFileSync(process.argv[1], String(process.pid)); console.log('{"ok":true}')`;
+    const result = await new StartWorkflowExecutor({
+      commandLauncher: ['qc'],
+      signal: runs.signal,
+      pollIntervalMs: 10,
+      observeRun: async () => {
+        const run = await readRun({ runId: 'run', stateDir: join(root, 'state') });
+        // The real runner of a completed run records no execution.
+        const executions = run.status === 'completed' ? [] : [{ n: 99, pid: await pid() }];
+        return { status: run.status, ownerPid: null, executions };
+      },
+    }).execute({
+      kind: 'workflow.start',
+      runId: 'run',
+      resume: true,
+      stateDir: join(root, 'state'),
+      cwd: root,
+      argv: [process.execPath, '-e', script, marker],
+      timeoutMs: 30_000,
+      killGraceMs: 100,
+    });
+    if (!result.ok) throw new Error(result.message);
+    return result.notices;
+  }
+
+  it('has the notice of the run, with the reason why the approval does not count', async () => {
+    await configure(hook(logs('new')));
+    await approve(logs('old'));
+    const run = await cli('late');
+    completed(await run.execute());
+    const [other] = await notices();
+    expect(other).toContain('you approved another one on this machine (echo old');
+    expect(run.said()).toEqual([`warn: ${String(other)}`]);
+    await approve(logs('new'));
+    await writeFile(approvalsPath(), '{');
+    completed(await run.resume());
+    const [broken] = await notices();
+    expect(broken).toContain(`because ${approvalsPath()} cannot be read: it is not valid JSON.`);
+    expect(run.said()).toEqual([`warn: ${String(broken)}`]);
+  });
+
+  it('says nothing for the resume of a completed run', async () => {
+    await configure(hook('exit 1'));
+    completed(await (await cli('plain')).execute());
+    expect(await notices()).toEqual([]);
   });
 });
 

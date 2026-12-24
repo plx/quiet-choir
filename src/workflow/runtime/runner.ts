@@ -551,7 +551,7 @@ export interface RunOptions extends WorkflowCodeOptions {
    * @internal
    */
   readonly configuration?: {
-    /** The flags. */
+    /** The project file and the flags. */
     readonly layers?: readonly ConfigurationLayer[];
     /**
      * Whether this run, or the run that a dry run stands for, uses a fixture harness for every

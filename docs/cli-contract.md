@@ -804,10 +804,10 @@ spawns, so with `--kill-orphans` start stops its identity-confirmed children the
 `status` is the saved status when start returned: `running`, or `completed`, `failed` or `suspended`
 when the runner already finished. `notices` is a list of texts, normally empty: what the run says at
 its start about the command of the repository's [project file](#project-file-and-approvals), such as
-that nobody approved it. Start prints them on stderr too. `next` holds `inspect --json --summary`
-and `inspect --watch` entries. The text form prints `Started run ID (runner PID n, status s).` (for
-a resume, `Resumed run ID …`) with `Log:`, `Result:` and `Next:` lines. The runner's own exit and
-document stay in the result file.
+that nobody approved it, or why an approval does not count. Start prints them on stderr too. `next`
+holds `inspect --json --summary` and `inspect --watch` entries. The text form prints
+`Started run ID (runner PID n, status s).` (for a resume, `Resumed run ID …`) with `Log:`, `Result:`
+and `Next:` lines. The runner's own exit and document stay in the result file.
 
 Failures use the ordinary `workflow.error` document with an added `launch` field
 `{runId, pid, log, result, exitCode, signal}`: the run ID passed to the runner, its PID (null when
@@ -1163,8 +1163,11 @@ harness or `--skip-config project`.
   `{gitDirectory, repositoryId, setting, command, approvedAt, counts}`. `counts` is false when the
   repository is gone or another one is at its path. If the file cannot be read, `ok` is false,
   `problem` says why, and the exit is 1.
-- `configuration revoke [PATH]` removes the approval of one repository, and `--all` every one. It
-  exits 0 also when there was none, and needs no terminal.
+- `configuration revoke [PATH]` removes the approval of one repository, and `--all` every one.
+  `PATH` is a directory in the repository, or the path that `configuration approvals` lists, also of
+  a repository that is gone. It exits 0 also when there was none, and needs no terminal. It exits 1
+  and removes nothing when the file cannot be read, or when Git cannot say which repository is
+  meant, such as for a linked worktree that you deleted: the approval may still count.
 
 ## File and stdin input
 

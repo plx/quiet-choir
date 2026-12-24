@@ -259,6 +259,22 @@ Approve it for ${repo} on this machine? Type yes: `,
     expect(questions[1]).toMatch(/\n\nThis replaces: npm ci \(approved \d{4}-\d\d-\d\d\)\n\n/u);
   });
 
+  it('names the repository, not the linked worktree, because all of them share the approval', async () => {
+    const repo = await repository();
+    const feature = join(root, 'feature');
+    git(repo, 'worktree', 'add', '-q', '--detach', feature);
+    const { approve, questions } = approver('yes');
+    const words = `for ${repo}`;
+    expect(await approve(feature)).toMatchObject({
+      message: `Approved ${words} on this machine: npm ci`,
+    });
+    expect(questions[0]).toContain(`${join(feature, 'quiet-choir.json')} asks quiet-choir to run`);
+    expect(questions[0]).toContain(`Approve it ${words} on this machine? Type yes: `);
+    expect(await approve(feature)).toMatchObject({
+      message: expect.stringMatching(/^Already approved on .* for .*\/app: npm ci$/u) as unknown,
+    });
+  });
+
   it('saves the text that it showed, although the file changes during the question', async () => {
     const repo = await repository();
     const { approve } = approver(async () => {
@@ -432,5 +448,49 @@ describe('the commands', () => {
     expect(both.error).toMatchObject({ oclif: { exit: 2 } });
     await cli.run(ConfigurationRevoke, ['--all']);
     expect(await left()).toEqual([]);
+  });
+
+  it('revoke fails when it cannot say which repository is meant, and names the way out', async ({
+    cli,
+  }) => {
+    const repo = await repository();
+    const [feature, plain] = [join(root, 'feature'), join(root, 'plain')];
+    git(repo, 'worktree', 'add', '-q', '--detach', feature);
+    await mkdir(join(repo, 'sub'));
+    await mkdir(plain);
+    // Without any approval there is none for this path either.
+    expect(await cli.run(ConfigurationRevoke, [plain])).toMatchObject({
+      error: undefined,
+      stdout: 'There is no approval on this machine.',
+    });
+    await saveApproval(join(repo, '.git'), 'npm ci');
+    git(repo, 'worktree', 'remove', feature);
+    const refused = async (path: string, why: string) => {
+      const result = await cli.run(ConfigurationRevoke, [path]);
+      expect(result.error).toMatchObject({ oclif: { exit: 1 } });
+      expect(result.stdout).toBe('');
+      const [first, second] = result.stderr.split('\n');
+      expect(first).toContain(
+        `Nothing was removed, because Git cannot say to which repository ${path} belongs: ${why}`,
+      );
+      expect(second).toMatch(/ configuration approvals lists it, or use --all\.$/u);
+      expect((await readApprovals()).approvals).toHaveLength(1);
+    };
+    await refused(feature, 'this path does not exist.');
+    await refused(plain, 'Git rev-parse failed: ');
+    const path = process.env['PATH'];
+    vi.stubEnv('PATH', plain);
+    await refused(join(repo, 'sub'), 'Cannot start git.');
+    vi.stubEnv('PATH', path);
+    // The path that `configuration approvals` lists works, and so does a linked worktree.
+    git(repo, 'worktree', 'add', '-q', '--detach', feature);
+    const removed = await cli.run(ConfigurationRevoke, [feature]);
+    expect(removed.stdout).toContain(`Removed the approval for ${repo}: npm ci\n`);
+    // With approvals of others only, the answer names the repository that Git found.
+    await saveApproval(join(await repository('other'), '.git'), 'npm ci');
+    expect(await cli.run(ConfigurationRevoke, [feature])).toMatchObject({
+      error: undefined,
+      stdout: `There is no approval for ${repo}.`,
+    });
   });
 });

@@ -128,11 +128,14 @@ export default defineWorkflow({ name: 'flow', version: '1', input: z.object({}),
   assert.ok(skipped[0].message.includes(approve), skipped[0].message);
   assert.ok(skipped[0].message.includes(join(root, 'xdg/quiet-choir/approvals.json')));
 
-  // The notice of a run in the background is also the one of its start.
+  // The notice of a run in the background is also the one of its start, with the same cause.
+  await saveApproval(join(repo, '.git'), 'echo given up');
   const started = cli(0, 'start', 'flow.ts', '--run-id', 's', ...state, '--json');
-  const { notices } = json(started);
+  const { notices, log: runnerLog } = json(started);
   assert.equal(notices.length, 1);
   assert.ok(notices[0].includes(approve), notices[0]);
+  assert.match(notices[0], /you approved another one on this machine \(echo given up, on /u);
+  assert.ok(readFileSync(runnerLog, 'utf8').includes(notices[0]), notices[0]);
   assert.ok(started.stderr.includes(notices[0]), started.stderr);
   cli(1, 'inspect', 's', ...state, '--watch');
 

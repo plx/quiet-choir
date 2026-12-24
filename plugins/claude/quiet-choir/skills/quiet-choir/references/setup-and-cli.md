@@ -246,7 +246,8 @@ user/profile defaults are inspected separately, without printing secrets. Projec
 override those defaults. Exported `probeHarnessContracts` supports CI. `harnesses` in run metadata
 and inspect records first live-use binary/version; version drift warns on resume without
 invalidating completed results, and a run on an untested version records one `harnessWarnings` entry
-naming `configuration doctor`. The configuration topic has one command, `configuration doctor`. See
+naming `configuration doctor`. The other `configuration` commands approve, list and revoke
+[a repository's command](worktrees.md#the-repositorys-quiet-choirjson). See
 [durability](durability.md) before recovery and [inspection](inspection.md) for saved status.
 
 ## Execution policy flags

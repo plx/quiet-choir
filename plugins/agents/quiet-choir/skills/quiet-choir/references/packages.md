@@ -306,9 +306,12 @@ node "$QC_CHECKOUT/bin/run.js" workflow typecheck "$QC_WORKFLOW"
 ```
 
 A package that isolates its work runs commands in new checkouts, which have no `node_modules`. Pass
-`--hook 'worktree.created=npm ci'`, or resume a run that failed for that reason with it. An author
-of a general package sets no hook. One whose checkouts only read sets `worktrees: { files: 'off' }`
-and `hooks: { 'worktree.created': null }`. See [new checkouts](worktrees.md#prepare-new-checkouts).
+`--hook 'worktree.created=npm ci'`, or resume a run that failed for that reason with it. A
+repository can commit the command in its
+[`quiet-choir.json`](worktrees.md#the-repositorys-quiet-choirjson) instead; it then runs only after
+a person approved it with `configuration approve`. An author of a general package sets no hook. One
+whose checkouts only read sets `worktrees: { files: 'off' }` and
+`hooks: { 'worktree.created': null }`. See [new checkouts](worktrees.md#prepare-new-checkouts).
 
 Claude Code's `/quiet-choir:run PACKAGE --workflow NAME` command drives the whole rehearse, launch
 and follow flow for a package; without that command, run the commands above by hand.

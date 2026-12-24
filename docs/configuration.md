@@ -116,9 +116,10 @@ you approve while they work, the run does not stop at all. Afterwards, `workflow
 it. A dry run never stops, but its report warns when the real run would.
 
 A run never asks a question. `workflow start` prints the notice too, and its JSON has it in
-`notices`. `tick` does not turn a waiting run into a failed one: it leaves a run that already has
-checkouts waiting (`configuration` in its `skipped` list), and the first tick after the approval
-continues it.
+`notices`. `tick` leaves a run that already has checkouts waiting (`configuration` in its `skipped`
+list), and the first tick after the approval continues it. It resumes a run without checkouts,
+because many never make one. If that run then needs one, it fails, and you resume it yourself after
+the approval.
 
 ### What an approval does not cover
 
@@ -138,10 +139,13 @@ install only for commits of the main branch, or a container.
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `quiet-choir configuration approve [PATH]`     | Shows the command of the repository at `PATH` (default: here) and asks. Exit 0 if it is approved in the end or there is none, otherwise 1 |
 | `quiet-choir configuration approvals [--json]` | Names the file with the approvals and lists them: repository, command, date, and whether each still counts                                |
-| `quiet-choir configuration revoke [PATH]`      | Removes the approval, also of a repository that is gone. `--all` removes every one                                                        |
+| `quiet-choir configuration revoke [PATH]`      | Removes the approval, also of a repository that is gone. `--all` removes every one. Exit 1 if Git cannot name the repository of `PATH`    |
 
 - `approve` needs a terminal that was not opened from an agent session. Only the answer `yes`
   approves, and exactly the text that it showed is saved.
+- An approval is listed under its repository, not under the linked worktree in which you gave it.
+  `revoke` takes any directory in the repository. If you deleted the directory, name the repository
+  as `configuration approvals` lists it.
 - A revoke works at once: a run that is working stops at its next new checkout. A command that is
   already running goes on; stop it with `workflow cancel`. A checkout that is already prepared stays
   in use.

@@ -6,7 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ExecutionPlan, ExecutionResult, Executor } from '../../application/execution.js';
 import type { ProcessSupervisor } from '../../processes/supervisor.js';
 import { signalProcess } from '../../processes/identity.js';
+import { NodeProcessRunner } from '../../processes/runner.js';
 import { workflowArgv, type CommandLauncher } from '../runtime/commands.js';
+import { unapprovedCommand } from '../runtime/configuration-layers.js';
 import type { JsonValue } from '../runtime/model.js';
 import { legacyRunPath, prepareStateDirectory, runDirectory } from '../runtime/paths.js';
 import { runnerFileName, type LaunchLogIdentity } from '../runtime/launch-leftover-decision.js';
@@ -20,9 +22,11 @@ import { isCliErrorCode, RunInterruptedError, RunRefusedError } from '../runtime
 import { createStorageDirectory } from '../runtime/storage-io.js';
 import { missingRunError } from '../runtime/read-required-run.js';
 import { inspectRunOwnership, readRun, type RunRecord } from '../runtime/store.js';
+import { resolveCommonGitDir } from '../runtime/worktree-admin-lock.js';
 import type { DurabilityDiagnostic, TypecheckDiagnostic } from '../typecheck/model.js';
 import { workflowFailure, type StartLaunchEvidence, type WorkflowFailure } from './failure.js';
 import { failureNextCommands, relaunchNextCommands, type NextCommand } from './next-commands.js';
+import { approvalState } from './approvals.js';
 import { projectNotices } from './configuration-notices.js';
 import { decideStart, type StartChildDocument } from './start-readiness.js';
 
@@ -606,11 +610,12 @@ export class StartWorkflowExecutor implements Executor<
       const exit = state.exit;
       const observed = await observe(stateDir, runId);
       const document = exit === null ? null : await readDocument(files.result);
+      const executionByRunner = (observed.executions ?? []).some(
+        (execution) => execution.n > baseline && execution.pid === pid,
+      );
       const decision = decideStart({
         mode: resume ? 'resume' : 'new',
-        executionByRunner: (observed.executions ?? []).some(
-          (execution) => execution.n > baseline && execution.pid === pid,
-        ),
+        executionByRunner,
         childPid: pid,
         exit,
         recordReadable: observed.status !== null,
@@ -621,8 +626,8 @@ export class StartWorkflowExecutor implements Executor<
       if (decision.type === 'started') {
         untrack?.();
         runner.unref();
-        // Saved together with the execution that made the start succeed.
-        const saved = await readRun({ stateDir, runId }).catch(() => undefined);
+        // The resume of a completed run starts no execution, and says nothing.
+        const notices = resume && !executionByRunner ? [] : await this.#notices(stateDir, runId);
         return {
           kind: 'workflow.start.result',
           ok: true,
@@ -633,9 +638,7 @@ export class StartWorkflowExecutor implements Executor<
           status: observed.status ?? 'running',
           log: files.log,
           result: files.result,
-          notices: projectNotices(saved?.configuration ?? [], this.#options.commandLauncher).map(
-            ({ message }) => message,
-          ),
+          notices,
           next: [
             {
               why: 'Read the run’s compact status; exit 0 means the record was read, not that it completed.',
@@ -704,5 +707,25 @@ export class StartWorkflowExecutor implements Executor<
       }
       await waitFor(exited, poll, signal);
     }
+  }
+
+  /**
+   * What the run said at its start about the command of its project file. The entries are saved
+   * together with the execution that made the start succeed. They do not say why a command is not
+   * approved, so this looks it up as the run did. A lookup that fails never fails the start.
+   */
+  async #notices(stateDir: string, runId: string): Promise<string[]> {
+    const { commandLauncher, processSupervisor } = this.#options;
+    const signal = this.#options.signal ?? new AbortController().signal;
+    const run = await readRun({ stateDir, runId }).catch(() => undefined);
+    const entries = run?.configuration ?? [];
+    const needed = unapprovedCommand(entries);
+    const state =
+      run === undefined || needed === undefined
+        ? undefined
+        : await resolveCommonGitDir(run.cwd, new NodeProcessRunner(), signal, processSupervisor)
+            .then((gitDirectory) => approvalState(gitDirectory, needed.text))
+            .catch(() => undefined);
+    return projectNotices(entries, commandLauncher, state).map(({ message }) => message);
   }
 }

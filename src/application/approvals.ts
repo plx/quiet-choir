@@ -4,7 +4,12 @@ import { agentSessionNames } from '../harnesses/environment.js';
 import type { ProcessRunner } from '../workflow/runtime/exec-model.js';
 import { printable } from '../workflow/runtime/configuration-layers.js';
 import { projectCwd } from '../workflow/runtime/paths.js';
-import { workflowArgv, formatArgv, type CommandLauncher } from '../workflow/runtime/commands.js';
+import {
+  formatArgv,
+  programArgv,
+  workflowArgv,
+  type CommandLauncher,
+} from '../workflow/runtime/commands.js';
 import { resolveCommonGitDir } from '../workflow/runtime/worktree-admin-lock.js';
 import {
   approvalCounts,
@@ -144,7 +149,9 @@ export class ApprovalExecutor implements Executor<
         return notice === undefined
           ? done(true, `There is no ${projectFileName} for ${directory}, so nothing to approve.`)
           : done(false, `Nothing was approved. ${notice.message}`);
-      const { path, root, gitDirectory, command } = file;
+      const { path, gitDirectory, command } = file;
+      // As `configuration approvals` lists it, because all linked worktrees share the approval.
+      const repository = printable(repositoryName(gitDirectory));
       if (command === undefined)
         return done(
           true,
@@ -154,7 +161,7 @@ export class ApprovalExecutor implements Executor<
       if (state.approvedAt !== undefined)
         return done(
           true,
-          `Already approved on ${state.approvedAt.slice(0, 10)} for ${printable(root)}: ${command}`,
+          `Already approved on ${state.approvedAt.slice(0, 10)} for ${repository}: ${command}`,
         );
       const unapproved = { path, command, state };
       const refused = (cause: string): ApprovalCommandResult =>
@@ -166,7 +173,7 @@ export class ApprovalExecutor implements Executor<
         );
       if (state.problem !== undefined)
         return done(false, `Nothing was approved. ${state.problem} Correct or delete the file.`);
-      const answer = await this.options.ask(approvalQuestion(unapproved, root));
+      const answer = await this.options.ask(approvalQuestion(unapproved, repository));
       if (answer.trim() !== 'yes') return done(false, 'Nothing was approved.');
       await saveApproval(gitDirectory, command);
       const saved = await approvalState(gitDirectory, command);
@@ -175,7 +182,7 @@ export class ApprovalExecutor implements Executor<
             false,
             `The approval was written, but the check that a run makes does not find it.${saved.problem === undefined ? '' : ` ${saved.problem}`}`,
           )
-        : done(true, `Approved for ${printable(root)} on this machine: ${command}`);
+        : done(true, `Approved for ${repository} on this machine: ${command}`);
     } catch (error) {
       return done(
         false,
@@ -192,17 +199,31 @@ export class ApprovalExecutor implements Executor<
       ok,
       message,
     });
+    let gitDirectories: readonly string[] | undefined;
+    if (directory !== null)
+      try {
+        gitDirectories = await this.approvedDirectories(directory);
+      } catch (error) {
+        const exists = (await stat(directory).catch(() => undefined)) !== undefined;
+        const list = programArgv(this.options.commandLauncher, 'configuration', 'approvals');
+        return done(
+          false,
+          [
+            `Nothing was removed, because Git cannot say to which repository ${printable(directory)} belongs: ${exists ? printable(messageOf(error).trim()) : 'this path does not exist.'}`,
+            `An approval is for a whole repository, with all its linked worktrees. Name the repository as ${formatArgv(list)} lists it, or use --all.`,
+          ].join('\n'),
+        );
+      }
     try {
-      const removed =
-        directory === null
-          ? await removeApprovals(() => true)
-          : await this.removeRepository(directory);
+      const removed = await removeApprovals(
+        ({ gitDirectory }) => gitDirectories?.includes(gitDirectory) ?? true,
+      );
       if (!removed.length)
         return done(
           true,
-          directory === null
+          gitDirectories?.[0] === undefined
             ? 'There is no approval on this machine.'
-            : `There is no approval for ${printable(directory)}.`,
+            : `There is no approval for ${printable(repositoryName(gitDirectories[0]))}.`,
         );
       return done(
         true,
@@ -220,21 +241,21 @@ export class ApprovalExecutor implements Executor<
   }
 
   /**
-   * Remove the approval of the repository at `directory`. The path itself comes first, because the
-   * repository can be gone, and its place can be inside another one.
+   * The Git directory whose approval `directory` means; none when there is no approval at all. An
+   * approval with this path comes first, because its repository can be gone, and its place can be
+   * inside another one. Rejects when Git cannot name the repository: its approval may still count,
+   * so "there is none" would be wrong.
    */
-  private async removeRepository(directory: string): Promise<readonly Approval[]> {
+  private async approvedDirectories(directory: string): Promise<readonly string[]> {
+    const { approvals } = await readApprovals();
+    if (!approvals.length) return [];
     const path = canonical(directory);
-    const named = await removeApprovals(
-      ({ gitDirectory }) => gitDirectory === path || gitDirectory === join(path, '.git'),
-    );
-    if (named.length) return named;
-    const found = await resolveCommonGitDir(
-      directory,
-      this.options.runner,
-      new AbortController().signal,
-    ).catch(() => undefined);
-    return removeApprovals(({ gitDirectory }) => gitDirectory === found);
+    const named = approvals
+      .map(({ gitDirectory }) => gitDirectory)
+      .filter((gitDirectory) => gitDirectory === path || gitDirectory === join(path, '.git'));
+    return named.length
+      ? named
+      : [await resolveCommonGitDir(directory, this.options.runner, new AbortController().signal)];
   }
 }
 
