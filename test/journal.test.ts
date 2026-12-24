@@ -209,6 +209,56 @@ it('retries lock-free reads when compaction changes the snapshot during a journa
   expect(current.seq).toBeGreaterThan(original.seq ?? 0);
 });
 
+it('skips journal entries that the snapshot has after a crash before the journal was truncated', async ({
+  stateDir,
+  runs,
+}) => {
+  let fail = true,
+    calls = 0,
+    covered = '';
+  const definition = defineWorkflow({
+    name: 'covered',
+    version: '1',
+    input: z.null(),
+    output: z.number(),
+    run: async (ctx) => {
+      const value = await ctx.step('saved', {
+        input: null,
+        schema: z.number(),
+        run: () => ++calls,
+      });
+      if (fail) throw new Error('tail');
+      return value;
+    },
+  });
+  const options = { stateDir, runId: 'covered' };
+  const path = join(stateDir, 'covered', 'journal.jsonl');
+  // The snapshot of the failed run is saved first, and then these entries are removed.
+  vi.mocked(fs.open).mockImplementation(async (...args) => {
+    const file = await actualFs.open(...args);
+    const truncate = file.truncate.bind(file);
+    vi.spyOn(file, 'truncate').mockImplementation(async (length) => {
+      if (args[0] === path && length === 0) covered = await actualFs.readFile(path, 'utf8');
+      await truncate(length);
+    });
+    return file;
+  });
+  await expect(runs.run(definition, { ...options, input: null })).rejects.toThrow('tail');
+  vi.mocked(fs.open).mockImplementation(actualFs.open);
+  const snapshot = await readRun(options);
+  const last = JSON.parse(covered.trimEnd().split('\n').at(-1) ?? '') as { seq: number };
+  expect(last.seq).toBe(snapshot.seq);
+
+  await fs.writeFile(path, covered);
+  expect(await readRun(options)).toEqual(snapshot);
+  fail = false;
+  await expect(runs.run(definition, { ...options, resume: true })).resolves.toMatchObject({
+    status: 'completed',
+    output: 1,
+  });
+  expect(calls).toBe(1);
+});
+
 it('migrates a flat format-six run under its old owner and preserves exact backup bytes', async ({
   stateDir,
   runs,
