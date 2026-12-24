@@ -1,7 +1,8 @@
 # 0046: Reconciled GitHub writes
 
 - Status: accepted; amended by #668 (issue edits), #682 (labels), #683 (issue keys) and #876 (full
-  parents), see the amendments below
+  parents), see the amendments below. #649 (2026-12-24) removed `decision.choose`, named in the
+  Decision; `ctx.now` uses the same `identity: 'version'`
 - Issue: #161 (slice C1 of #21)
 - Builds on: [0021](0021-durable-commands-and-files.md) (commands),
   [0044](0044-gh-backed-github-reads.md) (GitHub reads), [0045](0045-head-pinned-github-waits.md)
@@ -25,9 +26,9 @@ the client that `github(ctx, { repo })` returns. Its context parameter widens to
 `Pick<WorkflowContext, 'exec' | 'poll' | 'step'>`.
 
 - **One step per op, identified by a version.** Each op is exactly one `ctx.step` under the caller's
-  ID, with the internal `identity: 'version'` that `ctx.now` uses and a version constant per op
-  (`github.comment/1` and so on). The input is the repository key and the normalized arguments; the
-  result schema is fixed. The callback's source text never enters identity, so a reformatted or
+  ID, with the internal `identity: 'version'` that `decision.choose` uses and a version constant per
+  op (`github.comment/1` and so on). The input is the repository key and the normalized arguments;
+  the result schema is fixed. The callback's source text never enters identity, so a reformatted or
   differently loaded helper cannot strand a run, and a deliberate behaviour change bumps the
   version. Policy (`timeoutMs` and `maxOutputBytes` per command, `retry` for the step) stays out of
   identity. Each step records `meta: { integration: 'github', op }`.
