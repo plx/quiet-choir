@@ -207,11 +207,28 @@ exec: declare only the roles a workflow calls.
 
 Every agent-output schema in `std.types` has an object root and required fields (`.nullable()` for
 absence) and passes Codex's strict check, and none uses a regex, so fixture rehearsal can synthesize
-it. A schema of your own built from them should keep those rules. The Git range helpers refuse a
-range that is empty, starts with `-` or contains NUL before running anything. A Git read never
-returns partial output: past `maxOutputBytes` (default 1 MiB) its step fails with kind
-`output-limit`, and a resume with a larger cap reads again. The error of a failed Git command ends
-with what Git printed on stderr.
+it. A schema of your own built from them should keep those rules. `std.types.oneOf(keys, 'ticket')`
+builds an enum from a list known only at run time, such as item keys, and throws for an empty or
+repeated one. `std.types.Receipt` and `std.types.WorktreeChange` are the schemas of a file receipt
+and of an isolated call's change, for inputs and outputs that carry one.
+`std.data.ownedChange(change, owns)` checks that an isolated agent changed only the files it owns,
+or none with `[]`, [before a merge](worktrees.md#check-the-change-before-merging-it).
+`std.text.findQuote(source, quote)` returns the passage an agent's quote copies, or null when the
+quote is not in the source. It ignores case, quotation marks, Markdown marks and line breaks, takes
+the parts around `...` in order, and needs at least three words (`minWords`). It matches whole words
+and numbers only, so "limit is 10" is not in "limit is 100", nor "we can" in "we can't". A match
+proves that the words are there, not that they support the claim: an excerpt that drops a "not" or a
+minus sign still matches.
+
+`std.exec.committedArtifact(ctx, path, content, { ifMatch, onError })` commits a file to the
+workflow checkout. Without `ifMatch` it only creates one; with the SHA-256 of the committed version
+it replaces that version and refuses any other. `onError: 'return'` gives a refusal, a conflict or a
+checkout with uncommitted changes back as a saved `Settled` result.
+
+The Git range helpers refuse a range that is empty, starts with `-` or contains NUL before running
+anything. A Git read never returns partial output: past `maxOutputBytes` (default 1 MiB) its step
+fails with kind `output-limit`, and a resume with a larger cap reads again. The error of a failed
+Git command ends with what Git printed on stderr.
 
 ## Bug hunt
 

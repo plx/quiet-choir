@@ -11,6 +11,146 @@ import * as text from '../src/std/text.js';
 import type { ChecklistReport, GateReport } from '../src/std/text.js';
 import type { Commit, Finding, Plan, Remediation } from '../src/std/types.js';
 
+describe('plain', () => {
+  it.each([
+    ['case', 'Sync LOST My Data', 'sync lost my data'],
+    ['straight quotation marks', `"It's" 'so'`, 'its so'],
+    ['typographic quotation marks', '“It’s” ‘so’ «oui» ‹si› „ja‟', 'its so oui si ja'],
+    ['dashes', 'a – b—c ‐ d − e', 'a - b-c - d - e'],
+    ['the ellipsis character', 'wait… what', 'wait... what'],
+    ['asterisks and backticks', '**Must** run `npm test` *once*', 'must run npm test once'],
+    [
+      'underscores at a word edge only',
+      '_very_ __bold__ snake_case_name',
+      'very bold snake_case_name',
+    ],
+    ['headings', '## Goals\n\n#Tag is C# text #1', 'goals #tag is c# text #1'],
+    ['blockquotes', '> one\n  > > # two\nx > y', 'one two x > y'],
+    ['whitespace', '  a\t b\r\n\u00a0c  ', 'a b c'],
+    ['nothing left', ' "*" ', ''],
+  ])('normalizes %s', (_name, input, output) => {
+    expect(text.plain(input)).toBe(output);
+    expect(text.plain(output)).toBe(output);
+  });
+});
+
+describe('findQuote', () => {
+  const source = [
+    '# Sync',
+    '',
+    'I would **not** say “sync lost my data”, it’s just',
+    'slow. The `retry_limit` is 5 — raise it.',
+    '> Exports run at night,',
+    '> and nobody watches them.',
+  ].join('\n');
+
+  it('returns the matched passage as the source writes it', () => {
+    expect(text.findQuote(source, 'it is just slow')).toBeNull();
+    expect(text.findQuote(source, "It's just slow.")).toBe('it’s just\nslow.');
+    expect(text.findQuote(source, '"The retry_limit is 5 - raise it"')).toBe(
+      'The `retry_limit` is 5 — raise it',
+    );
+    expect(text.findQuote(source, 'at night, and nobody')).toBe('at night,\n> and nobody');
+  });
+
+  it('takes the parts around an ellipsis in order, and returns everything between them', () => {
+    const passage = 'sync lost my data”, it’s just\nslow';
+    for (const quote of [
+      'Sync lost ... just slow',
+      'sync lost … just slow',
+      'sync lost [...] just slow',
+    ])
+      expect(text.findQuote(source, quote), quote).toBe(passage);
+    expect(text.findQuote(source, 'just slow ... sync lost')).toBeNull();
+    expect(text.findQuote(source, '...sync lost my data...')).toBe('sync lost my data');
+  });
+
+  it("treats an ellipsis as text with ellipsis: 'none'", () => {
+    const options = { ellipsis: 'none' } as const;
+    expect(text.findQuote(source, 'sync lost ... just slow', options)).toBeNull();
+    expect(text.findQuote('Wait… what is this?', 'wait... what is', options)).toBe('Wait… what is');
+  });
+
+  it('counts the words of all parts together against minWords', () => {
+    expect(text.findQuote(source, 'Sync')).toBeNull();
+    expect(text.findQuote(source, 'raise it')).toBeNull();
+    expect(text.findQuote(source, 'raise - it')).toBeNull();
+    expect(text.findQuote(source, 'sync ... slow ... it')).not.toBeNull();
+    expect(text.findQuote(source, 'raise it', { minWords: 2 })).toBe('raise it');
+    expect(text.findQuote(source, 'Sync', { minWords: 0 })).toBe('Sync');
+    for (const quote of ['', '...', ' "" '])
+      expect(text.findQuote(source, quote, { minWords: 0 })).toBeNull();
+  });
+
+  it('keeps the passage exact when lower-casing or an emoji changes lengths', () => {
+    // 'İ' lower-cases to two code units.
+    const turkish = 'İİİ 🎉 İstanbul is LARGE today';
+    expect(text.findQuote(turkish, 'i̇stanbul IS large')).toBe('İstanbul is LARGE');
+    expect(text.findQuote(turkish, '🎉 İstanbul is large')).toBe('🎉 İstanbul is LARGE');
+  });
+
+  it.each([
+    ['a word at its start', 'It is unsafe to retry a write.', 'safe to retry a write'],
+    ['a word at its end', 'Clients must notify the caller.', 'clients must not'],
+    ['a number at its end', 'The rate limit is 100 requests.', 'the rate limit is 10'],
+    ['a number at its start', 'The fee is $15 per month.', '5 per month'],
+    ['a decimal', 'The rate limit is 10.5 MB.', 'The rate limit is 10'],
+    ['a decimal after a full stop', 'The rate limit is 10.5 MB.', 'The rate limit is 10.'],
+    ['a decimal at its point', 'The fee is 1.5 per month.', '5 per month'],
+    ['a grouped number', 'Send at most 1,000 requests.', 'send at most 1'],
+    ['a number and its unit', 'The timeout is 10ms today.', 'the timeout is 10'],
+    ['a contraction', "Here we can't retry the write.", 'here we can'],
+    ['a name with underscores', 'Set retry_limit to 5 seconds.', 'limit to 5 seconds'],
+    ['an accented word', 'Meet at the cafe\u0301 at noon.', 'meet at the cafe'],
+    ['a word next to emphasis', 'It is **un**safe to retry.', 'safe to retry'],
+    ['a part before an ellipsis', 'Limit: 100 per user, daily.', 'limit: 10 ... daily'],
+    ['a part after an ellipsis', 'Writes to it are unsafe now.', 'writes to it ... safe now'],
+  ])('refuses a quote that cuts %s', (_name, original, quote) => {
+    expect(text.findQuote(original, quote)).toBeNull();
+  });
+
+  it('goes on to a later occurrence that cuts no word or number', () => {
+    expect(text.findQuote('Unsafe to use? No: SAFE to use.', 'safe to use')).toBe('SAFE to use');
+    expect(text.findQuote('A limit is 100. B limit is 10.', 'limit is 10')).toBe('limit is 10');
+    expect(text.findQuote('one 100, 10 and 20', 'one ... 10 ... 20')).toBe('one 100, 10 and 20');
+  });
+
+  it('matches next to punctuation, which ends a word or a number', () => {
+    expect(text.findQuote('Wait (at most 10%), then retry.', 'at most 10')).toBe('at most 10');
+    expect(text.findQuote('The limit is 10. Retry later.', 'The limit is 10.')).toBe(
+      'The limit is 10.',
+    );
+    expect(text.findQuote('Is it a non-blocking call?', 'blocking call', { minWords: 2 })).toBe(
+      'blocking call',
+    );
+  });
+
+  it('matches anywhere in a script written without spaces, but cuts no number there', () => {
+    const options = { minWords: 1 };
+    expect(text.findQuote('每个用户的请求上限是100个。', '请求上限', options)).toBe('请求上限');
+    expect(text.findQuote('書き込みを再試行してはいけません。', '再試行', options)).toBe('再試行');
+    expect(text.findQuote('ห้ามลองเขียนซ้ำ', 'ลองเขียน', options)).toBe('ลองเขียน');
+    expect(text.findQuote('每个用户的请求上限是100个。', '上限是100', options)).toBe('上限是100');
+    expect(text.findQuote('每个用户的请求上限是100个。', '上限是10', options)).toBeNull();
+  });
+
+  it('proves presence, not meaning: an excerpt that drops a negation matches', () => {
+    expect(text.findQuote(source, 'sync lost my data')).toBe('sync lost my data');
+    expect(text.findQuote('Store it at -5 degrees.', '5 degrees', { minWords: 2 })).toBe(
+      '5 degrees',
+    );
+  });
+
+  it('refuses invalid options', () => {
+    expect(() => text.findQuote(source, 'a b c', { minWords: 1.5 })).toThrow(
+      new TypeError('minWords must be a nonnegative integer; got 1.5.'),
+    );
+    expect(() => text.findQuote(source, 'a b c', { ellipsis: 'any' as 'none' })).toThrow(
+      new TypeError(`ellipsis must be 'ordered' or 'none'; got "any".`),
+    );
+  });
+});
+
 describe('brief', () => {
   it('renders every section in the std layout', () => {
     expect(

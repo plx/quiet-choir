@@ -273,7 +273,7 @@ export async function checklist(
   // mapper and be journaled as a failed criterion instead of rejecting the run.
   const { checker } = ChecklistTeam.from(options.team);
   const criteria = criteriaOf(options.criteria);
-  const map = settledMap<PromptRecord>(options);
+  const map = settledMap<PromptRecord>(options, 'std.checklist/1');
   const { subject, calls } = options;
   const prompt = options.prompts?.check ?? checkPrompt;
   const records: PromptRecord[] = keyed(criteria, (criterion) => criterion.id).map(
@@ -616,8 +616,8 @@ export async function gate(ctx: WorkflowContext, options: GateOptions): Promise<
   const seats = positiveInt('seats', options.seats ?? 1);
   const rule = options.rule ?? 'majority';
   threshold(rule, seats);
-  const dimensionMap = settledMap<PromptRecord>(options);
-  const blockerMap = settledMap<PanelRecord>(options);
+  const dimensionMap = settledMap<PromptRecord>(options, 'std.gate.dimension/1');
+  const blockerMap = settledMap<PanelRecord>(options, 'std.gate.blocker/1');
   const { subject, calls, version } = options;
   const task = options.task ?? GATE_TASK;
   const assess =
@@ -668,6 +668,7 @@ export async function gate(ctx: WorkflowContext, options: GateOptions): Promise<
                 key: (seat) => seat.key,
                 onError: 'return',
                 version,
+                mapperVersion: 'std.gate.seat/1',
               },
               (seat) =>
                 skeptic.value('verdict', { ...calls, prompt: seat.prompt, schema: Refutation }),

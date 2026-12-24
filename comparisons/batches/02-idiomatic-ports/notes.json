@@ -13,7 +13,7 @@
     "summary": "Detect existing setup, approve one checkpointed plan, apply disjoint concerns in separate worktrees, and integrate only after code-owned verification.",
     "preserved": "Detect, plan, human approval, per-concern setup and verification retain their order and purpose.",
     "changes": [
-      "Primitives #55/#58/#59/#45: canonical plan hashing survives checkpoint key ordering; setters receive the complete approved plan.",
+      "Primitives #55/#58/#59/#45: canonical plan hashing survives checkpoint key ordering; the approval details are clipped with a visible marker while the subject holds the whole plan; setters receive the complete approved plan.",
       "Each setter has explicit file ownership and a fresh worktree. Only setters receive Write/Edit. Code runs the approved argv commands with onError: 'return', so a nonzero exit, timeout or signal is saved as a settled failure, replays on resume, and appears in the verification row as its exit code, truncation flag and failure kind.",
       "Successful verification publishes integrated snapshots to the checkout; failed verification retains the isolated candidate and returns verification-failed. No automatic repair edits bypass approval.",
       "Primitive #768: integration and publication both start from the approved base commit (onto). A commit made in the checkout during the approval or the verification stays as it is and the publication fails, so the approved changes never land under a tree that no check ran on. A new run plans from the new commit.",
@@ -46,7 +46,7 @@
     "changes": [
       "Primitives #55/#63/#44: typed ctx.workflow children replace handoffs and manual returned-state round trips. Only the requesting stage receives a redo answer.",
       "Compact document children draft/review and commit artifacts through code-owned worktrees; implementation uses an isolated writer and code verification; the implementation and QA/release gates settle command failures (exit, timeout or signal) with onError: 'return' and block the stage instead of failing the run. The rewritten children are intentionally smaller than the native specialist conductors.",
-      "The release gate must pass before release notes. Every stage has a human gate; prior attempt results remain in the output and the latest result determines unresolved status."
+      "The release gate must pass before release notes. Every stage has a human gate whose details are clipped with a visible marker while its subject holds the whole result; prior attempt results remain in the output and the latest result determines unresolved status."
     ],
     "evaluation": "Fixtures check one run ID, recorded frames after redo, answer placement and CLI exit 75 followed by inbox answer/resume. A fixture runs the QA verification child with a short exec timeout and requires a blocked gate over a settled-failed step. A separate ten-stage fixture covers every stage, including approved bootstrap, implementation, QA, release publication and subsequent feedback on a clean checkout. The paired count uses only the requirements/spec path. No content-quality equivalence or exhaustive stage combinations are claimed."
   },

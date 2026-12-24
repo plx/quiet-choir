@@ -35,6 +35,25 @@ are valid. `audience` defaults to `any` and also accepts `human` or `agent`. Opt
 lossless JSON. `schema` must support the same JSON Schema conversion as ordinary durable steps;
 transforms that cannot be exported are rejected.
 
+To approve exact data, bind the answer to a digest of it:
+
+```ts
+const digest = std.data.digest(plan);
+const decision = await ctx.approve(ctx.id('approve', digest), {
+  prompt: 'Apply this plan?',
+  details: std.text.clip(std.text.plan(plan), 16_000),
+  subject: { digest },
+});
+if (decision.approved) await applyPlan(ctx, plan, digest);
+```
+
+`std.data.digest` gives equal values equal digests [whatever their key order](std.md#stddata), which
+a hash of `JSON.stringify` output does not. `std.text.clip` cuts at a whole character and ends a
+shortened text with `… (clipped)`; a cut at a byte offset can break a character, and nothing tells
+the approver that text is missing. The step that acts on the data should take the digest in its
+`input` and check it. `std.patterns.approvedPlan` asks this question for a `std.types.Plan`, revises
+the plan after a rejection with a comment, and returns the digest.
+
 ## Suspend and resume
 
 An unanswered question saves an `ask` step with status `waiting`. Agent calls, local steps,

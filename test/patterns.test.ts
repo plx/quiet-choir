@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
   assertCompleted,
   ExecError,
+  listPending,
   writeAnswer,
   FixtureHarness,
   HarnessError,
@@ -71,6 +72,24 @@ it('replays a human-reviewed plan and its answer after a tail failure', async ()
   expect(result.output).toEqual({ approved: true, plan: 'The saved plan' });
   expect(harness.calls).toHaveLength(1);
   expect(result.steps['approve/r1']?.attempts).toBe(1);
+});
+
+it('shows a long plan clipped on a whole character, with a marker, and approves all of it', async () => {
+  // Three bytes a character, so a cut at byte 16,000 would fall inside one.
+  const plan = '計'.repeat(6000);
+  const harness = new Fake(() => plan);
+  const waiting = await runWorkflow(humanReview, {
+    ...options(),
+    harness,
+    input: { task: 'Review retries', revision: 'r1' },
+  });
+  expect(waiting.status).toBe('suspended');
+  const [pending] = await listPending({ stateDir: options().stateDir });
+  if (pending === undefined || !('details' in pending)) throw new Error('Expected one question');
+  const details = pending.details ?? '';
+  expect(details).toMatch(/^計+\n… \(clipped\)$/u);
+  expect(Buffer.byteLength(details, 'utf8')).toBeLessThanOrEqual(16_000);
+  expect(pending.subject).toEqual({ revision: 'r1', plan });
 });
 
 let root: string;

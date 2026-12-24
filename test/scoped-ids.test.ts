@@ -538,6 +538,100 @@ it('accepts a mapper-only change to a committed settled map only under acceptCod
   expect(workB).toHaveBeenCalledTimes(1);
 });
 
+/** SHA-256 of `value` as JSON whose object keys are already sorted, as the map identity hashes it. */
+const sha256 = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+it('identifies a settled mapper by its source, or by the internal mapperVersion alone (#663)', async () => {
+  const calls = vi.fn((key: string) => key);
+  const v1 = (key: string) => Promise.resolve(calls(key));
+  const v2 = (key: string) => {
+    const reply = calls(key);
+    return Promise.resolve(`v2-${reply}`);
+  };
+  let mapper = v1;
+  let mapperVersion: string | undefined = 'fixture/1';
+  let fail = true;
+  const definition = workflow(async (ctx) => {
+    const versioned = await ctx.map(
+      'versioned',
+      ['a', 'b'],
+      { concurrency: 2, onError: 'return', mapperVersion },
+      mapper,
+    );
+    await ctx.map('sourced', ['a'], { concurrency: 1, onError: 'return' }, v1);
+    if (fail) throw new Error('stop after the maps');
+    return versioned;
+  });
+  await expect(runWorkflow(definition, options())).rejects.toThrow('stop after the maps');
+  const first = await readRun(options());
+  const { cwd } = first;
+  const versioned = first.maps?.['versioned'];
+  const sourced = first.maps?.['sourced'];
+  expect(versioned?.components?.mapper).toBe(sha256({ version: 'fixture/1' }));
+  expect(versioned?.fingerprint).toBe(
+    sha256({
+      cwd,
+      items: ['a', 'b'],
+      keys: ['0', '1'],
+      mapper: { version: 'fixture/1' },
+      version: null,
+    }),
+  );
+  // Without the option the identity is what it always was, so saved journals keep matching.
+  const source = Function.prototype.toString.call(v1);
+  expect(sourced?.components?.mapper).toBe(sha256(source));
+  expect(sourced?.fingerprint).toBe(
+    sha256({ cwd, items: ['a'], keys: ['0'], mapper: source, version: null }),
+  );
+  expect(calls).toHaveBeenCalledTimes(3);
+  // Changed text under the same version replays; the committed items are not run again.
+  mapper = v2;
+  await expect(runWorkflow(definition, { ...options(), resume: true })).rejects.toThrow(
+    'stop after the maps',
+  );
+  expect(calls).toHaveBeenCalledTimes(3);
+  // A bumped version, or dropping it, is a mapper-only change: refused, then accepted explicitly.
+  for (const changed of [undefined, 'fixture/2']) {
+    mapperVersion = changed;
+    await expect(runWorkflow(definition, { ...options(), resume: true })).rejects.toThrow(
+      'Settled map versioned changed after an item completed (changed: mapper). Resume with --accept-code-change',
+    );
+  }
+  fail = false;
+  const result = await runWorkflow(definition, {
+    ...options(),
+    resume: true,
+    acceptCodeChange: true,
+  });
+  expect(result.output).toEqual([
+    { ok: true, value: 'a' },
+    { ok: true, value: 'b' },
+  ]);
+  expect(calls).toHaveBeenCalledTimes(3);
+  expect((await readRun(options())).codeChanges).toMatchObject([
+    { map: 'versioned', components: ['mapper'] },
+  ]);
+});
+
+it.each([' ', 1, null])('refuses %j as a mapperVersion before calling a mapper', async (value) => {
+  const mapper = vi.fn(() => Promise.resolve('value'));
+  await expect(
+    runWorkflow(
+      workflow((ctx) =>
+        ctx.map(
+          'versioned',
+          ['a'],
+          { concurrency: 1, onError: 'return', mapperVersion: value as string },
+          mapper,
+        ),
+      ),
+      options(),
+    ),
+  ).rejects.toThrow('Map mapperVersion must be a nonempty string.');
+  expect(mapper).not.toHaveBeenCalled();
+});
+
 /** Every file of a run's checkpoint directory by path, so a refusal can prove it wrote nothing. */
 async function runFiles(runId: string): Promise<Record<string, string>> {
   const names = (await readdir(join(stateDir, runId), { recursive: true, withFileTypes: true }))

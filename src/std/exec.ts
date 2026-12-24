@@ -10,7 +10,7 @@
  *   it for common queries.
  * - {@link repositoryPrefix} maps paths between the repository root and the directory a command runs
  *   in, for a run started in a subdirectory.
- * - {@link committedArtifact} publishes a new file through a managed checkout.
+ * - {@link committedArtifact} publishes a file through a managed checkout, as a commit.
  *
  * Each command helper records one `ctx.exec` step under the `id` it is given, so a resume replays
  * the saved result instead of running the command again. The Git helpers take the same options as
@@ -39,21 +39,24 @@
  * @module
  */
 import { createHash } from 'node:crypto';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import {
   z,
   type Command,
+  type EffectResult,
+  type ErrorMode,
   type ExecOptions,
+  type Settled,
   type WorkflowContext,
   type WriteFileResult,
 } from '../index.js';
-import { Commit, Sha, isRepoPath, type CheckOutcome } from './types.js';
+import { Commit, Sha, Sha256, isRepoPath, type CheckOutcome } from './types.js';
 
 /**
  * The revision that identifies the `write` step of {@link committedArtifact}. Its identity is this
- * constant plus the path and content, never the callback text, so a later release that only
- * reformats the helper keeps completed writes replayable. Bump it only when the recorded behavior
+ * constant plus the path, the content and a given baseline, never the callback text, so a later
+ * release that only reformats the helper keeps completed writes replayable. Bump it only when the recorded behavior
  * changes; a bump makes completed `write` steps refuse to replay.
  */
 const COMMITTED_ARTIFACT_VERSION = 'committed-artifact/1';
@@ -579,63 +582,177 @@ function checkPath(path: string): void {
     throw new Error('Use a repository-relative path without dot segments or .git');
 }
 
+/** Whether `error` is a file system error with `code`, such as `ENOENT`. */
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+/** The SHA-256 of `bytes`, as receipts carry it. */
+function sha256(bytes: string | Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
 /**
- * Publish a new file through a managed checkout, so later writers see a committed artifact rather
- * than an untracked one. It creates the worktree `document`, writes `content` to `path` in one
- * local step `write` on that worktree, then merges it into the workflow checkout as `publish`
- * (`target: 'checkout'`, `onConflict: 'fail'`). The step creates missing parent directories one
- * level at a time, refuses a parent that resolves outside the checkout (through a symbolic link,
- * for example), and refuses a file that already exists. Its identity is a versioned constant with
- * the path and content, not the callback text.
- *
- * The IDs are fixed, so a second call in the same scope collides: wrap each call in `ctx.scope` or
- * call it on `ctx.within(prefix)`.
+ * The absolute path of the artifact in the checkout `cwd`, with its missing parent directories
+ * created one level at a time. Refuses a parent that resolves outside the checkout.
+ */
+async function artifactTarget(cwd: string, path: string): Promise<string> {
+  const root = await realpath(cwd);
+  let parent = root;
+  for (const part of path.split('/').slice(0, -1)) {
+    parent = resolve(parent, part);
+    try {
+      await mkdir(parent);
+    } catch (error) {
+      if (!hasCode(error, 'EEXIST')) throw error;
+    }
+    const actual = relative(root, await realpath(parent));
+    const escaped = actual === '..' || actual.startsWith('..' + sep);
+    if (escaped || isAbsolute(actual)) throw new Error('Artifact parent escapes checkout');
+  }
+  return resolve(root, path);
+}
+
+/** The bytes of the committed file at `target`, or null when there is none. */
+async function readArtifact(target: string, path: string): Promise<Buffer | null> {
+  try {
+    // Writing through a symbolic link could leave the checkout, so only a file itself is replaced.
+    if (!(await lstat(target)).isFile()) throw new Error(`Artifact ${path} is not a regular file`);
+    return await readFile(target);
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return null;
+    throw error;
+  }
+}
+
+/** Options of {@link committedArtifact}; `ifMatch` and `onError` read as for `ctx.writeFile`. */
+export interface CommittedArtifactOptions {
+  /**
+   * Null, the default, only creates the file. A SHA-256 replaces the committed version with that
+   * hash, such as the `sha256` of an earlier receipt.
+   */
+  readonly ifMatch?: string | null | undefined;
+  /**
+   * Throw failures by default, or save the final failure of the write or the merge and return it as
+   * `Settled`. A resume then returns the same failure, also when its cause is gone.
+   */
+  readonly onError?: ErrorMode | undefined;
+}
+
+/**
+ * Publish a file through a managed checkout and return the outcome, failures included, as saved
+ * data; see the throwing overload for the steps.
  *
  * @param ctx - The workflow context.
  * @param path - The repository-relative target path.
  * @param content - The UTF-8 file content.
- * @returns A receipt: the absolute target under `ctx.cwd`, the content's SHA-256 and byte length,
- * and `previousSha256: null`, since the file did not exist.
- * @throws Error - Before any effect, when `path` is absolute or starts with a drive letter, or has a
- * `.`, `..`, empty or `.git` segment, a backslash or a NUL; from the step, when a parent escapes the checkout or the file
- * exists; and from the merge, when it conflicts.
+ * @param options - `onError: 'return'`, and the `ifMatch` baseline.
+ * @returns The receipt, or the saved failure of the write or the merge. A checkout that cannot be
+ * created still throws.
+ * @throws Error - Before any effect, for an invalid `path` or `ifMatch`.
  */
+export function committedArtifact(
+  ctx: WorkflowContext,
+  path: string,
+  content: string,
+  options: CommittedArtifactOptions & { readonly onError: 'return' },
+): Promise<Settled<WriteFileResult>>;
+/**
+ * Publish a file through a managed checkout, so later writers see a committed artifact rather than
+ * an untracked one. It creates the worktree `document`, writes `content` to `path` in one local
+ * step `write` on that worktree, then merges it into the workflow checkout as `publish`
+ * (`target: 'checkout'`, `onConflict: 'fail'`). The step creates missing parent directories one
+ * level at a time and refuses a parent that resolves outside the checkout (through a symbolic link,
+ * for example).
+ *
+ * Without `ifMatch` the file must be new: an existing one is refused, also when it already holds
+ * `content`. With `ifMatch: <sha256>` the step reads the committed file and replaces it only when it
+ * has that hash. As with `ctx.writeFile`, a file that already holds `content` succeeds whatever
+ * `ifMatch` says, and the receipt names the hash that was found. A missing file, another hash and a
+ * symbolic link are refused before the merge, so the workflow checkout is unchanged.
+ *
+ * The step's identity is a versioned constant with the path, the content and a given SHA-256, not
+ * the callback text. The IDs are fixed, so a second call in the same scope collides: wrap each call
+ * in `ctx.scope` or call it on `ctx.within(prefix)`.
+ *
+ * @typeParam TMode - The error mode; `'throw'` when `onError` is omitted.
+ * @param ctx - The workflow context.
+ * @param path - The repository-relative target path.
+ * @param content - The UTF-8 file content.
+ * @param options - The `ifMatch` baseline and the error mode.
+ * @returns A receipt: the absolute target under `ctx.cwd`, the content's SHA-256 and byte length,
+ * and in `previousSha256` the hash of the committed file found, or null when it was created.
+ * @throws TypeError - Before any effect, when `ifMatch` is neither null nor a SHA-256.
+ * @throws Error - Before any effect, when `path` is absolute or starts with a drive letter, or has a
+ * `.`, `..`, empty or `.git` segment, a backslash or a NUL; from the step, when a parent escapes the
+ * checkout, the file exists without `ifMatch`, or it is not the version `ifMatch` names; and from
+ * the merge, when it conflicts or the workflow checkout has uncommitted changes.
+ */
+export function committedArtifact<TMode extends ErrorMode = 'throw'>(
+  ctx: WorkflowContext,
+  path: string,
+  content: string,
+  options?: CommittedArtifactOptions & { readonly onError?: TMode | undefined },
+): Promise<EffectResult<WriteFileResult, TMode>>;
 export async function committedArtifact(
   ctx: WorkflowContext,
   path: string,
   content: string,
-): Promise<WriteFileResult> {
+  options: CommittedArtifactOptions = {},
+): Promise<WriteFileResult | Settled<WriteFileResult>> {
   checkPath(path);
+  const { ifMatch = null, onError = 'throw' } = options;
+  if (ifMatch !== null && !Sha256.safeParse(ifMatch).success)
+    throw new TypeError(
+      `ifMatch must be null or a SHA-256 of 64 lowercase hexadecimal characters; got ${JSON.stringify(ifMatch)}.`,
+    );
   const tree = await ctx.worktree('document');
-  await ctx.step('write', {
-    input: { out: path, content },
+  const schema: z.ZodType<string | null> = ifMatch === null ? z.null() : Sha256;
+  const written = await ctx.step('write', {
+    // Without a baseline the input is what it was before `ifMatch` existed, so old writes replay.
+    input: { out: path, content, ...(ifMatch === null ? {} : { ifMatch }) },
     worktree: tree,
     version: COMMITTED_ARTIFACT_VERSION,
     identity: 'version',
-    schema: z.null(),
+    schema,
+    onError,
     async run({ cwd }) {
-      const root = await realpath(cwd);
-      let parent = root;
-      for (const part of path.split('/').slice(0, -1)) {
-        parent = resolve(parent, part);
+      const target = await artifactTarget(cwd, path);
+      if (ifMatch === null) {
         try {
-          await mkdir(parent);
-        } catch (error) {
-          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+          await writeFile(target, content, { flag: 'wx' });
+        } catch (cause) {
+          if (!hasCode(cause, 'EEXIST')) throw cause;
+          throw new Error(`Artifact ${path} already exists at HEAD; pass ifMatch to replace it`, {
+            cause,
+          });
         }
-        const actual = relative(root, await realpath(parent));
-        const escaped = actual === '..' || actual.startsWith('..' + sep);
-        if (escaped || isAbsolute(actual)) throw new Error('Artifact parent escapes checkout');
+        return null;
       }
-      await writeFile(resolve(root, path), content, { flag: 'wx' });
-      return null;
+      const found = await readArtifact(target, path);
+      if (found === null)
+        throw new Error(`Artifact ${path} is missing, not the expected sha256 ${ifMatch}`);
+      const previous = sha256(found);
+      if (previous !== ifMatch && previous !== sha256(content))
+        throw new Error(`Artifact ${path} has sha256 ${previous}, not the expected ${ifMatch}`);
+      await writeFile(target, content);
+      return previous;
     },
   });
-  await ctx.merge('publish', [tree], { target: 'checkout', onConflict: 'fail' });
-  return {
+  // Only `onError: 'return'` gives an object; otherwise a failure has thrown.
+  const settled = typeof written === 'object' && written !== null;
+  if (settled && !written.ok) return written;
+  const merged = await ctx.merge('publish', [tree], {
+    target: 'checkout',
+    onConflict: 'fail',
+    onError,
+  });
+  if ('ok' in merged && !merged.ok) return merged;
+  const receipt: WriteFileResult = {
     path: resolve(ctx.cwd, path),
-    sha256: createHash('sha256').update(content).digest('hex'),
+    sha256: sha256(content),
     bytes: Buffer.byteLength(content),
-    previousSha256: null,
+    previousSha256: settled ? written.value : written,
   };
+  return onError === 'return' ? { ok: true, value: receipt } : receipt;
 }

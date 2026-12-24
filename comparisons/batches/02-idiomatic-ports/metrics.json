@@ -184,7 +184,7 @@
           }
         },
         "2": {
-          "formattedLines": 149,
+          "formattedLines": 150,
           "agentCalls": 4,
           "writeToolCalls": 2,
           "strictErrors": 0,
@@ -522,7 +522,7 @@
           }
         },
         "2": {
-          "formattedLines": 172,
+          "formattedLines": 173,
           "agentCalls": 5,
           "writeToolCalls": 0,
           "strictErrors": 0,

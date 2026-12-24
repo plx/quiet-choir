@@ -169,9 +169,16 @@ checkpoint failures, and authoring guards still reject instead of becoming votes
 drain recipe when failed reviewers should be retried on resume. `std.patterns.tolerantPanel` from
 `quiet-choir/std` is that map: it fills a one-slot `PanelTeam` (`panelist`), names each call
 `<id>/<index>/answer`, takes an optional `schema` for typed answers, and returns
-`{ quorum, answers, failed }`. The settled map fingerprints the items and the mapper source but not
-the `prompt` function or the `schema`, so set the optional `version` string and change it when
-either changes in a way that should not reuse the saved votes.
+`{ quorum, answers, failed }`. The settled map fingerprints the items but not the `prompt` function
+or the `schema`, so set the optional `version` string and change it when either changes in a way
+that should not reuse the saved votes.
+
+`std.flow.each(ctx, id, items, options, mapper)` is the same kind of map when you need to know which
+item each result belongs to, or when items go to different agents. It returns
+`done: { key, item, index, value }[]` and `failed: { key, item, index, error }[]` in item order, so
+no `results[index]?.ok` lookup is needed. It fingerprints the items, the keys, your mapper's source
+and `version`. Prompts, commits, schemas and agents that the mapper captures are not covered: put
+them in the items, or change `version` with them.
 
 <!-- skills-check: example pattern-tolerant-panel -->
 
@@ -363,9 +370,11 @@ helpers can still use `within` or `scope`; see [child workflows and discovery](c
 
 **Rule:** use runtime isolation when targets may overlap, commands observe concurrent edits, or a
 failed writer's partial state is unsafe to reuse. Structural file sharding remains valid for
-disjoint writers. Launch from the target repository; under `--require-grants`, add
-`--grant CodexEditor` when edits are authorized. Git 2.38+ is required; embedded callers also supply
-`NodeProcessRunner` and may configure cache policy.
+disjoint writers. When an item may change only some files, check each change with
+[`std.data.ownedChange`](worktrees.md#check-the-change-before-merging-it) before the merge. Launch
+from the target repository; under `--require-grants`, add `--grant CodexEditor` when edits are
+authorized. Git 2.38+ is required; embedded callers also supply `NodeProcessRunner` and may
+configure cache policy.
 
 <!-- skills-check: example pattern-worktrees -->
 
@@ -763,11 +772,15 @@ The `ask`/`approve` effect saves the question and suspends only after active sib
 resumes without changing input. This replaces returning a plan and starting another run with
 `apply:true`, which could regenerate a different plan. No application or file edits happen in this
 small recipe; an applying workflow must use the same saved `plan` after the approval branch.
+`std.text.clip` keeps `details` under its 16 KiB limit and ends a shortened text with `… (clipped)`,
+so the reader sees that something is missing; `subject` still holds the whole plan. For a value that
+is not text, put `std.data.digest(value)` in `subject` and check it again before acting.
 
 <!-- skills-check: example pattern-human-review -->
 
 ```ts
 import { defineWorkflow, z } from '../../src/index.js';
+import * as std from '../../src/std/index.js';
 
 export default defineWorkflow({
   name: 'human-review',
@@ -781,7 +794,7 @@ export default defineWorkflow({
     const decision = await ctx.approve(ctx.id('approve', input.revision), {
       prompt: 'Accept this plan?',
       title: 'Plan review',
-      details: Buffer.from(plan).subarray(0, 16_000).toString('utf8'),
+      details: std.text.clip(plan, 16_000),
       subject: { revision: input.revision, plan },
       audience: 'human',
     });
@@ -1305,10 +1318,10 @@ It measures replay and filesystem contracts, not agent quality or real billing s
 | `sdlc-orchestrator`      | Compose typed children and bind human redo answers to one stage                              | One run ID, saved child frames, stage-local answer, CLI exit 75 and inbox resume                     |
 | `bug-hunt`               | Settle panels, retain missing votes and apply sticky admission gates                         | Failed skeptics stay undecided without another call; failed finders are never dry; higher-cap resume |
 
-A plan digest must use canonical JSON: checkpoint transport may reorder object keys. Hashing plain
-`JSON.stringify` output can change a reviewed plan's digest on replay even when its data is equal.
-The mutation worker heals only pristine bytes or its own exact mutant; it refuses unknown external
-edits. A `finally` block alone cannot recover from SIGKILL, and `guardFile` does not promise
+Digest a plan with `std.data.digest`, never over `JSON.stringify` output: the
+[key order of a value](durability.md#key-order) depends on how it reached the body. The mutation
+worker heals only pristine bytes or its own exact mutant; it refuses unknown external edits. A
+`finally` block alone cannot recover from SIGKILL, and `guardFile` does not promise
 restore-before-retry. Code and subprocesses still run with operator privileges.
 
 When changing one of these primitives, update the corresponding Batch 02 port and fault row in the

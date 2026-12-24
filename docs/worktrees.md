@@ -59,6 +59,32 @@ directory. Native configuration now defaults to restricted mode;
 dependencies. `worktree` is the only checkout selector and `isolation` is only that configuration
 mode, so `worktree: true` or a handle combines with an explicit `isolation: 'inherit'` role.
 
+## Check the change before merging it
+
+A prompt that names the files an agent may change is not a check. The result lists every file the
+agent changed, so compare the list with what it may touch before `ctx.merge`:
+
+```ts
+const checked = std.data.ownedChange(edit.worktree, ['src/parser', 'test/parser.test.ts']);
+if (!checked.ok) {
+  const files = checked.unexpected.map((file) => `${file.status} ${file.path}`);
+  throw new Error(`The editor changed files it does not own: ${files.join(', ')}`);
+}
+if (checked.change !== null) await ctx.merge('integrate', [checked.change]);
+```
+
+`std.data.ownedChange` from `quiet-choir/std` takes files and directories, as paths from the
+repository root. `change` is null when the agent changed nothing. A renamed file is always
+unexpected, because the change names only its destination; to allow renames, list both paths with
+`std.exec.changedFiles` over the change's `base..commit`. The function throws when the call was not
+isolated and so has no change. A handle's change is cumulative from the handle's base, so list
+everything the whole sequence may touch.
+
+For an agent that should only read its checkout, own nothing: `std.data.ownedChange(change, [])` is
+`ok` only when the agent left no change. The check records no step. For several editors at once,
+`std.patterns.isolatedEdits` checks each change against its item's paths and leaves out one that
+goes outside them.
+
 ## Attempt lifecycle
 
 Use `worktree: { base: 'branch-name' }` or `worktree: { base: { commit: 'full-object-id' } }` to

@@ -1,6 +1,8 @@
 # 0068: Scope the standard library as typed inventories and team-typed patterns
 
 - Status: accepted
+- Amended by #663 ([ADR 0008](0008-scoped-fan-out.md)): a pattern's settled-map mapper is identified
+  by a version constant, not by its source; see the amendment below.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -126,3 +128,17 @@ handling drift from port to port.
 - The packages can replace their hand-spelled shell blocks with `std.claude.shell` and
   `std.claude.editShell` without changing identity, since the values are equal.
 - `model.ts`, the API snapshot and the record schema revision are unchanged.
+
+## Amendment: identify pattern mappers by a version (#663)
+
+The original text says nothing about how the mapper of a pattern's settled map is identified. It was
+hashed by its source, as a caller's own mapper is. For the library that source is build output, so a
+release that only reformatted a pattern refused to resume the runs that used it.
+
+- Each such mapper has a version constant (`std.vote/1`), passed as the internal `mapperVersion` of
+  `ctx.map` ([ADR 0008](0008-scoped-fan-out.md)). Reformatting a pattern keeps its runs resumable.
+  The constant is bumped when the mapper changes which steps it records or what it returns.
+- The `std.flow` helpers that run a caller callback in a settled map set no constant. The callback
+  is still the mapper, and its source is still fingerprinted (Decision §4).
+- It adds one internal field to `MapOptions` in `model.ts`, which moves the API snapshot. The record
+  schema revision is unchanged, since a journal holds only digests.

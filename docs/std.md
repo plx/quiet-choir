@@ -159,8 +159,8 @@ export const roster = defineRoster({
 
 `std.types` holds Zod schemas for recurring agent outputs and workflow data. Each schema exports its
 inferred type under the same name (`std.types.Finding` is both). Every record is a plain `z.object`,
-so `.shape`, `.extend()` and `.pick()` work; `Receipt` is the exception, typed as
-`z.ZodType<WriteFileResult>`.
+so `.shape`, `.extend()` and `.pick()` work; `Receipt` and `WorktreeChange` are the exceptions,
+typed as `z.ZodType<WriteFileResult>` and `z.ZodType` of the runtime's `WorktreeChange`.
 
 ```ts
 const { findings } = await ctx.roster.Reviewer.value('review', {
@@ -183,9 +183,9 @@ The agent-output schemas follow rules that both harnesses' structured output acc
   tables give. A list without a bound in the tables is unbounded.
 - Each field's `.describe()` text is what the agent reads, and it is part of call identity.
 
-The input-side `Sha`, `ShortSha`, `Sha256`, `Key`, `Argv`, `Receipt`, `Commit` and `Criteria` use
-patterns, formats, tuples, unions or an array root: validate data with them, but do not request them
-from an agent.
+The input-side `Sha`, `ShortSha`, `Sha256`, `Key`, `Argv`, `Receipt`, `WorktreeChange`, `Commit` and
+`Criteria` use patterns, formats, tuples, unions or an array root: validate data with them, but do
+not request them from an agent.
 
 ### Primitives and input helpers
 
@@ -200,6 +200,7 @@ from an agent.
 | `Argv`                          | Input-side: `[program, ...args]`, a `Command` for `ctx.exec`                                      |
 | `limit(defaultValue, max, min)` | A bounded integer input with a default (see below)                                                |
 | `Receipt`                       | Input-side: the `WriteFileResult` of `ctx.writeFile` or `std.exec.committedArtifact`              |
+| `WorktreeChange`                | Input-side: the change of an isolated agent call (`result.worktree`), as `ctx.merge` takes it     |
 | `Commit`                        | Input-side: one commit as `std.exec.log` returns it (see below)                                   |
 | `Criteria`                      | Input-side: a non-empty list of nonblank strings or `Criterion`s, as `checklist` takes them       |
 | `CheckOutcome`                  | What `std.exec.check` returns: `passed`, the exit `code`, `output` (may be empty) and `truncated` |
@@ -281,13 +282,16 @@ Each enum lists its values in this order.
 
 | Export                            | What it builds                                                                   |
 | --------------------------------- | -------------------------------------------------------------------------------- |
-| `oneOf(keys)`                     | `z.enum(keys)` typed by the keys, such as item keys known only at run time       |
+| `oneOf(keys, what?)`              | `z.enum(keys)` typed by the keys, such as item keys known only at run time       |
 | `listOf(item, max, description?)` | `z.object({ items: z.array(item).max(max) })`, an object-rooted list             |
 | `rubric(criteria)`                | `z.object({ scores, rationale })`: one `Score` per criterion, then a `Rationale` |
 
 Each throws a `TypeError` for an invalid argument: an empty or repeated key list, a `max` that is
-not a positive integer, or an empty criteria record. `listOf` sets `description` on `items` when
-given. `rubric` describes each score with its criterion's text and keeps the record's order.
+not a positive integer, or an empty criteria record. `oneOf` takes any list, such as
+`items.map((item) => item.key)`, and `what` names its keys in the message
+(`oneOf needs at least one ticket`). `z.enum([])` would compile to a schema no reply can satisfy, so
+the call would be paid for and then fail. `listOf` sets `description` on `items` when given.
+`rubric` describes each score with its criterion's text and keeps the record's order.
 
 ```ts
 const Scores = std.types.rubric({
@@ -370,6 +374,7 @@ that names the argument; the checks `assertUnique`, `assertDisjoint` and `topoWa
 | `uniqueKeys(labels)`                  | One clean, unique `ctx.id` segment per label (`stepId(label)`; repeats get `.2`, `.3`, ...)                      |
 | `assertUnique(values, what)`          | Throws `Duplicate <what>: "a", "b".` when a value repeats                                                        |
 | `assertDisjoint(items, files, label)` | Throws `Overlapping files: ...` when items claim overlapping paths (see below)                                   |
+| `ownedChange(change, owns)`           | Whether an isolated agent changed only the files it owns (see below)                                             |
 | `coverage(all, seen)`                 | `{ covered, missing }` over `all`, in its order, computed in code                                                |
 | `canonicalJson(value)`                | JSON with object keys sorted and no whitespace; throws `TypeError` for anything that is not plain JSON           |
 | `sha256(text)`                        | The SHA-256 of the UTF-8 text, as 64 lowercase hex characters                                                    |
@@ -385,6 +390,20 @@ result with such a `status`, as every pattern result has; no part gives `'comple
 or a status that is neither value. `canonicalJson` and `digest` take any JSON value, read-only
 arrays and interface-typed results included (the parameter is `unknown`), and check it at run time.
 
+Use `digest` wherever two copies of a workflow value are compared or one is approved, never a hash
+of `JSON.stringify`. The key order of a value depends on how it reached the workflow body: the
+runtime saves values with sorted keys, a `z.object` schema gives them back in the schema's own
+order, and a `z.record` or `z.json()` value and every outcome of a settled map (`onError: 'return'`)
+keep the sorted order. The same agent reply can therefore print its keys in two orders, while its
+digest is one.
+
+Use `canonicalJson`, not `JSON.stringify`, to print a value in a prompt when its key order can
+differ between a first run and a resume. A first run returns three values as they were built, and a
+resume returns them with sorted keys: the value of a child workflow called with `onError: 'return'`,
+a poll value with a `z.record` or `z.json()` schema, and the `error` of a single effect (a step,
+command or agent call) made with `onError: 'return'`. With `JSON.stringify`, the prompt of a
+completed call would change and the resume would be refused.
+
 `tally` decides with `need = threshold(rule, seats)`: `confirmed` when `upheld >= need`, `refuted`
 when `upheld + missing < need`, else `undecided`, where `missing = seats - upheld - against`. A
 missing seat, such as a failed agent call, never counts for either side. The types `Health`,
@@ -392,6 +411,16 @@ missing seat, such as a failed agent call, never counts for either side. The typ
 `RankCapResult` and `Coverage` describe the arguments and results. `Health` and `Coverage` are also
 schemas (`z.enum(['complete', 'degraded'])` and a strict `{ covered, missing }`), which the pattern
 result schemas use.
+
+`ownedChange(change, owns)` checks an isolated call's `result.worktree` before `ctx.merge`
+([worktrees](worktrees.md#check-the-change-before-merging-it)). It returns `{ ok: true, change }`,
+where `change` is null when the agent changed nothing, or `{ ok: false, unexpected }` with the files
+outside `owns`. `owns` lists files and directories as paths from the repository root, and `[]` is
+the check for an agent that only reads. It follows the path rule of `isolatedEdits` with one
+difference: a renamed file is always unexpected here, because the change names only its destination,
+while `isolatedEdits` runs `git diff` and accepts a rename whose two paths are owned. It throws a
+`TypeError` for a missing change or an owned path that is not repository-relative. The type
+`OwnedChange` describes the result.
 
 `assertDisjoint` throws when two items claim the same path, or one claims a directory that contains
 another's path (`src` and `src/a.ts`); trailing slashes are ignored, and the empty path is the root,
@@ -434,6 +463,8 @@ them replays.
 | `stripAnsi(text)`                               | `text` without ANSI escape sequences                                                                 |
 | `slug(text, max = 50)`                          | A lowercase, hyphen-separated ASCII slug for branch, file or label names (use `ctx.id` for step IDs) |
 | `firstSentence(text)`                           | The first sentence of the first paragraph, whitespace collapsed                                      |
+| `plain(text)`                                   | `text` without quotation marks, Markdown marks, case and line breaks, for comparing (see below)      |
+| `findQuote(source, quote, options?)`            | The passage of `source` that `quote` copies, or null when it does not occur there (see below)        |
 | `findings(list)`                                | `Finding`s or `Remediation`s as a numbered list: severity, title, location, evidence, scenario, fix  |
 | `checklist(result)`                             | A checklist result: the verdict, how many passed, one bullet per criterion with status and evidence  |
 | `gate(result)`                                  | A gate result: the decision, one bullet per dimension with disposition, summary and evidence         |
@@ -463,6 +494,34 @@ assessor call failed for a failed call. `checklist` and `gate` take the structur
 `marker` alone exceeds `maxBytes`. The other helpers throw a `TypeError` for a count that is not a
 nonnegative integer (`max` of `slug` must be positive), a multi-line section title, or a fence
 language with a backtick or line break.
+
+`findQuote` lets code decide whether an agent's "verbatim" quote, such as `quote` of a `Citation`,
+is one. It compares both texts in the form `plain` gives them: lower case, no quotation marks, no
+Markdown emphasis or code marks (an underscore inside a name such as `snake_case` stays), no heading
+or blockquote marks at the start of a line, every dash as `-`, `…` as `...`, and each run of
+whitespace as one space. An ellipsis in the quote (`...`, `…` or `[...]`) stands for left-out text,
+and the parts must occur in order; with `ellipsis: 'none'` it is part of the text. A quote with
+fewer than `minWords` words (default 3, counting all parts together) never matches, since a single
+word proves nothing. Words are separated by whitespace, so lower `minWords` for a language written
+without spaces. The result is the passage as the source writes it, from the first to the last
+matched character, so you can store or show the original instead of the agent's copy.
+
+The quote, or each part around an ellipsis, must be made of whole words and numbers of the source.
+"safe to retry" is not in "unsafe to retry", and "limit is 10" is not in "limit is 100", "limit is
+10.5" or "limit is 10ms". An apostrophe does not end a word: "we can" is not in "we can't", and a
+quote from "l'utilisateur doit" must include the article. In a script written without spaces, such
+as Chinese, Japanese or Thai, a quote matches anywhere, but it still cuts no number.
+
+A match proves that the words are in the source, not that they mean what the claim says: the quote
+"sync lost my data" matches "I would not say sync lost my data", and "5 degrees or less" matches "-5
+degrees or less". To refuse a reply with an invented quote, refine the field; the agent does not see
+a refinement, so ask for exact quotes in the prompt too:
+
+```ts
+const Claim = std.types.Citation.extend({
+  quote: z.string().refine((quote) => std.text.findQuote(spec, quote) !== null, 'Not in the spec.'),
+});
+```
 
 ```ts
 const prompt = std.text.brief({
@@ -537,9 +596,10 @@ Git would read it as an option, so text from data cannot change the command. `gi
   repository sets), the author name as recorded (no mailmap), the strict ISO 8601 author date and
   the subject. The fields are NUL-separated, so any name or subject parses exactly. It throws
   `Unexpected git log output (<id>)` for a record that does not parse.
-- `committedArtifact(ctx, path, content)` records the fixed IDs `document`, `write` and `publish`
-  (below) and returns a `Receipt`: the absolute target under `ctx.cwd`, the content's SHA-256 and
-  byte length, and `previousSha256: null`.
+- `committedArtifact(ctx, path, content, options?)` records the fixed IDs `document`, `write` and
+  `publish` (below) and returns a `Receipt`: the absolute target under `ctx.cwd`, the content's
+  SHA-256 and byte length, and `previousSha256`, the hash of the committed file it found, or null
+  when it created the file. Options `CommittedArtifactOptions`: `ifMatch` and `onError`.
 
 `check` passes when the exit code is in `okExitCodes` (default `[0]`; `'any'` passes every exit).
 Its `output` is the end of stdout followed by stderr from the whole capture, at most 4000
@@ -560,13 +620,32 @@ whole path segments, return `.` for the directory itself, and throw a `TypeError
 absolute path or one that leaves the repository. The result holds functions, so it is not JSON: pass
 `prefix` or `root`, not the object, to a step's `input` or a workflow's output.
 
-`committedArtifact` publishes a new file through a managed checkout: it creates the worktree
-`document`, writes `content` to `path` in the local step `write` (identified by the constant
-`committed-artifact/1`, the path and the content, not the callback text), and merges it into the
-workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It throws before any
-effect for a path that is not repository-relative; the step refuses a parent that resolves outside
-the checkout and a file that exists; the merge throws on a conflict. The IDs are fixed, so wrap a
-second call in `ctx.scope` or call it on `ctx.within(prefix)`.
+`committedArtifact` publishes a file through a managed checkout: it creates the worktree `document`,
+writes `content` to `path` in the local step `write` (identified by the constant
+`committed-artifact/1`, the path, the content and a given `ifMatch`, not the callback text), and
+merges it into the workflow checkout as `publish` (`target: 'checkout'`, `onConflict: 'fail'`). It
+throws before any effect for a path that is not repository-relative; the step refuses a parent that
+resolves outside the checkout; the merge throws on a conflict and on a checkout with uncommitted
+changes. The IDs are fixed, so wrap a second call in `ctx.scope` or call it on `ctx.within(prefix)`.
+
+- **`ifMatch`.** Null, the default, only creates the file: an existing one is refused, also when it
+  already holds `content`. A SHA-256, such as the `sha256` of an earlier receipt, replaces the
+  committed file that has this hash. A missing file, another hash
+  (`Artifact <path> has sha256 <x>, not the expected <y>`) and a symbolic link are refused before
+  the merge, so the workflow checkout does not change. As with `ctx.writeFile`, a file that already
+  holds `content` succeeds whatever hash you pass, and no commit is made.
+- **`onError: 'return'`.** A failed write or merge is saved and returned as `Settled`, so the
+  workflow can branch on it. A resume returns the same failure without running Git, also after the
+  file or the uncommitted change that caused it is gone. A worktree that cannot be created still
+  throws.
+
+```ts
+const saved = await std.exec.committedArtifact(ctx, 'docs/prd.md', text, {
+  ifMatch: input.previousSha256, // null for a first version
+  onError: 'return',
+});
+if (!saved.ok) return { status: 'not-published', reason: saved.error.message };
+```
 
 ```ts
 await std.exec.assertClean(ctx, 'clean');
@@ -707,7 +786,9 @@ Every pattern in `std.patterns` is a function `pattern(ctx, options)` and keeps 
   bound `addDirs`) is not part of an item either, so a completed item is reused after a role
   changes, where a direct call to the changed agent would refuse to replay: change `version` when
   you change the agent that fills a slot. A single call's prompt, schema, placement and agent
-  configuration are part of its own step identity.
+  configuration are part of its own step identity. The pattern's own code is identified by a version
+  that changes with its behaviour, not by its source text, so a quiet-choir release that only
+  reformats a pattern keeps its completed items.
 - **`calls`.** `calls` (type `std.patterns.CallDefaults`, the bound call options without `prompt`
   and `onError`: `cwd`, `addDirs`, `worktree`, `retry`, `timeoutMs` and `idleTimeoutMs`) is spread
   into every agent call the pattern makes, before the pattern's own prompt, schema and error mode.
@@ -1795,8 +1876,8 @@ Schema: `TolerantPanelResult(answer?)`, with the panel's `schema`.
 
 Steps: `ctx.map(id, items, { concurrency, onError: 'return', version })`, so item `i` records
 `<id>/<i>/answer`. A failed vote is journaled, so a resume does not retry it into a different
-quorum. The map fingerprints the items and the mapper source but not the `prompt` function, the
-`schema` or the panelist's configuration: change `version` when you change any of them.
+quorum. The map fingerprints the items but not the `prompt` function, the `schema` or the panelist's
+configuration: change `version` when you change any of them.
 
 It checks its team before the map, as the other patterns do, so an unfilled `panelist` throws
 instead of being journaled as a failed answer for every item.

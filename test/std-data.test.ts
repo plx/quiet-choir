@@ -1,7 +1,7 @@
 // quiet-choir/std data helpers: pure functions for settled results, voting, deduplication,
 // ranking, map keys, checks, hashing and dependency waves. None of them takes a context.
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { stepId, type JsonValue, type Settled } from '../src/index.js';
+import { stepId, type JsonValue, type Settled, type WorktreeChange } from '../src/index.js';
 import * as data from '../src/std/data.js';
 import * as graph from '../src/std/dependency-waves.js';
 import type { GateResult } from '../src/std/gates.js';
@@ -24,6 +24,69 @@ describe('settled results', () => {
 
   it('keeps array values whole', () => {
     expect(data.oks<number[], never>([{ ok: true, value: [1, 2] }])).toEqual([[1, 2]]);
+  });
+});
+
+describe('ownedChange', () => {
+  const change = (...files: WorktreeChange['files'][number][]): WorktreeChange => ({
+    base: 'a'.repeat(40),
+    commit: 'b'.repeat(40),
+    ref: 'refs/quiet-choir/run/1',
+    files,
+  });
+  const unchanged: WorktreeChange = { base: 'a'.repeat(40), commit: null, ref: null, files: [] };
+
+  it('returns the change when every file is an owned file or inside an owned directory', () => {
+    const edit = change(
+      { path: 'src/parser/lexer.ts', status: 'modified' },
+      { path: 'src/parser/new/a.ts', status: 'added' },
+      { path: 'test/parser.test.ts', status: 'deleted' },
+    );
+    const checked = data.ownedChange(edit, ['src/parser/', 'test/parser.test.ts']);
+    expect(checked).toEqual({ ok: true, change: edit });
+    expectTypeOf(checked).toEqualTypeOf<std.data.OwnedChange>();
+  });
+
+  it('lists the files outside the owned paths, comparing whole segments', () => {
+    const inside = { path: 'src/parser/lexer.ts', status: 'modified' } as const;
+    const near = { path: 'src/parser.ts', status: 'modified' } as const;
+    const other = { path: 'package.json', status: 'added' } as const;
+    expect(data.ownedChange(change(near, inside, other), ['src/parser'])).toEqual({
+      ok: false,
+      unexpected: [near, other],
+    });
+  });
+
+  it('refuses a rename inside the owned paths, since the change does not name its source', () => {
+    const renamed = { path: 'src/parser/b.ts', status: 'renamed' } as const;
+    expect(data.ownedChange(change(renamed), ['src/parser'])).toEqual({
+      ok: false,
+      unexpected: [renamed],
+    });
+  });
+
+  it('returns null for an unchanged tree', () => {
+    expect(data.ownedChange(unchanged, ['src'])).toEqual({ ok: true, change: null });
+  });
+
+  it('checks with no owned path that a reader changed nothing', () => {
+    const stray = { path: 'notes.md', status: 'added' } as const;
+    expect(data.ownedChange(unchanged, [])).toEqual({ ok: true, change: null });
+    expect(data.ownedChange(change(stray), [])).toEqual({ ok: false, unexpected: [stray] });
+  });
+
+  it('throws for a missing change and for a path that is not repository-relative', () => {
+    expect(() => data.ownedChange(undefined, [])).toThrow(
+      new TypeError(
+        'ownedChange got no change: pass the worktree of a text or object call made with the worktree option.',
+      ),
+    );
+    for (const path of ['/src', '../src', 'C:/src', 'src/./a', '', '.git'])
+      expect(() => data.ownedChange(unchanged, ['ok', path]), path).toThrow(
+        new TypeError(
+          `ownedChange owns ${JSON.stringify(path)}, which is not a repository-relative path.`,
+        ),
+      );
   });
 });
 

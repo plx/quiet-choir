@@ -630,8 +630,8 @@ export async function tournament<K extends string = DesignCriterion>(
   // Validates the rubric (nonempty, nonblank keys and descriptions) before any effect.
   rubric(criteria);
   const keys = definitionKeys('rubric', criteria);
-  const map = settledMap<PromptRecord>(options);
-  const judgeMap = settledMap<JudgeRecord<K>>(options);
+  const map = settledMap<PromptRecord>(options, 'std.tournament.propose/1');
+  const judgeMap = settledMap<JudgeRecord<K>>(options, 'std.tournament.judge/1');
   const team = TournamentTeam.from(options.team);
   const { calls, prompts } = options;
   const propose = prompts?.propose ?? proposePrompt;
@@ -1521,7 +1521,7 @@ export async function classify<T, const L extends string>(
   const size = positiveInt('chunk', options.chunk ?? 10);
   const multi = options.multi ?? false;
   const keys = itemKeys(items, options.key);
-  const map = settledMap<BatchRecord<L>>(options);
+  const map = settledMap<BatchRecord<L>>(options, 'std.classify/1');
   const describe = options.describe ?? describeItem;
   const custom = options.prompts?.tag;
   const { tagger } = ClassifyTeam.from(options.team);

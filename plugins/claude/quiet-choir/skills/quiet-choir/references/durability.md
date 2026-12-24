@@ -63,6 +63,26 @@ when it settles; a failure that is awaited and caught may be handled in the work
 detached async tasks are not owned by the runner, so this protection does not replace awaiting
 operations.
 
+### Key order
+
+The key order of a saved object depends on how the value reached the workflow body, not on the data.
+The runtime saves every value with its keys sorted. A `z.object` schema gives them back in the
+schema's own order. A value of a `z.record` or `z.json()` schema keeps the sorted order, and so does
+every outcome of a settled map (`onError: 'return'`), even when the step inside it has a `z.object`
+schema.
+
+Three values can change their key order between a first run and a resume. The first run returns them
+as they were built, and a resume returns the saved copy with sorted keys:
+
+- the value of a child workflow called with `onError: 'return'`;
+- a poll value with a `z.record` or `z.json()` schema;
+- the `error` of a single effect, such as a step, command or agent call, made with
+  `onError: 'return'`.
+
+Printed with `JSON.stringify`, such a value changes the prompt of a completed agent call, and the
+resume is refused. Print it with `std.data.canonicalJson(value)` from `quiet-choir/std`. To compare
+or approve a value, use `std.data.digest(value)`, never a hash of its `JSON.stringify` text.
+
 ## Compatibility gates
 
 | Scope                  | Compatibility rule                                                                                                                                                                                            |

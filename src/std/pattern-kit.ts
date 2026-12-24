@@ -14,7 +14,8 @@
  *   prompt: std.text.promptText(prompt(item)),
  *   ...placement(options.calls),
  * }));
- * const verdicts = await ctx.map('verify', records, settledMap(options), (record) =>
+ * const map = settledMap(options, 'std.verify/1');
+ * const verdicts = await ctx.map('verify', records, map, (record) =>
  *   team.skeptic.value('verdict', { ...options.calls, prompt: record.prompt, schema }),
  * );
  * ```
@@ -209,15 +210,23 @@ export interface FanOutOptions {
 /**
  * The options of a settled map over records that carry their own `key`: the validated
  * `concurrency` (default {@link DEFAULT_CONCURRENCY}), `key: (record) => record.key`,
- * `onError: 'return'` and the caller's `version`. Pass the result straight to `ctx.map`.
+ * `onError: 'return'`, the caller's `version` and the mapper's own version. Pass the result straight
+ * to `ctx.map`.
+ *
+ * The map fingerprints `mapperVersion` in place of the mapper's source, which is build output here
+ * and would change with every reformatting. So bump the constant whenever the mapper changes which
+ * steps it records or what it returns; a refactor keeps it. A mapper that runs a settled map of its
+ * own is bumped together with the inner one, because a completed outer item skips both.
  *
  * @typeParam T - The map's item record, with a unique ID-safe `key` (see {@link keyed}).
  * @param options - The pattern's options; only `concurrency` and `version` are read.
+ * @param mapperVersion - The mapper's versioned name, such as `std.vote/1`; one per mapper.
  * @returns Map options in settled mode.
  * @throws TypeError - When `concurrency` is not a positive integer.
  */
 export function settledMap<T extends { readonly key: string }>(
   options: FanOutOptions,
+  mapperVersion: string,
 ): MapOptions<T> & {
   /** Settled mode: the map journals every item outcome and returns `Settled` results. */
   readonly onError: 'return';
@@ -227,6 +236,7 @@ export function settledMap<T extends { readonly key: string }>(
     key: (record: T) => record.key,
     onError: 'return',
     version: options.version,
+    mapperVersion,
   };
 }
 

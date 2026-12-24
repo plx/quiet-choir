@@ -248,6 +248,9 @@ are the same without a symlink, so a saved outcome replays whether or not the pa
 With a symlink they differ: a settled failure is refused as changed once the link is repaired, and a
 completed step whose link broke fails the run with the path's failure until the link is repaired.
 
+`std.exec.committedArtifact(ctx, path, content, { ifMatch, onError })` publishes the same way as a
+commit on the workflow checkout. It compares `ifMatch` with the committed file.
+
 ## Guarding a mutation
 
 `guardFile(ctx, id, path, body, { onChange: 'restore' | 'error' })` saves the current uncommitted

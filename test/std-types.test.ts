@@ -5,8 +5,15 @@
 // and the builders validate their arguments. Type assertions are checked by `npm run typecheck`.
 import { createHash } from 'node:crypto';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { checkCodexSchema, z, type Command, type WriteFileResult } from '../src/index.js';
+import {
+  checkCodexSchema,
+  z,
+  type Command,
+  type WorktreeChange,
+  type WriteFileResult,
+} from '../src/index.js';
 import * as types from '../src/std/types.js';
+import { worktreeChangeSchema } from '../src/workflow/runtime/worktree-schema.js';
 
 /**
  * Exports that use a pattern, a format, a tuple or an array root, and so are input-side only.
@@ -18,9 +25,17 @@ const inputOnly = new Set([
   'Key',
   'Argv',
   'Receipt',
+  'WorktreeChange',
   'Commit',
   'Criteria',
 ]);
+
+/** `T` with every array and property readonly, as the runtime's interfaces declare theirs. */
+type Frozen<T> = T extends readonly (infer Item)[]
+  ? readonly Frozen<Item>[]
+  : T extends object
+    ? { readonly [Key in keyof T]: Frozen<T[Key]> }
+    : T;
 
 /** Every exported schema, by export name. */
 const schemas: [string, z.ZodType][] = [];
@@ -127,6 +142,7 @@ describe('agent-output schemas', () => {
       Verification: '27f5565f0b09755d',
       WorkReport: '715451d5ff61a9cd',
       WorkStatus: '4f86fc2259701220',
+      WorktreeChange: 'b0f6fafc2a70676d',
     });
   });
 
@@ -462,6 +478,40 @@ describe('input-side primitives', () => {
     expectTypeOf<types.Receipt>().toEqualTypeOf<WriteFileResult>();
   });
 
+  it('WorktreeChange validates the change of an isolated call, readonly as the runtime types it', () => {
+    const change: WorktreeChange = {
+      base: 'a'.repeat(40),
+      commit: 'b'.repeat(40),
+      ref: 'refs/quiet-choir/run/1',
+      files: [
+        { path: 'src/a.ts', status: 'modified' },
+        { path: 'src/b.ts', status: 'renamed' },
+      ],
+    };
+    expect(types.WorktreeChange.parse(change)).toEqual(change);
+    const unchanged = { ...change, commit: null, ref: null, files: [] };
+    expect(types.WorktreeChange.parse(unchanged)).toEqual(unchanged);
+    expect(valid(types.WorktreeChange, { ...change, base: 'HEAD' })).toBe(false);
+    expect(valid(types.WorktreeChange, { ...change, ref: '' })).toBe(false);
+    expect(
+      valid(types.WorktreeChange, { ...change, files: [{ path: 'a', status: 'copied' }] }),
+    ).toBe(false);
+  });
+
+  // The std schema is annotated with the runtime's interface, so its own inferred type cannot show a
+  // difference. The runtime's schema is not annotated: it is compared with both.
+  it('WorktreeChange has the fields and statuses of the schema the runtime validates with', () => {
+    /** The JSON Schema without descriptions and without the spelling of a pattern. */
+    const shape = (schema: z.ZodType): unknown =>
+      JSON.parse(
+        JSON.stringify(z.toJSONSchema(schema), (key, value: unknown) =>
+          key === 'description' || key === 'pattern' ? undefined : value,
+        ),
+      );
+    expect(shape(types.WorktreeChange)).toEqual(shape(worktreeChangeSchema));
+    expectTypeOf<Frozen<z.infer<typeof worktreeChangeSchema>>>().toEqualTypeOf<WorktreeChange>();
+  });
+
   it('Commit validates one commit as std.exec.log returns it', () => {
     const commit = {
       sha: 'a'.repeat(40),
@@ -519,12 +569,26 @@ describe('builders', () => {
     expect(dynamic.options).toEqual(['a', 'b', 'c']);
   });
 
+  it('oneOf takes a list known only at run time without a cast', () => {
+    const items = [{ key: 'b' }, { key: 'c' }];
+    const mapped = types.oneOf(items.map((item) => item.key));
+    expect(mapped.options).toEqual(['b', 'c']);
+    expectTypeOf<z.infer<typeof mapped>>().toEqualTypeOf<string>();
+    const frozen: readonly string[] = ['b'];
+    expect(types.oneOf(frozen).parse('b')).toBe('b');
+  });
+
   it('oneOf refuses an empty or repeated list', () => {
-    expect(() => types.oneOf([] as unknown as readonly [string])).toThrow(
-      new TypeError('oneOf needs at least one key'),
-    );
+    expect(() => types.oneOf([])).toThrow(new TypeError('oneOf needs at least one key'));
     expect(() => types.oneOf(['a', 'b', 'a'])).toThrow(
       new TypeError('oneOf keys must be unique; "a" repeats'),
+    );
+    const none: string[] = [];
+    expect(() => types.oneOf(none, 'ticket')).toThrow(
+      new TypeError('oneOf needs at least one ticket'),
+    );
+    expect(() => types.oneOf(['a', 'a'], 'ticket')).toThrow(
+      new TypeError('oneOf tickets must be unique; "a" repeats'),
     );
   });
 

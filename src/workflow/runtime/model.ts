@@ -1430,4 +1430,12 @@ export interface MapOptions<T> {
   readonly cancelSiblings?: boolean | undefined;
   /** With `onError: 'return'`, a revision for dependencies not shown by items, keys or mapper source. */
   readonly version?: string | undefined;
+  /**
+   * With `onError: 'return'`, identify the mapper by this constant instead of its source, so the
+   * mapper's text is excluded from identity. For mappers quiet-choir itself owns, whose source is
+   * build output; a mapper's `version` stays the caller's. This field is not public API.
+   *
+   * @internal
+   */
+  readonly mapperVersion?: string | undefined;
 }

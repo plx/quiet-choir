@@ -289,6 +289,38 @@
   `config: { 'skills.config': [{ path, enabled: false }] }`. Under `'none'`, `config` no longer
   accepts `skills.include_instructions` or a whole `skills` table. The step identity is unchanged:
   completed `'none'` steps keep replaying, and only new live calls differ.
+- Let `std.exec.committedArtifact` replace a known version and return its failures (#789).
+  `ifMatch: <sha256>` replaces the committed file with that hash and refuses a missing file, another
+  version or a symbolic link before the checkout changes. `onError: 'return'` saves a failed write
+  or merge and returns it as `Settled`. Without options the step keeps its identity, so completed
+  writes still replay. An existing file is now refused with
+  `Artifact <path> already exists at HEAD; pass ifMatch to replace it`, which replaces an `EEXIST`
+  message that showed a private worktree path.
+- Add `std.text.findQuote(source, quote)` and `std.text.plain(text)` (#788), so code can decide
+  whether an agent's quote occurs in its source. The match ignores case, quotation marks, Markdown
+  marks and line breaks, takes the parts around an ellipsis in order, and needs at least three words
+  by default. It matches whole words and numbers only, so "limit is 10" is not in "limit is 100". It
+  returns the passage as the source writes it.
+- Add `std.data.ownedChange(change, owns)`, which checks that an isolated agent changed only the
+  files it was given, before `ctx.merge` (#786). It returns the change, or the files that must not
+  be merged. With `[]` it checks that a reading agent changed nothing. A renamed file is always
+  refused, because a change does not say where the file came from.
+- Let `std.types.oneOf` take a list known only at run time, such as `items.map((item) => item.key)`
+  (#787). Its parameter type demanded a non-empty tuple, so that call needed a cast. An empty or
+  repeated list still throws, and the new second argument names the keys in the message. Add
+  `std.types.WorktreeChange`, the schema of the change an isolated agent call returns.
+- Document how to approve exact data and pair settled results with their items (#785, #753). The
+  human-review recipe and two Workflow Lab ports cut `details` at a byte offset, which could break a
+  character and did not say that text was missing; they now use `std.text.clip`. `docs/questions.md`
+  shows an approval bound to `std.data.digest`. `docs/std.md` and the durability reference state
+  when the key order of a workflow value changes, and so why a hash of `JSON.stringify` is not
+  stable. The failure-tolerant panel recipe points to `std.flow.each`.
+- Keep runs of the `std.patterns` helpers resumable across quiet-choir releases that only reformat a
+  pattern (#663; amends ADRs 0008 and 0068). A pattern's settled map hashed its mapper's compiled
+  text, so any change to that text refused a run with completed items. Each mapper now has a version
+  constant, which changes only with its behaviour. A run started before this release that completed
+  items in such a pattern needs `--accept-code-change` once. Your own `ctx.map` calls, and those of
+  `std.flow`, are identified as before.
 - Grade the draft of the
   [decide-then-act recipe](docs/decision-providers.md#walkthrough-decide-then-act) on two questions
   in one call (#20). The reply is sent only when it is both grounded in the ticket and resolves it.

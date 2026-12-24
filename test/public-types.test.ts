@@ -208,8 +208,14 @@ describe('published declarations', () => {
           'patterns',
         ]),
       );
+      // `MapOptions.mapperVersion` is internal, so the published options must not list it.
+      const usage = [
+        "import type { MapOptions } from 'quiet-choir';",
+        "type MapKeys = 'concurrency' | 'key' | 'onError' | 'cancelSiblings' | 'version';",
+        'export const mapKeys: Same<keyof MapOptions<string>, MapKeys> = true;',
+      ];
       expect(
-        await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, entries),
+        await consumerDiagnostics(join(temp, 'consumer'), { 'quiet-choir': pkg }, entries, usage),
       ).toEqual([]);
     } finally {
       await rm(temp, { recursive: true, force: true });

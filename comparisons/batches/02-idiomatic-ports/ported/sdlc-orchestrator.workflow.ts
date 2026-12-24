@@ -1,5 +1,6 @@
 // Idiomatic rewrite of the pinned MIT upstream; see ../LICENSE and ../notes.json.
 import { defineWorkflow, z } from 'quiet-choir';
+import { text } from 'quiet-choir/std';
 import bootstrap from './project-bootstrap.workflow.js';
 import releaseNotes from './release-notes.workflow.js';
 import { roster } from './roster.js';
@@ -150,7 +151,7 @@ export default defineWorkflow({
             answer: z.string().default(''),
           }),
           subject: { stage, round, result },
-          details: Buffer.from(json(result)).subarray(0, 15_000).toString('utf8'),
+          details: text.clip(json(result), 15_000),
         });
         if (reply.decision === 'stop') return output('stopped');
         if (reply.decision === 'continue') {

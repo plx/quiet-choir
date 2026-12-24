@@ -224,6 +224,12 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
             (typeof settings.version !== 'string' || !settings.version.trim())
           )
             throw validationError('Map version must be a nonempty string.');
+          const { mapperVersion } = settings;
+          if (
+            mapperVersion !== undefined &&
+            (typeof mapperVersion !== 'string' || !mapperVersion.trim())
+          )
+            throw validationError('Map mapperVersion must be a nonempty string.');
           if (visitedMaps.has(journalId))
             throw validationError(`Duplicate settled map ID: ${journalId}.`);
           if (record.children?.[journalId])
@@ -233,7 +239,11 @@ export function createMap(dependencies: MapDependencies): WorkflowContext['map']
           // Fingerprint, journal, and process one detached JSON copy of the items.
           const data = jsonData(snapshot) as JsonValue[];
           snapshot = data as readonly unknown[] as readonly T[];
-          const source = Function.prototype.toString.call(mapper);
+          // A library-owned mapper is identified by its constant, any other by its source text.
+          const source =
+            mapperVersion === undefined
+              ? Function.prototype.toString.call(mapper)
+              : { version: mapperVersion };
           // The aggregate is unchanged so existing journals keep matching (ADR 0008).
           const fingerprint = digest({
             items: data,

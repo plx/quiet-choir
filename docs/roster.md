@@ -624,7 +624,8 @@ Child workflows that take a team are deferred (ADR 0067 §3). The
 and the
 [failure-tolerant panel](../plugins/agents/quiet-choir/skills/quiet-choir/references/patterns.md#failure-tolerant-panel)
 are the reference usage of the two older patterns, and the [std recipes](std.md#recipes) show the
-others.
+others. When you need each result with its item, or a different agent per item, use
+[`std.flow.each`](std.md#each) instead of `tolerantPanel`.
 
 ## Recovery and diagnostics
 
