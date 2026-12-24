@@ -100,7 +100,7 @@ row in the **same PR**, even when the API still compiles. The mapping is:
 | Primitive                                                       | Acceptance port                |
 | --------------------------------------------------------------- | ------------------------------ |
 | Commands/files, schema-first values (#58, #52)                  | release-notes, test-gap-filler |
-| Questions, isolated integration, roles (#55, #59, #45)          | project-bootstrap              |
+| Questions, isolated integration, roles (#55, #59, #45, #768)    | project-bootstrap              |
 | Codex structured output and restricted reads (#35, #60)         | incident-investigation         |
 | Inline children, scoped IDs and stage decisions (#63, #44, #55) | sdlc-orchestrator              |
 | Settled maps, admission limits and usage gates (#42, #47, #62)  | bug-hunt                       |

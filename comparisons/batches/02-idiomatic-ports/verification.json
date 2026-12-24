@@ -91,6 +91,14 @@
       "completedCallsPaidAgain": 0
     },
     {
+      "workflow": "project-bootstrap",
+      "fixture": "moved-checkout",
+      "status": "passed",
+      "finalStatus": "failed",
+      "agentCalls": 4,
+      "completedCallsPaidAgain": 0
+    },
+    {
       "workflow": "test-gap-filler",
       "fixture": "baseline-signal",
       "status": "passed",

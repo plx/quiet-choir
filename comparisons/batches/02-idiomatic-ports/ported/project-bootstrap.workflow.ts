@@ -100,7 +100,7 @@ export default defineWorkflow({
         return result.worktree;
       },
     );
-    const merged = await ctx.merge('integrate', changes, { onConflict: 'fail' });
+    const merged = await ctx.merge('integrate', changes, { onto: base, onConflict: 'fail' });
     const tree = await ctx.worktree('verification-tree', { base: { commit: merged.commit } });
     const verification = [];
     for (const [index, argv] of plan.verifyCommands.entries()) {
@@ -131,8 +131,10 @@ export default defineWorkflow({
         verification,
       };
     // Verification commands may create tracked artifacts; publish their managed snapshot too.
+    // `onto` gives the verified tree, and refuses a checkout that left the approved base.
     const published = await ctx.merge('publish', [...changes, tree], {
       target: 'checkout',
+      onto: base,
       onConflict: 'fail',
     });
     return {
