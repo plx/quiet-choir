@@ -58,6 +58,7 @@ import type { ProcessRunner } from './exec-model.js';
 import { digest } from './json.js';
 import type { HarnessInvocation, StepContext } from './model.js';
 import {
+  checkDescent,
   checkMergeTarget,
   checkPublication,
   commitTree,
@@ -960,18 +961,17 @@ export class WorktreeRehearsal {
           ? await this.checkoutRef(repo, invocation)
           : null;
     const tip = moved === null ? null : await this.tip(repo, moved, invocation);
-    const head = mergeStart(
-      options,
-      // As the real merge names it, whatever branch the checkout is on.
-      target === 'checkout' ? 'HEAD' : moved,
-      tip,
-      tip ?? (await this.headTip(repo, invocation)),
-    );
+    // The target as the real merge names it, whatever branch the checkout is on.
+    const label = target === 'checkout' ? 'HEAD' : moved;
+    const head = mergeStart(options, label, tip, tip ?? (await this.headTip(repo, invocation)));
     for (const commit of mergeCommits(changes, options))
       if ((await this.revision(repo, commit, invocation)) !== commit) throw unavailableMergeInput();
     if (options.from) {
-      // The real merge also checks that a hand-built result descends from its base.
-      if (moved !== null) this.tips.set(moved, options.from.commit);
+      const { commit } = options.from;
+      const git = this.git;
+      // `from` always has a checkout or branch target, so `moved` is the ref it moves.
+      if (git && label !== null) await checkDescent(git, repo, commit, head, label, invocation);
+      if (moved !== null) this.tips.set(moved, commit);
       return [publishedResult(options.from, head), 'resolved'];
     }
     if (changes.every((change) => change.commit === null)) {

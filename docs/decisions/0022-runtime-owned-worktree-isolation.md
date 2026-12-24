@@ -135,9 +135,9 @@ started from. A guard step before the merge still left a gap between the check a
 generated messages differ, so an approved commit ID would never be the one that lands. The two
 options enter the step input only when supplied, as `commit` does; `from` enters as its `base` and
 `commit`. The pinned commit is compared once, before the preparation is saved. A refusal saves no
-preparation, so a resume compares again. One function (`mergeStart`) decides for the real merge and
-the dry-run preview. Only the real merge checks that `from.commit` descends from `from.base`, which
-matters for a result built by hand.
+preparation, so a resume compares again. The real merge and the dry-run preview share both checks:
+`mergeStart`, and `checkDescent`, which refuses a `from.commit` that does not descend from
+`from.base`. Only a result built by hand can fail the second one.
 
 ## Amendment: effects that change nothing on a handle (#774)
 

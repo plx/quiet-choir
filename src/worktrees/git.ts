@@ -17,7 +17,13 @@ export interface GitQuarantine {
 }
 
 /** The only commands a quarantined driver runs: none of them updates a ref, index or checkout. */
-const quarantinedCommands = new Set(['rev-parse', 'merge-tree', 'commit-tree', 'var']);
+const quarantinedCommands = new Set([
+  'rev-parse',
+  'merge-base',
+  'merge-tree',
+  'commit-tree',
+  'var',
+]);
 
 /**
  * Whether a read-only driver runs `args`, each form exactly as listed, with no extra argument:
@@ -25,6 +31,7 @@ const quarantinedCommands = new Set(['rev-parse', 'merge-tree', 'commit-tree', '
  * - `config --name-only --get-regexp <pattern>`, which lists configuration names, and
  *   `config --type=bool --get <name>`, which reads one boolean.
  * - `ls-files --stage -z`, which lists the index's entries (the rehearsal finds gitlinks in it).
+ * - `merge-base --is-ancestor <commit> <commit>`, which compares two commits (#768).
  * - The merge target checks a rehearsal shares with the real merge (#312): `check-ref-format <ref>`
  *   and `symbolic-ref -q <ref>`, each with exactly one operand that is not an option (a second
  *   `symbolic-ref` operand would write the ref, as would `-d`), `worktree list --porcelain -z`, and
@@ -58,6 +65,8 @@ function readOnlyCommand(args: readonly string[]): boolean {
       return args.length === 4 && first === 'list' && second === '--porcelain' && third === '-z';
     case 'ls-files':
       return args.length === 3 && first === '--stage' && second === '-z';
+    case 'merge-base':
+      return args.length === 4 && first === '--is-ancestor' && operand(second) && operand(third);
     case 'config':
       return (
         args.length === 4 &&
@@ -71,7 +80,7 @@ function readOnlyCommand(args: readonly string[]): boolean {
 
 /** The forms {@link readOnlyCommand} accepts, as its refusal names them. */
 const readOnlyForms =
-  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=normal --no-renames, ls-files --stage -z, config --name-only --get-regexp and config --type=bool --get';
+  'rev-parse, --version, check-ref-format <ref>, symbolic-ref -q <ref>, worktree list --porcelain -z, status --porcelain --untracked-files=normal --no-renames, ls-files --stage -z, merge-base --is-ancestor <commit> <commit>, config --name-only --get-regexp and config --type=bool --get';
 
 /**
  * Quote one `GIT_ALTERNATE_OBJECT_DIRECTORIES` entry as a C-style string when Git would otherwise
@@ -107,8 +116,9 @@ export class WorktreeGit {
   /**
    * @param mode - `true` refuses, before it reaches the runner, every command except `rev-parse`,
    * `--version`, a `config --name-only --get-regexp` listing, a `config --type=bool --get` read, an
-   * `ls-files --stage -z` index listing and the exact merge target checks (`check-ref-format <ref>`, `symbolic-ref -q <ref>`, `worktree list
-   * --porcelain -z` and `status --porcelain --untracked-files=normal --no-renames`).
+   * `ls-files --stage -z` index listing, a `merge-base --is-ancestor <commit> <commit>` comparison
+   * and the exact merge target checks (`check-ref-format <ref>`, `symbolic-ref -q <ref>`, `worktree
+   * list --porcelain -z` and `status --porcelain --untracked-files=normal --no-renames`).
    * Dry-run rehearsal resolves bases, checks the Git version, merge targets and the source
    * checkout, finds submodules, and checks for custom merge drivers and renormalizing filters
    * through this mode, so
@@ -117,8 +127,8 @@ export class WorktreeGit {
    * remote (`GIT_NO_LAZY_FETCH`, which Git honors from 2.44; the rehearsal refuses merge previews
    * and `status` reads in a partial clone on older Git instead of running them). Both are fixed
    * whatever the caller's environment sets.
-   * `{ quarantine }` runs only `rev-parse`, `merge-tree`, `commit-tree` and `var`, and points every
-   * command at the quarantine's object directory, after the caller's `GIT_*` variables are removed
+   * `{ quarantine }` runs only `rev-parse`, `merge-base`, `merge-tree`, `commit-tree` and `var`, and
+   * points every command at the quarantine's object directory, after the caller's `GIT_*` variables are removed
    * and the per-call environment applied, so new objects land there, Git refuses ref updates and
    * nothing lazy-fetches.
    */

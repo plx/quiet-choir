@@ -260,6 +260,7 @@ async function merged(
   changes: readonly WorktreeChange[],
   settings: MergeOptions,
   runId = 'merged',
+  run: Omit<RunOptions, 'runId'> = {},
 ): Promise<Settled<MergeResult, MergeStepError>> {
   const workflow = defineWorkflow({
     name: 'merged',
@@ -268,7 +269,7 @@ async function merged(
     output: z.unknown(),
     run: (ctx) => ctx.merge('merge', changes, { ...settings, onError: 'return' }),
   });
-  const { output } = await runWorkflow(workflow, { ...options(runId), input: null });
+  const { output } = await runWorkflow(workflow, { ...options(runId), ...run, input: null });
   return output as unknown as Settled<MergeResult, MergeStepError>;
 }
 
@@ -293,7 +294,7 @@ it('accepts a target that already holds the published result', async () => {
   expect(await command('rev-parse', 'refs/heads/release')).toBe(integrated.value.commit);
 });
 
-it('refuses a result that is not in the repository, or does not descend from its base', async () => {
+it('refuses a result that is not in the repository, or does not descend from its base, in a dry run too', async () => {
   const target = { branch: 'release' };
   const result = (commit: string, from = base) => ({
     from: { base: from, commit, merged: [], conflicts: [] },
@@ -303,11 +304,14 @@ it('refuses a result that is not in the repository, or does not descend from its
   expect(missing).toMatchObject({ ok: false, error: { reason: 'input-unavailable' } });
   // Publishing this one would rewind the branch from the edit to the baseline.
   await command('branch', 'release', String(edit.commit));
-  const rewind = await merged([], result(base, String(edit.commit)), 'rewind');
+  const settings = result(base, String(edit.commit));
+  const rewind = await merged([], settings, 'rewind');
   expect(rewind).toMatchObject({
     ok: false,
     error: { reason: 'publish-refused', target: 'refs/heads/release' },
   });
+  const rehearsal = { stateDir: join(directory, 'dry'), harness: dry, rehearsal: {} };
+  expect(await merged([], settings, 'dry', rehearsal)).toEqual(rewind);
   expect(await command('rev-parse', 'refs/heads/release')).toBe(edit.commit);
 });
 

@@ -485,6 +485,31 @@ export function unavailableMergeInput(): Error {
   );
 }
 
+/**
+ * Refuse a `from` result that does not descend from the start of its merge. A real result always
+ * does; one built by hand could rewind a branch. `target` is the ref to name in the refusal. The real
+ * merge and the dry-run preview both run it (#768). @internal
+ */
+export async function checkDescent(
+  git: WorktreeGit,
+  repo: string,
+  commit: string,
+  base: string,
+  target: string,
+  invocation: HarnessInvocation,
+): Promise<void> {
+  const descends = await git.run(repo, ['merge-base', '--is-ancestor', base, commit], invocation, {
+    codes: [0, 1],
+  });
+  if (descends.code !== 0)
+    throw refusedMerge(
+      { reason: 'publish-refused', target },
+      new Error(
+        `Merge result ${commit} does not descend from its base ${base}, so ${target} cannot fast-forward to it.`,
+      ),
+    );
+}
+
 /** The result of publishing an earlier one with `from`: nothing is integrated. @internal */
 export function publishedResult(from: MergeResult, base: string): MergeResult {
   return { base, commit: from.commit, merged: [], conflicts: [] };
@@ -531,23 +556,8 @@ export async function integrate(
     );
     for (const commit of mergeCommits(changes, options))
       if ((await revision(checks, commit, invocation)) !== commit) throw unavailableMergeInput();
-    // A real result always descends from its base; one built by hand could rewind a branch.
-    if (options.from) {
-      const { commit } = options.from;
-      const descends = await git.run(
-        ledger.repo,
-        ['merge-base', '--is-ancestor', base, commit],
-        invocation,
-        { codes: [0, 1] },
-      );
-      if (descends.code !== 0)
-        throw refusedMerge(
-          { reason: 'publish-refused', target: ref },
-          new Error(
-            `Merge result ${commit} does not descend from its base ${base}, so ${ref} cannot fast-forward to it.`,
-          ),
-        );
-    }
+    if (options.from)
+      await checkDescent(git, ledger.repo, options.from.commit, base, ref, invocation);
     // Only a merge that can create a commit resolves an identity, so a no-op never runs git var.
     const commit =
       options.commit && changes.some((change) => change.commit !== null)
