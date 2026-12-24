@@ -271,34 +271,36 @@ and rehearses the cases in
 `execute --dry-run --harness fixture:<case>.fixtures.json`: `ready-landed` (plan, implement with a
 verify-on-pr criterion and a follow-up, publish, then the merge-down child landing from merge-down's
 clean-land rules under `land/`, whose reviewer is told the plan's approach, and the report),
-`obsolete-closed` (the skeptic agrees; close and tick), `needs-decision` (comment, ensure and add
-the label), `split` (two slices filed, the second depending on the first, the checklist insert and
-the split marker), `epic-done`, `stalled`, `task-list` (an epic with no sub-issues: its checklist's
-issues are read, and one is closed and one held), `mixed-epic` (a ticket of another epic that only
-the checklist names is picked, beside a deleted one and a pull request), `unreadable-outside` (a
-dependency that 404s counts as open, and an unrelated ready ticket is still picked), `conventions`
-(with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its ticket in flight, and the
-given label and `needs-decision` hold theirs) and `toolchain` (`ready-landed`'s fixtures with a
-`toolchain` input: the planner, the implementer and the landing child's reviewer get its shell rules
-and guidance and no npm ones). Every agent call and command is answered by the fixtures
-(`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and `toolchain` the script
-also requires the `land` frame of `merge-down-pr` to be completed in the dry-run report's `summary`,
-which has the shape of `workflow inspect --json --summary`. It runs in `npm run check` and in the
-Package rehearsals CI job.
+`followup-duplicates` (the scribe calls each of five follow-ups a duplicate: the ticket itself, the
+epic, a missing and a closed issue are refused and only an open one counts, so the run blocks at
+`publish` before the push), `obsolete-closed` (the skeptic agrees; close and tick), `needs-decision`
+(comment, ensure and add the label), `split` (two slices filed, the second depending on the first,
+the checklist insert and the split marker), `epic-done`, `stalled`, `task-list` (an epic with no
+sub-issues: its checklist's issues are read, and one is closed and one held), `mixed-epic` (a ticket
+of another epic that only the checklist names is picked, beside a deleted one and a pull request),
+`unreadable-outside` (a dependency that 404s counts as open, and an unrelated ready ticket is still
+picked), `conventions` (with `branchPrefix` and `holdLabels`, a PR named by the prefix puts its
+ticket in flight, and the given label and `needs-decision` hold theirs) and `toolchain`
+(`ready-landed`'s fixtures with a `toolchain` input: the planner, the implementer and the landing
+child's reviewer get its shell rules and guidance and no npm ones). Every agent call and command is
+answered by the fixtures (`"commands": "fixture"`) and no rule may go unused. For `ready-landed` and
+`toolchain` the script also requires the `land` frame of `merge-down-pr` to be completed in the
+dry-run report's `summary`, which has the shape of `workflow inspect --json --summary`. It runs in
+`npm run check` and in the Package rehearsals CI job.
 
 ## Measurements
 
 Measured on this branch with the commands below, against the native originals at commit 657334c.
 
-| Measure                                                  | Package                                                      | Native                                                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| Total lines (package without README; script plus helper) | 3,604 in 26 files                                            | 3,065 (execute-epic-ticket.js 1,371 + epic.mjs 1,694); rehearse.mjs adds 1,184               |
-| Prompt prose                                             | 279 lines, 16.4 KB in prompts/\*\*/\*.md                     | 9 multi-line template literals, 92 lines, 11.5 KB in the script                              |
-| Control flow                                             | 1,010 lines in workflows/                                    | the whole 1,371-line script                                                                  |
-| Mechanics                                                | 1,698 lines in lib/ (568 of them pure policy)                | 1,694 lines in epic.mjs                                                                      |
-| Agent call sites                                         | 6 roster or team-slot calls                                  | 6 judgment `agent(` calls + 22 clerk relay calls (one `agent(` site)                         |
-| Model calls per mechanical step                          | 0                                                            | 1 haiku clerk (a sonnet copyist for the survey and report), plus a re-read on a failed relay |
-| Rehearsal                                                | 8 cases in packages/rehearsals/ (JSON) and the shared script | rehearse.mjs, 1,184 lines                                                                    |
+| Measure                                                  | Package                                                       | Native                                                                                       |
+| -------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Total lines (package without README; script plus helper) | 3,604 in 26 files                                             | 3,065 (execute-epic-ticket.js 1,371 + epic.mjs 1,694); rehearse.mjs adds 1,184               |
+| Prompt prose                                             | 279 lines, 16.4 KB in prompts/\*\*/\*.md                      | 9 multi-line template literals, 92 lines, 11.5 KB in the script                              |
+| Control flow                                             | 1,010 lines in workflows/                                     | the whole 1,371-line script                                                                  |
+| Mechanics                                                | 1,698 lines in lib/ (568 of them pure policy)                 | 1,694 lines in epic.mjs                                                                      |
+| Agent call sites                                         | 6 roster or team-slot calls                                   | 6 judgment `agent(` calls + 22 clerk relay calls (one `agent(` site)                         |
+| Model calls per mechanical step                          | 0                                                             | 1 haiku clerk (a sonnet copyist for the survey and report), plus a re-read on a failed relay |
+| Rehearsal                                                | 12 cases in packages/rehearsals/ (JSON) and the shared script | rehearse.mjs, 1,184 lines                                                                    |
 
 ```sh
 find packages/execute-epic-ticket.quiet-choir -type f ! -name README.md -print0 | xargs -0 cat | wc -l
