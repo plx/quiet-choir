@@ -1,13 +1,11 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { describe, expect, expectTypeOf, vi } from 'vitest';
 import {
   defineWorkflow,
   ExecError,
   NodeProcessRunner,
   readRun,
-  runWorkflow,
   z,
   type Command,
   type CommandPollOptions,
@@ -44,20 +42,16 @@ import {
   type InnerCommands,
 } from '../src/workflow/runtime/inner-commands.js';
 import { cappedHang } from './setup/hang.js';
-
-let cwd: string;
-let stateDir: string;
-beforeEach(async () => {
-  cwd = await realpath(await mkdtemp(join(tmpdir(), 'choir-step-exec-')));
-  stateDir = join(cwd, 'state');
-});
-afterEach(async () => {
-  await rm(cwd, { recursive: true, force: true });
-});
+import { it } from './setup/state-dir.js';
 
 const definition = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
   defineWorkflow({ name: 'step-exec', version: '1', input: z.null(), output: z.unknown(), run });
-const setup = (runId = 'test') => ({ cwd, stateDir, runId, input: null });
+const setup = (cwd: string, runId = 'test') => ({
+  cwd,
+  stateDir: join(cwd, 'state'),
+  runId,
+  input: null,
+});
 const reply = (stdout = '', code = 0): ExecResult => ({
   code,
   signal: null,
@@ -389,7 +383,10 @@ describe('command poll types', () => {
 });
 
 describe('step callbacks', () => {
-  it('rejects live, worktree, retry and a non-JSON label at runtime before reaching the runner', async () => {
+  it('rejects live, worktree, retry and a non-JSON label at runtime before reaching the runner', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder();
     for (const [index, options] of [
       { live: true },
@@ -397,24 +394,29 @@ describe('step callbacks', () => {
       { retry: { maxAttempts: 2 } },
       { meta: { op: () => undefined } },
     ].entries()) {
-      const failure = await runWorkflow(
-        definition((ctx) =>
-          ctx.step('parent', {
-            input: null,
-            schema: z.unknown(),
-            // A JavaScript author can pass anything; the strict schema refuses it.
-            run: (context) => context.exec(['gh'], options as unknown as Record<string, never>),
-          }),
-        ),
-        { ...setup(`bad-${String(index)}`), processRunner: runner },
-      ).catch((error: unknown) => error);
+      const failure = await runs
+        .run(
+          definition((ctx) =>
+            ctx.step('parent', {
+              input: null,
+              schema: z.unknown(),
+              // A JavaScript author can pass anything; the strict schema refuses it.
+              run: (context) => context.exec(['gh'], options as unknown as Record<string, never>),
+            }),
+          ),
+          { ...setup(cwd, `bad-${String(index)}`), processRunner: runner },
+        )
+        .catch((error: unknown) => error);
       expect(String(failure)).toMatch(/Step parent: invalid context\.exec options/u);
       expect(String(failure)).toContain(Object.keys(options)[0]);
     }
     expect(seen).toEqual([]);
   });
 
-  it('passes meta to the runner as a label and records it nowhere (#675)', async () => {
+  it('passes meta to the runner as a label and records it nowhere (#675)', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder();
     const parent = (ctx: WorkflowContext, meta: Record<string, JsonValue> | undefined) =>
       ctx.step('parent', {
@@ -422,13 +424,13 @@ describe('step callbacks', () => {
         schema: z.unknown(),
         run: (context) => context.exec.json(['gh'], { schema: z.unknown(), ...(meta && { meta }) }),
       });
-    const labelled = await runWorkflow(
+    const labelled = await runs.run(
       definition((ctx) => parent(ctx, { integration: 'github', op: 'pr.head' })),
-      { ...setup('labelled'), processRunner: runner },
+      { ...setup(cwd, 'labelled'), processRunner: runner },
     );
-    const plain = await runWorkflow(
+    const plain = await runs.run(
       definition((ctx) => parent(ctx, undefined)),
-      { ...setup('plain'), processRunner: runner },
+      { ...setup(cwd, 'plain'), processRunner: runner },
     );
     expect(seen.map(({ request }) => request.meta)).toEqual([
       { integration: 'github', op: 'pr.head' },
@@ -439,10 +441,13 @@ describe('step callbacks', () => {
     expect(labelled.steps['parent']?.innerCommands).toEqual(plain.steps['parent']?.innerCommands);
   });
 
-  it('runs under the parent step and attempt with exec defaults, overrides and env overlay', async () => {
+  it('runs under the parent step and attempt with exec defaults, overrides and env overlay', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder((request) => reply(request.schema ? '{"n":1}' : 'plain'));
     await mkdir(join(cwd, 'sub'));
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -460,7 +465,7 @@ describe('step callbacks', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
     expect(run.output).toEqual({ plain: 'plain', parsed: { n: 1 } });
     expect(seen.map(({ invocation }) => [invocation.stepId, invocation.attempt])).toEqual([
@@ -490,14 +495,17 @@ describe('step callbacks', () => {
     expect(seen[1]?.request.schema).toMatchObject({ type: 'object' });
     // Inner commands write no checkpoint and no step record of their own.
     expect(Object.keys(run.steps)).toEqual(['parent']);
-    const saved = await readRun({ stateDir, runId: 'test' });
+    const saved = await readRun(setup(cwd));
     expect(Object.keys(saved.steps)).toEqual(['parent']);
     expect(saved.steps['parent']?.exec).toBeUndefined();
   });
 
-  it('rejects a reserved environment key and an exec.json call without a schema', async () => {
+  it('rejects a reserved environment key and an exec.json call without a schema', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder();
-    const reserved = runWorkflow(
+    const reserved = runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -505,10 +513,10 @@ describe('step callbacks', () => {
           run: (context) => context.exec(['gh'], { env: { QUIET_CHOIR_STEP_ID: 'spoof' } }),
         }),
       ),
-      { ...setup('reserved'), processRunner: runner },
+      { ...setup(cwd, 'reserved'), processRunner: runner },
     );
     await expect(reserved).rejects.toThrow('reserved');
-    const schemaless = runWorkflow(
+    const schemaless = runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -516,7 +524,7 @@ describe('step callbacks', () => {
           run: (context) => context.exec.json(['gh'], {} as { schema: z.ZodType }),
         }),
       ),
-      { ...setup('schemaless'), processRunner: runner },
+      { ...setup(cwd, 'schemaless'), processRunner: runner },
     );
     await expect(schemaless).rejects.toThrow(
       'Step parent: context.exec.json requires a Zod schema.',
@@ -524,8 +532,8 @@ describe('step callbacks', () => {
     expect(seen).toEqual([]);
   });
 
-  it('gives the child the parent step metadata and idempotency key', async () => {
-    const run = await runWorkflow(
+  it('gives the child the parent step metadata and idempotency key', async ({ cwd, runs }) => {
+    const run = await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -541,7 +549,7 @@ describe('step callbacks', () => {
           }),
         }),
       ),
-      { ...setup(), processRunner: new NodeProcessRunner() },
+      { ...setup(cwd), processRunner: new NodeProcessRunner() },
     );
     expect(run.output).toEqual({
       key: 'test/parent',
@@ -549,7 +557,10 @@ describe('step callbacks', () => {
     });
   });
 
-  it('prefers execRunner and lets exec fixture rules answer inner commands by the parent ID', async () => {
+  it('prefers execRunner and lets exec fixture rules answer inner commands by the parent ID', async ({
+    cwd,
+    runs,
+  }) => {
     const real = recorder(() => reply('real'));
     const fixtures = new FixtureProcessRunner(
       {
@@ -563,7 +574,7 @@ describe('step callbacks', () => {
       real.runner,
     );
     const unused = recorder();
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -577,14 +588,17 @@ describe('step callbacks', () => {
           }),
         }),
       ),
-      { ...setup(), processRunner: unused.runner, execRunner: fixtures },
+      { ...setup(cwd), processRunner: unused.runner, execRunner: fixtures },
     );
     expect(run.output).toEqual({ view: { state: 'OPEN' }, checks: 'green', other: 'real' });
     expect(real.seen.map(({ request }) => request.command)).toEqual([['gh', 'api', 'user']]);
     expect(unused.seen).toEqual([]);
   });
 
-  it('answers identical inner commands of one step differently by call, and per attempt', async () => {
+  it('answers identical inner commands of one step differently by call, and per attempt', async ({
+    cwd,
+    runs,
+  }) => {
     const real = recorder(() => reply('real'));
     const fixtures = new FixtureProcessRunner(
       {
@@ -600,7 +614,7 @@ describe('step callbacks', () => {
       real.runner,
     );
     let attempts = 0;
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -614,7 +628,7 @@ describe('step callbacks', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: recorder().runner, execRunner: fixtures },
+      { ...setup(cwd), processRunner: recorder().runner, execRunner: fixtures },
     );
     // The retry reruns the callback, so attempt 2 restarts at call 1.
     expect(attempts).toBe(2);
@@ -622,22 +636,27 @@ describe('step callbacks', () => {
     expect(real.seen).toEqual([]);
   });
 
-  it('records an uncaught inner failure as ExecError with bounded tails in the attempt history', async () => {
+  it('records an uncaught inner failure as ExecError with bounded tails in the attempt history', async ({
+    cwd,
+    runs,
+  }) => {
     const failing = node(
       `process.stdout.write('o'.repeat(3000));process.stderr.write('e'.repeat(3000));process.exit(3)`,
     );
-    const failure = await runWorkflow(
-      definition((ctx) =>
-        ctx.step('parent', {
-          input: null,
-          schema: z.unknown(),
-          run: (context) => context.exec(failing),
-        }),
-      ),
-      { ...setup(), processRunner: new NodeProcessRunner() },
-    ).catch((error: unknown) => error);
+    const failure = await runs
+      .run(
+        definition((ctx) =>
+          ctx.step('parent', {
+            input: null,
+            schema: z.unknown(),
+            run: (context) => context.exec(failing),
+          }),
+        ),
+        { ...setup(cwd), processRunner: new NodeProcessRunner() },
+      )
+      .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Error);
-    const step = (await readRun({ stateDir, runId: 'test' })).steps['parent'];
+    const step = (await readRun(setup(cwd))).steps['parent'];
     expect(step?.status).toBe('failed');
     const attempt = step?.attemptHistory?.[0];
     expect(attempt?.errorKind).toBe('process');
@@ -647,13 +666,16 @@ describe('step callbacks', () => {
     expect(step?.execError).toEqual(attempt?.execError);
   });
 
-  it('throws ExecError kinds to a catching callback and settles onError return without saving it', async () => {
+  it('throws ExecError kinds to a catching callback and settles onError return without saving it', async ({
+    cwd,
+    runs,
+  }) => {
     const { runner } = recorder((request) =>
       Array.isArray(request.command) && request.command[0] === 'fail'
         ? { ...reply('{"partial":true}', 4), stderr: 'x'.repeat(2000) }
         : reply('not json'),
     );
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -678,7 +700,7 @@ describe('step callbacks', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
     expect(run.output).toEqual({
       process: 'process',
@@ -702,17 +724,20 @@ describe('step callbacks', () => {
       },
       succeeded: true,
     });
-    const saved = await readRun({ stateDir, runId: 'test' });
+    const saved = await readRun(setup(cwd));
     expect(Object.keys(saved.steps)).toEqual(['parent']);
     expect(saved.steps['parent']?.status).toBe('completed');
     expect(saved.steps['parent']?.settledError).toBeUndefined();
   });
 
-  it('terminates an un-awaited inner command when its callback returns and refuses later calls', async () => {
+  it('terminates an un-awaited inner command when its callback returns and refuses later calls', async ({
+    cwd,
+    runs,
+  }) => {
     const pidFile = join(cwd, 'pid');
     let late: StepContext['exec'] | undefined;
     let abandoned: Promise<unknown> | undefined;
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -730,7 +755,7 @@ describe('step callbacks', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: new NodeProcessRunner() },
+      { ...setup(cwd), processRunner: new NodeProcessRunner() },
     );
     // The run waited for the terminated command before completing its step.
     await expect(abandoned).rejects.toThrow(/cancelled/u);
@@ -739,18 +764,21 @@ describe('step callbacks', () => {
     await expect(late?.(['gh'])).rejects.toThrow(
       'Step parent: context.exec must be called while its callback is active.',
     );
-    expect(await readRun({ stateDir, runId: 'test' })).toMatchObject({ status: 'completed' });
+    expect(await readRun(setup(cwd))).toMatchObject({ status: 'completed' });
   });
 });
 
 describe('poll observers', () => {
-  it('runs inner commands under the wait ID and lets onError.classify see ExecError', async () => {
+  it('runs inner commands under the wait ID and lets onError.classify see ExecError', async ({
+    cwd,
+    runs,
+  }) => {
     let calls = 0;
     const { seen, runner } = recorder((request) =>
       ++calls === 1 ? reply('', 1) : reply(request.schema ? '{"merged":true}' : ''),
     );
     const classified: unknown[] = [];
-    const run = await runWorkflow(
+    const run = await runs.run(
       definition((ctx) =>
         poll(
           ctx,
@@ -775,7 +803,7 @@ describe('poll observers', () => {
           },
         ),
       ),
-      { ...setup(), processRunner: runner, waitMode: 'block' },
+      { ...setup(cwd), processRunner: runner, waitMode: 'block' },
     );
     expect(run.output).toMatchObject({ by: 'poll', value: { merged: true } });
     expect(classified).toHaveLength(1);
@@ -790,9 +818,12 @@ describe('poll observers', () => {
     expect(Object.keys(run.steps)).toEqual(['pr-merged']);
   });
 
-  it('passes the meta of an observer and of a command poll to the runner (#675)', async () => {
+  it('passes the meta of an observer and of a command poll to the runner (#675)', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder();
-    await runWorkflow(
+    await runs.run(
       definition(async (ctx) => {
         await poll(ctx, 'observed', z.unknown(), async (context) => ({
           done: true,
@@ -809,7 +840,7 @@ describe('poll observers', () => {
           done: () => ({ done: true, value: null }),
         });
       }),
-      { ...setup(), processRunner: runner, waitMode: 'block' },
+      { ...setup(cwd), processRunner: runner, waitMode: 'block' },
     );
     expect(seen.map(({ request }) => request.meta)).toEqual([
       { op: 'pr.head' },
@@ -817,28 +848,33 @@ describe('poll observers', () => {
     ]);
   });
 
-  it('stops an inner command when observeTimeoutMs aborts the observation', async () => {
+  it('stops an inner command when observeTimeoutMs aborts the observation', async ({
+    cwd,
+    runs,
+  }) => {
     const pidFile = join(cwd, 'pid');
-    const failure = await runWorkflow(
-      definition((ctx) =>
-        poll(
-          ctx,
-          'slow',
-          z.null(),
-          async (context) => {
-            const hanging = context.exec(
-              node(
-                `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));${cappedHang}`,
-              ),
-            );
-            await hanging;
-            return { done: true, value: null };
-          },
-          { observeTimeoutMs: 1500 },
+    const failure = await runs
+      .run(
+        definition((ctx) =>
+          poll(
+            ctx,
+            'slow',
+            z.null(),
+            async (context) => {
+              const hanging = context.exec(
+                node(
+                  `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));${cappedHang}`,
+                ),
+              );
+              await hanging;
+              return { done: true, value: null };
+            },
+            { observeTimeoutMs: 1500 },
+          ),
         ),
-      ),
-      { ...setup(), processRunner: new NodeProcessRunner(), waitMode: 'block' },
-    ).catch((error: unknown) => error);
+        { ...setup(cwd), processRunner: new NodeProcessRunner(), waitMode: 'block' },
+      )
+      .catch((error: unknown) => error);
     expect(String(failure)).toContain('observeTimeoutMs');
     // The child writes its PID within milliseconds; only a stalled machine could abort it first,
     // and then it never ran long enough to matter.
@@ -846,7 +882,10 @@ describe('poll observers', () => {
     if (pid !== null) expect(() => process.kill(Number(pid), 0)).toThrow();
   });
 
-  it('answers the repeated identical command of a block-mode poll differently on each check', async () => {
+  it('answers the repeated identical command of a block-mode poll differently on each check', async ({
+    cwd,
+    runs,
+  }) => {
     const State = z.object({ state: z.string() });
     const fixtures = () =>
       new FixtureProcessRunner(
@@ -862,7 +901,7 @@ describe('poll observers', () => {
         recorder().runner,
       );
     let observed = 0;
-    const observer = await runWorkflow(
+    const observer = await runs.run(
       definition((ctx) =>
         poll(ctx, 'ci', z.object({ state: z.literal('success') }), async (context) => {
           observed++;
@@ -873,7 +912,7 @@ describe('poll observers', () => {
         }),
       ),
       {
-        ...setup('observer'),
+        ...setup(cwd, 'observer'),
         processRunner: recorder().runner,
         execRunner: fixtures(),
         waitMode: 'block',
@@ -883,7 +922,7 @@ describe('poll observers', () => {
     expect(observer.output).toMatchObject({ by: 'poll', value: { state: 'success' } });
 
     let done = 0;
-    const command = await runWorkflow(
+    const command = await runs.run(
       definition((ctx) =>
         ctx.poll('ci', {
           input: null,
@@ -901,7 +940,7 @@ describe('poll observers', () => {
         }),
       ),
       {
-        ...setup('command'),
+        ...setup(cwd, 'command'),
         processRunner: recorder().runner,
         execRunner: fixtures(),
         waitMode: 'block',
@@ -911,7 +950,10 @@ describe('poll observers', () => {
     expect(command.output).toMatchObject({ by: 'poll', value: 'success' });
   });
 
-  it('uses execRunner for live outside a rehearsal and never spawns in an accepted-change preflight', async () => {
+  it('uses execRunner for live outside a rehearsal and never spawns in an accepted-change preflight', async ({
+    cwd,
+    runs,
+  }) => {
     const exec = recorder(() => reply('{"open":true}'));
     const process = recorder(() => reply('{"open":false}'));
     const observed = (ctx: WorkflowContext) =>
@@ -922,8 +964,8 @@ describe('poll observers', () => {
           live: true,
         }),
       }));
-    const normal = await runWorkflow(definition(observed), {
-      ...setup('normal'),
+    const normal = await runs.run(definition(observed), {
+      ...setup(cwd, 'normal'),
       processRunner: process.runner,
       execRunner: exec.runner,
       waitMode: 'block',
@@ -933,8 +975,8 @@ describe('poll observers', () => {
     // The preflight passes the rehearsal's synthesizing runner as processRunner, so live is
     // synthesized too.
     const rehearsal = new RehearsalHarness({ kind: 'cli', config: {} });
-    const preflight = await runWorkflow(definition(observed), {
-      ...setup('preflight'),
+    const preflight = await runs.run(definition(observed), {
+      ...setup(cwd, 'preflight'),
       harness: rehearsal,
       rehearsal: rehearsal.hooks,
       processRunner: rehearsal.processRunner,
@@ -961,7 +1003,10 @@ describe('inner command records (#317)', () => {
     return { promise, resolve };
   }
 
-  it('records commands in the order they reach the runner, whatever order they settle in', async () => {
+  it('records commands in the order they reach the runner, whatever order they settle in', async ({
+    cwd,
+    runs,
+  }) => {
     const pending: { command: Command; answer: ReturnType<typeof deferred<ExecResult>> }[] = [];
     const runner: ProcessRunner = {
       run: (request) => {
@@ -976,7 +1021,7 @@ describe('inner command records (#317)', () => {
         return answer.promise;
       },
     };
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -991,9 +1036,9 @@ describe('inner command records (#317)', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
-    const inner = (await readRun({ stateDir, runId: 'test' })).steps['parent']?.innerCommands;
+    const inner = (await readRun(setup(cwd))).steps['parent']?.innerCommands;
     expect(inner?.attempt).toBe(1);
     expect(inner?.commands.map((entry) => entry.command)).toEqual(
       pending.map((entry) => entry.command),
@@ -1008,9 +1053,12 @@ describe('inner command records (#317)', () => {
     expect(inner).not.toHaveProperty('omitted');
   });
 
-  it('keeps a contiguous prefix within the command and byte bounds and counts the rest', async () => {
+  it('keeps a contiguous prefix within the command and byte bounds and counts the rest', async ({
+    cwd,
+    runs,
+  }) => {
     const many = recorder(() => reply('x'));
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -1022,9 +1070,9 @@ describe('inner command records (#317)', () => {
           },
         }),
       ),
-      { ...setup('many'), processRunner: many.runner },
+      { ...setup(cwd, 'many'), processRunner: many.runner },
     );
-    const counted = (await readRun({ stateDir, runId: 'many' })).steps['parent']?.innerCommands;
+    const counted = (await readRun(setup(cwd, 'many'))).steps['parent']?.innerCommands;
     expect(counted?.commands).toHaveLength(MAX_INNER_COMMANDS);
     expect(counted?.commands.at(-1)?.command).toEqual(['gh', String(MAX_INNER_COMMANDS - 1)]);
     expect(counted?.omitted).toBe(1);
@@ -1034,7 +1082,7 @@ describe('inner command records (#317)', () => {
     const large = recorder((request) =>
       reply((request.command as readonly string[])[1] === 'small' ? 's' : big),
     );
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -1046,9 +1094,9 @@ describe('inner command records (#317)', () => {
           },
         }),
       ),
-      { ...setup('large'), processRunner: large.runner },
+      { ...setup(cwd, 'large'), processRunner: large.runner },
     );
-    const bounded = (await readRun({ stateDir, runId: 'large' })).steps['parent']?.innerCommands;
+    const bounded = (await readRun(setup(cwd, 'large'))).steps['parent']?.innerCommands;
     expect(bounded?.commands.map((entry) => entry.command)).toEqual([
       ['gh', 'one'],
       ['gh', 'two'],
@@ -1110,7 +1158,7 @@ describe('inner command records (#317)', () => {
   it(
     'bounds the recorded output of a run across a map, a resume, a wait and a fork (#524)',
     { timeout: 30_000 },
-    async () => {
+    async ({ cwd, runs }) => {
       const megabyte = 'm'.repeat(1_000_000);
       let large = (name: string) => name.startsWith('item') || ['late', 'polled'].includes(name);
       let ready = false;
@@ -1144,7 +1192,7 @@ describe('inner command records (#317)', () => {
       });
       /** How many commands each parent kept and omitted, and the run's recorded output. */
       const recorded = async (runId: string) => {
-        const steps = Object.entries((await readRun({ stateDir, runId })).steps);
+        const steps = Object.entries((await readRun(setup(cwd, runId))).steps);
         const inner = steps.map(([id, step]) => [id, step.innerCommands] as const);
         return {
           omitted: inner.filter(([, entry]) => entry?.commands.length === 0).map(([id]) => id),
@@ -1155,7 +1203,7 @@ describe('inner command records (#317)', () => {
         };
       };
       await expect(
-        runWorkflow(workflow, { ...setup('source'), processRunner: runner }),
+        runs.run(workflow, { ...setup(cwd, 'source'), processRunner: runner }),
       ).rejects.toThrow('not ready');
       // `first` and 16 items of 1 MB fit in 16 MiB, and the failed gate has no output.
       const omittedItems = ['items/16/parent', 'items/17/parent'];
@@ -1167,7 +1215,7 @@ describe('inner command records (#317)', () => {
       // A resume counts what the first process recorded: 1 MB more does not fit, from a step or from
       // a wait's terminal check, and one byte does.
       ready = true;
-      await runWorkflow(workflow, { ...setup('source'), resume: true, processRunner: runner });
+      await runs.run(workflow, { ...setup(cwd, 'source'), resume: true, processRunner: runner });
       const resumed = { omitted: [...omittedItems, 'late/parent'], kept: 19, bytes: 16_000_003 };
       expect(await recorded('source')).toEqual({
         ...resumed,
@@ -1176,8 +1224,8 @@ describe('inner command records (#317)', () => {
       // A fork counts a copied record like its own: here the live first step takes the place of
       // item 15's. The wait is not copied: it polls again, and its one byte now fits.
       large = (name) => name === 'first';
-      await runWorkflow(workflow, {
-        ...setup('fork'),
+      await runs.run(workflow, {
+        ...setup(cwd, 'fork'),
         forkFrom: { runId: 'source', reuse: 'matching', invalidate: ['first/*'] },
         processRunner: runner,
       });
@@ -1189,7 +1237,10 @@ describe('inner command records (#317)', () => {
     },
   );
 
-  it('records a runner rejection as an error and drops the record on an attempt without commands', async () => {
+  it('records a runner rejection as an error and drops the record on an attempt without commands', async ({
+    cwd,
+    runs,
+  }) => {
     let attempts = 0;
     const runner: ProcessRunner = {
       run: () =>
@@ -1198,7 +1249,7 @@ describe('inner command records (#317)', () => {
         ),
     };
     const run = (runId: string, onSettled?: (attempt: number) => Promise<void> | void) =>
-      runWorkflow(
+      runs.run(
         definition((ctx) =>
           ctx.step('parent', {
             input: null,
@@ -1212,13 +1263,13 @@ describe('inner command records (#317)', () => {
             },
           }),
         ),
-        { ...setup(runId), processRunner: runner },
+        { ...setup(cwd, runId), processRunner: runner },
       );
     // Attempt 1 fails on the missing command; attempt 2 runs none.
     let saved: unknown;
     await run('retry', async (attempt) => {
       if (attempt === 2)
-        saved = (await readRun({ stateDir, runId: 'retry' })).steps['parent']?.innerCommands;
+        saved = (await readRun(setup(cwd, 'retry'))).steps['parent']?.innerCommands;
     });
     expect(saved).toEqual({
       attempt: 1,
@@ -1229,16 +1280,16 @@ describe('inner command records (#317)', () => {
         }),
       ],
     });
-    const step = (await readRun({ stateDir, runId: 'retry' })).steps['parent'];
+    const step = (await readRun(setup(cwd, 'retry'))).steps['parent'];
     expect(step?.status).toBe('completed');
     expect(step).not.toHaveProperty('innerCommands');
   });
 
-  it('stores only the environment and stdin digests', async () => {
+  it('stores only the environment and stdin digests', async ({ cwd, runs }) => {
     const env = { SECRET_TOKEN: 'env-secret-value' };
     const input = 'stdin-secret-value';
     const runner = recorder(() => reply('done'));
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -1246,18 +1297,17 @@ describe('inner command records (#317)', () => {
           run: async (context) => (await context.exec(['gh', 'auth'], { env, input })).stdout,
         }),
       ),
-      { ...setup(), processRunner: runner.runner },
+      { ...setup(cwd), processRunner: runner.runner },
     );
     expect(runner.seen[0]?.request.env).toEqual(env);
-    const directory = join(stateDir, 'test');
+    const directory = join(cwd, 'state', 'test');
     for (const name of await readdir(directory, { recursive: true })) {
       const text = await readFile(join(directory, name), 'utf8').catch(() => '');
       expect(text, name).not.toContain('env-secret-value');
       expect(text, name).not.toContain('stdin-secret-value');
     }
     const { summary } = await prepareExec(['gh', 'auth'], { env, input }, cwd, false);
-    const [entry] =
-      (await readRun({ stateDir, runId: 'test' })).steps['parent']?.innerCommands?.commands ?? [];
+    const [entry] = (await readRun(setup(cwd))).steps['parent']?.innerCommands?.commands ?? [];
     expect(entry?.envSha256).toBe(summary.envSha256);
     expect(entry?.inputSha256).toBe(summary.inputSha256);
     expect(Object.keys(entry ?? {}).sort()).toEqual([
@@ -1269,7 +1319,7 @@ describe('inner command records (#317)', () => {
     ]);
   });
 
-  it('leaves the step fingerprint and identity alone', async () => {
+  it('leaves the step fingerprint and identity alone', async ({ cwd, runs }) => {
     let issue = true;
     const workflow = definition((ctx) =>
       ctx.step('parent', {
@@ -1282,18 +1332,21 @@ describe('inner command records (#317)', () => {
         },
       }),
     );
-    await runWorkflow(workflow, { ...setup('with'), processRunner: recorder().runner });
+    await runs.run(workflow, { ...setup(cwd, 'with'), processRunner: recorder().runner });
     issue = false;
-    await runWorkflow(workflow, { ...setup('without'), processRunner: recorder().runner });
-    const withInner = (await readRun({ stateDir, runId: 'with' })).steps['parent'];
-    const without = (await readRun({ stateDir, runId: 'without' })).steps['parent'];
+    await runs.run(workflow, { ...setup(cwd, 'without'), processRunner: recorder().runner });
+    const withInner = (await readRun(setup(cwd, 'with'))).steps['parent'];
+    const without = (await readRun(setup(cwd, 'without'))).steps['parent'];
     expect(withInner?.innerCommands?.commands).toHaveLength(1);
     expect(without).not.toHaveProperty('innerCommands');
     expect(withInner?.fingerprint).toBe(without?.fingerprint);
     expect(withInner?.identity).toEqual(without?.identity);
   });
 
-  it('reruns nothing when a completed run resumes, and replaces the record when an interrupted callback reruns', async () => {
+  it('reruns nothing when a completed run resumes, and replaces the record when an interrupted callback reruns', async ({
+    cwd,
+    runs,
+  }) => {
     const workflow = (command: Command, hang: boolean) =>
       definition((ctx) =>
         ctx.step('parent', {
@@ -1311,25 +1364,25 @@ describe('inner command records (#317)', () => {
           },
         }),
       );
-    await runWorkflow(workflow(['gh', 'once'], false), {
-      ...setup('done'),
+    await runs.run(workflow(['gh', 'once'], false), {
+      ...setup(cwd, 'done'),
       processRunner: recorder().runner,
     });
-    const before = (await readRun({ stateDir, runId: 'done' })).steps['parent'];
+    const before = (await readRun(setup(cwd, 'done'))).steps['parent'];
     const again = recorder();
-    const resumed = await runWorkflow(workflow(['gh', 'once'], false), {
-      ...setup('done'),
+    const resumed = await runs.run(workflow(['gh', 'once'], false), {
+      ...setup(cwd, 'done'),
       resume: true,
       processRunner: again.runner,
     });
     expect(resumed.status).toBe('completed');
     expect(again.seen).toEqual([]);
-    expect((await readRun({ stateDir, runId: 'done' })).steps['parent']).toEqual(before);
+    expect((await readRun(setup(cwd, 'done'))).steps['parent']).toEqual(before);
 
     const controller = new AbortController();
     const first = recorder();
-    const interrupted = runWorkflow(workflow(['gh', 'first'], true), {
-      ...setup('cut'),
+    const interrupted = runs.run(workflow(['gh', 'first'], true), {
+      ...setup(cwd, 'cut'),
       processRunner: {
         run: (request, invocation) => {
           setTimeout(() => {
@@ -1343,21 +1396,24 @@ describe('inner command records (#317)', () => {
     await expect(interrupted).rejects.toThrow();
     expect(first.seen).toHaveLength(1);
     const rerun = recorder();
-    const completed = await runWorkflow(workflow(['gh', 'second'], false), {
-      ...setup('cut'),
+    const completed = await runs.run(workflow(['gh', 'second'], false), {
+      ...setup(cwd, 'cut'),
       resume: true,
       processRunner: rerun.runner,
     });
     expect(completed.status).toBe('completed');
     expect(rerun.seen.map(({ request }) => request.command)).toEqual([['gh', 'second']]);
-    const inner = (await readRun({ stateDir, runId: 'cut' })).steps['parent']?.innerCommands;
+    const inner = (await readRun(setup(cwd, 'cut'))).steps['parent']?.innerCommands;
     expect(inner?.attempt).toBe(2);
     expect(inner?.commands.map((entry) => entry.command)).toEqual([['gh', 'second']]);
   });
 
-  it('keeps only a wait terminal observation, and nothing for a wait that ends by deadline', async () => {
+  it('keeps only a wait terminal observation, and nothing for a wait that ends by deadline', async ({
+    cwd,
+    runs,
+  }) => {
     let checks = 0;
-    const polled = await runWorkflow(
+    const polled = await runs.run(
       definition((ctx) =>
         poll(ctx, 'ci', z.literal('green'), async (context) => {
           checks++;
@@ -1366,19 +1422,19 @@ describe('inner command records (#317)', () => {
         }),
       ),
       {
-        ...setup('poll'),
+        ...setup(cwd, 'poll'),
         processRunner: recorder(() => reply('green')).runner,
         waitMode: 'block',
       },
     );
     expect(polled.output).toMatchObject({ by: 'poll', value: 'green', checks: 3 });
-    const inner = (await readRun({ stateDir, runId: 'poll' })).steps['ci']?.innerCommands;
+    const inner = (await readRun(setup(cwd, 'poll'))).steps['ci']?.innerCommands;
     expect(inner).toEqual({
       attempt: 1,
       commands: [expect.objectContaining({ command: ['gh', 'check', '3'] })],
     });
 
-    const expired = await runWorkflow(
+    const expired = await runs.run(
       definition((ctx) =>
         ctx.poll('late', {
           input: null,
@@ -1391,12 +1447,10 @@ describe('inner command records (#317)', () => {
           },
         }),
       ),
-      { ...setup('late'), processRunner: recorder().runner, waitMode: 'block' },
+      { ...setup(cwd, 'late'), processRunner: recorder().runner, waitMode: 'block' },
     );
     expect(expired.output).toMatchObject({ by: 'deadline' });
-    expect((await readRun({ stateDir, runId: 'late' })).steps['late']).not.toHaveProperty(
-      'innerCommands',
-    );
+    expect((await readRun(setup(cwd, 'late'))).steps['late']).not.toHaveProperty('innerCommands');
   });
 });
 
@@ -1409,7 +1463,7 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     expectTypeOf<{ scrubEnv: 'yes' }>().not.toExtend<ExecOptions>();
   });
 
-  it('normalizes the option into the summary only when it is enabled', async () => {
+  it('normalizes the option into the summary only when it is enabled', async ({ cwd }) => {
     const summary = async (options: ExecOptions) =>
       (await prepareExec(['gh'], options, cwd, false)).summary;
     const plain = await summary({});
@@ -1430,9 +1484,12 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     );
   });
 
-  it('passes the scrub to the runner for context.exec and keeps inner command digests', async () => {
+  it('passes the scrub to the runner for context.exec and keeps inner command digests', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder(() => reply('done'));
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.step('parent', {
           input: null,
@@ -1444,7 +1501,7 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
           },
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
     expect(seen[0]?.request).toMatchObject({
       inheritEnv: true,
@@ -1453,8 +1510,7 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
       nested: true,
     });
     expect(seen[1]?.request).not.toHaveProperty('scrubEnv');
-    const commands =
-      (await readRun({ stateDir, runId: 'test' })).steps['parent']?.innerCommands?.commands ?? [];
+    const commands = (await readRun(setup(cwd))).steps['parent']?.innerCommands?.commands ?? [];
     // The recorded env digest stays the overlay's, so exec fixture matching is unchanged.
     expect(commands.map((entry) => entry.envSha256)).toEqual([
       commands[1]?.envSha256,
@@ -1463,22 +1519,24 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     expect(commands[0]).not.toHaveProperty('scrubEnv');
   });
 
-  it('rejects an invalid context.exec scrub before spawning', async () => {
+  it('rejects an invalid context.exec scrub before spawning', async ({ cwd, runs }) => {
     const { seen, runner } = recorder();
     for (const [index, options] of [
       { scrubEnv: true, inheritEnv: false },
       { scrubEnv: ['NOT-VALID'] },
     ].entries()) {
-      const failure = await runWorkflow(
-        definition((ctx) =>
-          ctx.step('parent', {
-            input: null,
-            schema: z.unknown(),
-            run: (context) => context.exec(['gh'], options as StepExecOptions),
-          }),
-        ),
-        { ...setup(`bad-scrub-${String(index)}`), processRunner: runner },
-      ).catch((error: unknown) => error);
+      const failure = await runs
+        .run(
+          definition((ctx) =>
+            ctx.step('parent', {
+              input: null,
+              schema: z.unknown(),
+              run: (context) => context.exec(['gh'], options as StepExecOptions),
+            }),
+          ),
+          { ...setup(cwd, `bad-scrub-${String(index)}`), processRunner: runner },
+        )
+        .catch((error: unknown) => error);
       expect(String(failure)).toMatch(
         /cannot be combined with inheritEnv: false|Invalid environment variable name to scrub/u,
       );
@@ -1486,9 +1544,12 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
     expect(seen).toEqual([]);
   });
 
-  it('passes a command poll scrub to the runner and records it in the wait request', async () => {
+  it('passes a command poll scrub to the runner and records it in the wait request', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder(() => reply('{"state":"success"}'));
-    await runWorkflow(
+    await runs.run(
       definition((ctx) =>
         ctx.poll('ci', {
           input: null,
@@ -1501,21 +1562,24 @@ describe('host agent-session scrub (scrubEnv, #337)', () => {
           done: () => ({ done: true, value: 'success' as const }),
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
     expect(seen[0]?.request).toMatchObject({ scrubEnv: [], nested: true });
-    const wait = (await readRun({ stateDir, runId: 'test' })).steps['ci']?.wait;
+    const wait = (await readRun(setup(cwd))).steps['ci']?.wait;
     expect(wait?.request.poll?.command?.exec.scrubEnv).toEqual([]);
   });
 });
 
-it('takes overflow in context.exec but not in a command poll, whose JSON never truncates (#790)', async () => {
+it('takes overflow in context.exec but not in a command poll, whose JSON never truncates (#790)', async ({
+  cwd,
+  runs,
+}) => {
   expectTypeOf<{ overflow: 'fail' }>().toExtend<StepExecOptions>();
   expectTypeOf<PollExecOptions>().toHaveProperty('overflow');
   expectTypeOf<PollCommandExecOptions>().not.toHaveProperty('overflow');
   const { seen, runner } = recorder();
   await expect(
-    runWorkflow(
+    runs.run(
       definition((ctx) =>
         ctx.poll('ci', {
           input: null,
@@ -1528,7 +1592,7 @@ it('takes overflow in context.exec but not in a command poll, whose JSON never t
           done: () => ({ done: true, value: null }),
         }),
       ),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     ),
   ).rejects.toThrow('Poll commandOptions are invalid');
   expect(seen).toEqual([]);
@@ -1543,10 +1607,13 @@ describe('host variables passed by name (passEnv, #792)', () => {
     expectTypeOf<{ passEnv: 'PATH' }>().not.toExtend<ExecOptions>();
   });
 
-  it('passes the names to the runner for context.exec and a command poll, and records them in the wait', async () => {
+  it('passes the names to the runner for context.exec and a command poll, and records them in the wait', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder(() => reply('{"state":"success"}'));
     const minimal = { inheritEnv: false, passEnv: ['PATH', 'HOME', 'PATH'] };
-    await runWorkflow(
+    await runs.run(
       definition(async (ctx) => {
         await ctx.step('parent', {
           input: null,
@@ -1568,13 +1635,13 @@ describe('host variables passed by name (passEnv, #792)', () => {
           done: () => ({ done: true, value: 'success' as const }),
         });
       }),
-      { ...setup(), processRunner: runner },
+      { ...setup(cwd), processRunner: runner },
     );
     const names = ['HOME', 'PATH'];
     expect(seen[0]?.request).toMatchObject({ inheritEnv: false, env: {}, passEnv: names });
     expect(seen[1]?.request).not.toHaveProperty('passEnv');
     expect(seen[2]?.request).toMatchObject({ passEnv: names, nested: true });
-    const { steps } = await readRun({ stateDir, runId: 'test' });
+    const { steps } = await readRun(setup(cwd));
     expect(steps['ci']?.wait?.request.poll?.command?.exec.passEnv).toEqual(names);
     // An inner command's record holds only what a fixture rule matches on.
     const inner = steps['parent']?.innerCommands?.commands ?? [];
@@ -1582,39 +1649,46 @@ describe('host variables passed by name (passEnv, #792)', () => {
     expect(inner[0]).toEqual(inner[1]);
   });
 
-  it('rejects an invalid passEnv in context.exec and commandOptions before spawning', async () => {
+  it('rejects an invalid passEnv in context.exec and commandOptions before spawning', async ({
+    cwd,
+    runs,
+  }) => {
     const { seen, runner } = recorder();
     for (const [index, options] of [
       { passEnv: ['PATH'] },
       { passEnv: ['QUIET_CHOIR_STEP_ID'], inheritEnv: false },
     ].entries()) {
       const message = /passEnv requires inheritEnv: false|variable name to pass/u;
-      const inner = await runWorkflow(
-        definition((ctx) =>
-          ctx.step('parent', {
-            input: null,
-            schema: z.unknown(),
-            run: (context) => context.exec(['gh'], options),
-          }),
-        ),
-        { ...setup(`bad-pass-${String(index)}`), processRunner: runner },
-      ).catch((error: unknown) => error);
+      const inner = await runs
+        .run(
+          definition((ctx) =>
+            ctx.step('parent', {
+              input: null,
+              schema: z.unknown(),
+              run: (context) => context.exec(['gh'], options),
+            }),
+          ),
+          { ...setup(cwd, `bad-pass-${String(index)}`), processRunner: runner },
+        )
+        .catch((error: unknown) => error);
       expect(String(inner)).toMatch(message);
-      const poll = await runWorkflow(
-        definition((ctx) =>
-          ctx.poll('ci', {
-            input: null,
-            schema: z.null(),
-            every: 1,
-            timeoutMs: 60_000,
-            command: ['gh'],
-            output: z.null(),
-            commandOptions: options,
-            done: () => ({ done: true, value: null }),
-          }),
-        ),
-        { ...setup(`bad-poll-${String(index)}`), processRunner: runner },
-      ).catch((error: unknown) => error);
+      const poll = await runs
+        .run(
+          definition((ctx) =>
+            ctx.poll('ci', {
+              input: null,
+              schema: z.null(),
+              every: 1,
+              timeoutMs: 60_000,
+              command: ['gh'],
+              output: z.null(),
+              commandOptions: options,
+              done: () => ({ done: true, value: null }),
+            }),
+          ),
+          { ...setup(cwd, `bad-poll-${String(index)}`), processRunner: runner },
+        )
+        .catch((error: unknown) => error);
       expect(String(poll)).toMatch(message);
     }
     expect(seen).toEqual([]);
