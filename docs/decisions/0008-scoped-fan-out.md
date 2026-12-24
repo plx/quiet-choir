@@ -306,10 +306,12 @@ used-up window and an overloaded provider, and an expired login has joined it
 of 18 cases of the std patterns in which every call was refused with HTTP 401, all 18 completed
 without an answer when `authentication` was not listed, 7 with a floor of one, and none once it was.
 
-- **What stays open.** Many items fail, and the kind does not say why: a lost connection
-  (`unknown`), a program that dies without output (`protocol`), or every item at its deadline
-  (`timeout`). Listing such a kind in `throwOn` makes one crashed item fail the run. Until a run is
-  lost this way, the answer is a fork with `--reuse matching`, which asks only the failed items.
+- **What stays open.** Many items fail, and the kind does not say why: a step callback that throws a
+  plain `Error` or a lost connection (`unknown`), a program that dies without output (`protocol`),
+  or every item at its deadline (`timeout`). The probe in #791 throws plain errors, so with
+  `std.patterns.throwOn` it still completes without an answer. Listing `unknown` too lets a resume
+  finish it, but then one crashed item fails the run. Until a run is lost this way, the answer is a
+  fork with `--reuse matching`, which asks only the failed items.
 - **No floor inside std.** A floor of one in the shared settled map would tolerate nothing in a map
   with one item, such as a `mapReduce` with one chunk. A call that always fails would then fail
   every resume, and the caller could not change it.
