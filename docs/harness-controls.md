@@ -363,8 +363,9 @@ change in your shell does not give.
 
 An attempt after the first goes on with the last session of its step instead of starting again
 ([ADR 0074](decisions/0074-continue-the-last-session.md)). This holds for Claude Code and Codex, for
-a `retry`, a resume and `workflow tick`, and needs no option. The agent keeps what it read and did.
-It is sent a short message in place of the prompt:
+a `retry`, a resume and `workflow tick`, and needs no option.
+[How agent work recovers](agent-recovery.md) shows it beside the other ways, by kind of failure. The
+agent keeps what it read and did. It is sent a short message in place of the prompt:
 
 ```text
 quiet-choir stopped this session before a report was accepted (reason: time limit).

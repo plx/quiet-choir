@@ -482,6 +482,32 @@ A fork compares its once-parsed input with the source's: the original input is n
 changed one records `input` in `forkedFrom.differences`. Prefer an idempotent input schema (trimming
 or lower-casing is; incrementing or appending is not) and derive such values in the body.
 
+## What recovers from which failure
+
+An unfinished agent step does not pay for its work again when that can be avoided. A `retry`, a
+resume and `workflow tick` use the first of these that is possible: a
+[saved report](agent-calls.md#what-a-resume-does-with-a-saved-report), which needs no agent, the
+[last session](agent-calls.md#go-on-with-the-last-session) with its checkout, or a new session from
+the prompt. `inspect` lists what there is as `savedReports` and `keptSessions`. Follow `next` first;
+this is what each kind of failure needs:
+
+| The step failed with                                                    | What to do                                                                                                                                |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`, `no-report`                                                   | Resume: the agent goes on and hears which rules it broke. Was a rule too strict? Loosen the schema and resume with `--accept-code-change` |
+| `declined`                                                              | Give the agent what it said it was missing, then resume                                                                                   |
+| `timeout`, `idle-timeout`, `turn-limit`, `budget-limit`, `output-limit` | Resume: the session goes on, and each limit starts again. Ask before you raise a dollar limit                                             |
+| `rate-limit`, `overloaded`                                              | Wait, then resume. A run that knows the time is `suspended`, and `workflow tick` resumes it                                               |
+| `authentication`                                                        | Have the user sign in, then resume                                                                                                        |
+| `network`, `process`, `protocol`, `unknown`                             | Read the error, then resume                                                                                                               |
+| `invalid-request`                                                       | Change the model, an option or the prompt. If only the continued conversation was refused, resume: a new session starts                   |
+| `permission`                                                            | Change the tools of the role. A call with `access: 'read'` that changed its checkout starts again in a clean one                          |
+| `configuration`, a failed hook                                          | Correct the cause, then resume. No session was used                                                                                       |
+| nothing: the run is `suspended` or stale                                | Resume. `run.orphans` means that the old program still works: wait for it, or stop it with `--kill-orphans`                               |
+| the same failure twice, or no session left                              | Change the step. `--max-step-agent-attempts N` allows more sessions, and more cost, so ask first                                          |
+
+A new session in an ordinary directory is not told of the edits that an earlier one left there. Give
+such a call a `worktree`, or say in its prompt that a part may be done.
+
 ## Recovering a timeout or turn limit
 
 From the same launch directory and with the original workflow source unchanged, raise only the

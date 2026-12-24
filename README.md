@@ -222,7 +222,8 @@ codes when the run ends (see [event follower](docs/cli-contract.md#event-followe
 goes on with that session instead of paying for the work again. For this the program keeps the
 conversation on disk, readable only by you, until the step is over;
 `retry: { maxAttempts: 1, session: 'fresh' }` or `transcripts: 'off'` prevents it (see
-[go on with the last session](docs/harness-controls.md#go-on-with-the-last-session)). `object` and
+[go on with the last session](docs/harness-controls.md#go-on-with-the-last-session), and
+[how agent work recovers](docs/agent-recovery.md) from each kind of failure). `object` and
 schema-bearing `value` send JSON Schema to the harness and validate the returned JSON locally. Codex
 defaults to `structuredOutput: 'compat'`: optional properties become nullable on the wire,
 non-object roots are wrapped, records use key/value entries (enum-keyed records require all keys),

@@ -49,6 +49,8 @@
   refinement is in no JSON Schema. A session from before the last accepted code change no longer
   counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
   sessions, the message says that a changed refinement alone starts no new count.
+  - The new page [how agent work recovers](docs/agent-recovery.md) has the words, a table of
+    failures with what recovers from each, and what Claude Code and Codex can do.
 - Go on with the last session of an agent step instead of starting again (#23; ADR 0074; amends ADR
   0002, 0005, 0007, 0024, 0025, 0027, 0043, 0049 and 0071). This is on by default for Claude Code
   and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it read and did, and

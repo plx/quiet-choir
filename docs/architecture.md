@@ -287,6 +287,7 @@ nothing else has used it. `conversation-files.ts` is the only code that touches 
 files, which it finds by the ID of the session. An adapter says where they are (`sessionFiles`), and
 starts the program so that it keeps a conversation or goes on with one; for the built-in programs
 that is in `src/harnesses/session-files.ts` and `invocation.ts`.
+[How agent work recovers](agent-recovery.md) shows how this and the saved reports fit together.
 
 Phases and logs persist outside effect identity, with scoped attribution in a separate context. The
 runtime owns their asynchronous saves and drains them before releasing the writer. Format 6 adds

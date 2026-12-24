@@ -49,8 +49,9 @@ into a conversation that was cut off that the user interrupted it on purpose. It
 that the last answer breaks under the current schema, which is the feedback that #757 asked for. The
 message is saved with the attempt (`continues`). An author's prompt is never edited.
 
-**Only when it can help.** Otherwise the attempt starts from the prompt, and its record says why
-(`newSession`).
+**Only when it can help.** The table is what the runtime asks about the last session;
+[how agent work recovers](../agent-recovery.md) has the same from the outside, by kind of failure.
+Otherwise the attempt starts from the prompt, and its record says why (`newSession`).
 
 | The last session …                                         | What is known                             | The next attempt                                                    |
 | ---------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------- |
@@ -114,8 +115,8 @@ suite has the scenario `continue`.
 
 ## Not continued
 
-A review. Its `CODEX_HOME` is temporary (0072), it hands in nothing before its end, and it takes
-minutes, not hours.
+A review (0072). It hands in nothing before its end, it takes minutes and not hours, and on Codex
+its home folder is temporary.
 
 ## Alternatives
 
