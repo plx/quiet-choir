@@ -199,9 +199,15 @@ ended, and a failure then costs a new session.
   session.
 - `decline({ reason })` says that the task cannot be done.
 
-Both the server and the tools tell the agent what to do, so the prompt needs no change. A schema may
-have any root, such as a list. A text call ignores the option. It is policy: it is not part of the
-step's identity, and a finished step replays whatever it says.
+Both the server and the tools tell the agent what to do, so the prompt needs no change. A text call
+ignores the option. It is policy: it is not part of the step's identity, and a finished step replays
+whatever it says.
+
+A schema may have any root, such as a list, and may have tuples, records, loose objects and untyped
+values on both programs. It must still convert to JSON Schema, because that is what the agent reads:
+with a transform, a class value, a map, a date or a bigint the call fails before the agent starts.
+Its refinements must be synchronous. A report that an asynchronous one should check cannot be
+judged, and the attempt fails.
 
 | Limit                          | Value                                                             |
 | ------------------------------ | ----------------------------------------------------------------- |
@@ -212,12 +218,21 @@ step's identity, and a finished step replays whatever it says.
 
 | How the session ends                                   | Outcome of the attempt                                                                     |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| An accepted report                                     | Success, also when the program then hangs or fails; that becomes a step warning            |
+| An accepted report                                     | Success, even if the program then hangs or fails: a step warning. One exception is below   |
 | `decline`                                              | Kind `declined`, with the reason as the message; never retried                             |
 | The last report was refused                            | Kind `schema`; the attempt keeps the report as `response` and the rules it broke           |
 | No report                                              | Kind `no-report`; the attempt keeps the agent's last message as `response`                 |
 | The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome |
 | A time, turn or dollar limit before an accepted report | That limit's own kind                                                                      |
+
+`onPermissionDenied: 'fail'` still fails an attempt whose agent had a tool refused. Claude Code says
+how many it refused only when it ends by itself, and Codex never says it. So with this setting an
+accepted report counts only when the program ended well or had already said the number. If it was
+killed or crashed before that, its own error is the outcome, such as kind `timeout`, and a step
+warning says why the report does not count. The attempt keeps the report.
+
+The agent's last message is not in the result of a call that reports, not even of `object`. The
+transcript has it.
 
 The verdict is in the run record before the agent reads "Accepted": see `report` in the attempt's
 history. A resume does not use it yet. After a crash between the report and the end of the step, the

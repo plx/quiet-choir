@@ -415,10 +415,12 @@ The kit also exports the helpers the built-in adapters use, so a third adapter n
   the CLI has ended, `await server.close()` before `invoke` settles. `text` is then only the agent's
   last message. Set `describeSchema` for a CLI that shortens tool schemas. If the CLI has subagents,
   say in `fromMainAgent(meta)` whether the main agent made a call, from the MCP `_meta`. The runtime
-  owns the limits: it aborts `invocation.signal` 60 seconds after a final verdict. A CLI without MCP
-  support can still take part: call `invocation.report.submit(value)` with the JSON it printed, and
-  send the verdict's `message` back when the CLI can take another turn. `reportServer(directory)`
-  gives the same settings without starting anything, for planning argv.
+  owns the limits: it aborts `invocation.signal` 60 seconds after a final verdict. When the CLI ends
+  badly, put the number of tools it refused, if known, in `permissionDenials` of the `HarnessError`:
+  under `onPermissionDenied: 'fail'` an accepted report counts only with that number. A CLI without
+  MCP support can still take part: call `invocation.report.submit(value)` with the JSON it printed,
+  and send the verdict's `message` back when the CLI can take another turn.
+  `reportServer(directory)` gives the same settings without starting anything, for planning argv.
 
 Every value and type the kit, the root entry, `quiet-choir/decision` and `quiet-choir/github` export
 is type-checked against the published declarations with `skipLibCheck: false`, so none resolves to

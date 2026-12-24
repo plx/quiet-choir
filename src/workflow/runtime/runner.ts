@@ -778,6 +778,14 @@ function resolveAnswerBy(
   return answerBy.data ?? (tool ? 'report' : 'native');
 }
 
+/** How many tools a program says it refused, when its attempt ended in an error; null is unknown. */
+function reportedDenials(error: unknown): number | null {
+  if (error instanceof HarnessError && error.permissionDenials !== null)
+    return error.permissionDenials;
+  const count = harnessEvidence(error)?.diagnostics['permissionDenials'];
+  return typeof count === 'number' ? count : null;
+}
+
 /**
  * The response of a program that hung, failed or was stopped after a final verdict, or undefined
  * when its error is the outcome. The verdict counts, so the error becomes a warning. Its usage is
@@ -792,16 +800,21 @@ function endedAfterReport(
     return undefined;
   if (signal.aborted && !gate.accepted) return undefined;
   const evidence = harnessEvidence(error);
-  const { turns, permissionDenials } = error instanceof HarnessError ? error : {};
-  const cause: unknown = gate.overdue.aborted ? gate.overdue.reason : error;
+  const turns = error instanceof HarnessError ? error.turns : null;
+  const permissionDenials = reportedDenials(error);
+  const cause = message(gate.overdue.aborted ? gate.overdue.reason : error);
   return {
     text: evidence?.rawText ?? '',
     sessionId: evidence?.sessionId ?? null,
     usage: evidence?.usage ?? null,
     ...(evidence === undefined ? {} : { diagnostics: evidence.diagnostics }),
-    ...(turns == null ? {} : { turns }),
-    ...(permissionDenials == null ? {} : { permissionDenials }),
-    warnings: [`The final report counts, but the program did not end well: ${message(cause)}`],
+    ...(turns === null ? {} : { turns }),
+    ...(permissionDenials === null ? {} : { permissionDenials }),
+    warnings: [
+      gate.accepted
+        ? `The report was accepted, but the program did not end well: ${cause}`
+        : `The session was over without an accepted report, and the program did not end well: ${cause}`,
+    ],
   };
 }
 
@@ -3473,6 +3486,18 @@ export async function runWorkflow<
                     .catch((error: unknown) => {
                       const ended = gate && endedAfterReport(gate, error, context.signal);
                       if (!ended) throw error;
+                      // A program that was killed or crashed has not said whether it refused a
+                      // tool, and unknown is not none. Its error then stays the outcome.
+                      if (
+                        gate.accepted &&
+                        onPermissionDenied === 'fail' &&
+                        ended.permissionDenials === undefined
+                      ) {
+                        step.warnings = [
+                          `The accepted report does not count: onPermissionDenied is 'fail', and ${harness} ended before it said whether it had refused a tool.`,
+                        ];
+                        throw error;
+                      }
                       return ended;
                     });
                 } finally {

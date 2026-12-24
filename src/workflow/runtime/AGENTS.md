@@ -252,6 +252,7 @@ See ADR 0027.
 A call with `answerBy: 'report'` gets its answer through `ReportGate` (`report-gate.ts`), the only
 place that judges a report, counts refusals or ends a reporting session. Save a verdict in the
 attempt's record before the agent is answered. After a final verdict the program's own end is a
-warning, never the outcome; a session without an accepted report always fails, and never falls back
-to the response text. `answerBy` is policy: it is removed before the request is hashed. See
+warning, not the outcome, except under `onPermissionDenied: 'fail'` when nobody knows how many tools
+it refused; a session without an accepted report always fails, and never falls back to the response
+text. `answerBy` is policy: it is removed before the request is hashed. See
 [ADR 0071](../../../docs/decisions/0071-answer-through-a-report-tool.md).

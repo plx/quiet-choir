@@ -150,7 +150,12 @@ export class ReportGate implements ReportPort {
     if (this.#broken) throw this.#broken.error;
     const { declined } = this.#options.record;
     if (declined) throw this.#failure(harness, 'declined', declined.reason, response);
-    if (this.#rejection) throw new z.ZodError([...this.#rejection.issues]);
+    if (this.#rejection) {
+      // What `schema.parse` throws: an `Error`, which a plain `ZodError` is not, with its frames.
+      const error = new z.ZodRealError([...this.#rejection.issues]);
+      Error.captureStackTrace(error);
+      throw error;
+    }
     throw this.#failure(
       harness,
       'no-report',

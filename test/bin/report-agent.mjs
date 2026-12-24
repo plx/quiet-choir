@@ -2,13 +2,15 @@
 // A fake Claude Code or Codex whose agent uses the report tool. It starts the MCP server that its
 // arguments name, as the real program does, and prints the events that the real program prints.
 //
-// QUIET_CHOIR_FAKE_AGENT holds `{ program, turns, offer?, stuck?, log? }`. A turn is one reply of the model:
+// QUIET_CHOIR_FAKE_AGENT holds `{ program, turns, starts?, offer?, stuck?, log? }`. A turn is one
+// reply of the model:
 //   { text }                        a last message; the Stop hook then decides whether to go on
 //   { call, input, subagent? }      a call of an MCP tool, by its bare name
 //   { write, text }                 a file that the agent writes in its working directory
 //   { hang: true } / { exit: n }    keep running, or end without a terminal event
-// `offer: false` hides the tools from the agent. `stuck` keeps Claude Code from ending by itself after
-// an accepted report. `log` is a file that gets every tool answer.
+// `starts: false` is a server that Codex cannot start, so it ends before any request. `offer: false`
+// hides the tools from the agent. `stuck` keeps Claude Code from ending by itself after an accepted
+// report. `log` is a file that gets every tool answer.
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -16,6 +18,7 @@ import { createInterface } from 'node:readline';
 const {
   program,
   turns,
+  starts = true,
   offer = true,
   stuck = false,
   log,
@@ -29,6 +32,13 @@ if (argv.includes('--version')) {
 setTimeout(() => process.exit(1), 600_000).unref();
 process.stdin.resume();
 await new Promise((resolve) => process.stdin.once('end', resolve));
+if (!starts) {
+  // What Codex 0.180.0 prints for a server whose program does not exist.
+  console.error(
+    'Error: thread/start: thread/start failed: error creating thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: quiet-choir: No such file or directory (os error 2) (code -32603)',
+  );
+  process.exit(1);
+}
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const after = (flag) => argv[argv.indexOf(flag) + 1];
 /** The value of one `--config key=value`; the TOML that quiet-choir writes for these is JSON. */

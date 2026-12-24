@@ -28,7 +28,12 @@ import {
   type ReportVerdict,
   type RunRecord,
 } from '../src/index.js';
-import { reportServer, serveReport, type PromptText } from '../src/harness-kit.js';
+import {
+  attachHarnessEvidence,
+  reportServer,
+  serveReport,
+  type PromptText,
+} from '../src/harness-kit.js';
 import { reportHelper } from '../src/harness-kit/report-helper.js';
 import { reportTools } from '../src/harness-kit/report.js';
 import { planInvocation } from '../src/harnesses/invocation.js';
@@ -290,6 +295,35 @@ describe('a call', () => {
     });
   });
 
+  it.for(['report', 'native'] as const)(
+    'throws a broken rule as an Error with a stack, answered by %s',
+    async (answerBy, { stateDir, runs }) => {
+      const harness: Harness = {
+        invoke: async (_request, { report }) => {
+          await report?.submit(items('T9'));
+          return { text: JSON.stringify(items('T9')), sessionId: null, usage };
+        },
+      };
+      let caught: unknown;
+      const definition = defineWorkflow({
+        name: 'report',
+        version: '1',
+        input: z.null(),
+        output: z.null(),
+        run: async (ctx) => {
+          await ctx.claude
+            .value('call', { prompt: 'Plan.', schema: Plan, answerBy })
+            .catch((error: unknown) => (caught = error));
+          return null;
+        },
+      });
+      const done = await runs.run(definition, { input: null, runId, stateDir, harness });
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught).toBeInstanceOf(z.ZodError);
+      expect(attempts(done)[0]?.errorStack).toMatch(/^ZodError: [^]*\n {4}at /u);
+    },
+  );
+
   it('never repeats a refusal, whatever retry.on says', async ({ stateDir, runs }) => {
     const agent = vi.fn(async (report: ReportPort) => {
       await report.decline('The file is missing.');
@@ -330,7 +364,7 @@ describe('a call', () => {
     const done = await runs.run(workflow(), { input: null, runId, stateDir, harness });
     expect(done.output).toEqual(good);
     expect(done.steps['call']?.warnings).toEqual([
-      'The final report counts, but the program did not end well: claude lost its connection [exit code 1]',
+      'The report was accepted, but the program did not end well: claude lost its connection [exit code 1]',
     ]);
     expect(attempts(done)[0]).toMatchObject({ status: 'completed', usage, sessionId: 'session' });
   });
@@ -349,6 +383,109 @@ describe('a call', () => {
       harness,
     });
     expect(done.output).toMatchObject({ ok: false, error: { kind: 'permission' } });
+  });
+
+  it('does not take an unknown number of refused tools for none after an accepted report', async ({
+    stateDir,
+    runs,
+  }) => {
+    const failure = (permissionDenials?: number) =>
+      new HarnessError({
+        harness: 'claude',
+        exit: { code: 1, signal: null },
+        failure: null,
+        reason: 'lost its connection',
+        stderr: '',
+        stdout: '',
+        ...(permissionDenials === undefined ? {} : { permissionDenials }),
+      });
+    // What the adapter attaches when the deadline ends a program after its last event.
+    const late = (permissionDenials: number) => {
+      const error = new Error('The deadline is over.');
+      attachHarnessEvidence(error, {
+        sessionId: null,
+        usage: null,
+        diagnostics: { permissionDenials },
+        rawText: null,
+        responseTruncated: false,
+      });
+      return error;
+    };
+    const ending = async (id: string, onPermissionDenied: 'fail' | 'warn', error: Error) => {
+      const harness = inProcess(async (report) => {
+        await report.submit(good);
+        throw error;
+      });
+      const { output, steps } = await runs.run(
+        workflow({ onError: 'return', onPermissionDenied }),
+        { input: null, runId: id, stateDir, harness },
+      );
+      return { output, warnings: steps['call']?.warnings, report: attempts({ steps })[0]?.report };
+    };
+    const counts = { output: { ok: true, value: good } };
+    const at = expect.any(String) as string;
+    const unknown = {
+      warnings: [
+        "The accepted report does not count: onPermissionDenied is 'fail', and claude ended before it said whether it had refused a tool.",
+      ],
+      // Still on record, so that a person sees what the agent handed in.
+      report: { rejected: 0, accepted: { at, value: good } },
+    };
+    expect(await ending('unknown', 'fail', failure())).toMatchObject({
+      ...unknown,
+      output: { ok: false, error: { kind: 'protocol' } },
+    });
+    expect(await ending('plain', 'fail', new Error('killed'))).toMatchObject({
+      ...unknown,
+      output: { ok: false, error: { kind: 'unknown', message: 'killed' } },
+    });
+    for (const [name, error] of [
+      ['failed', failure],
+      ['late', late],
+    ] as const) {
+      expect(await ending(`${name}-none`, 'fail', error(0))).toMatchObject(counts);
+      expect(await ending(`${name}-one`, 'fail', error(1))).toMatchObject({
+        output: { ok: false, error: { kind: 'permission' } },
+      });
+      expect(await ending(`${name}-warn`, 'warn', error(1))).toMatchObject({
+        ...counts,
+        warnings: [
+          expect.stringContaining('The report was accepted, but'),
+          'Role text: 1 permission denials reported.',
+        ],
+      });
+    }
+    expect(await ending('unknown-warn', 'warn', failure())).toMatchObject(counts);
+  });
+
+  it('does not say that a report counts when none was accepted', async ({ stateDir, runs }) => {
+    for (const [id, agent] of [
+      ['schema', (report: ReportPort) => report.submit(items('T9'))],
+      ['declined', (report: ReportPort) => report.decline('No.')],
+    ] as const) {
+      const harness = inProcess(async (report) => {
+        while (!(await agent(report)).final);
+        throw new HarnessError({
+          harness: 'claude',
+          kind: 'rate-limit',
+          exit: { code: 1, signal: null },
+          failure: null,
+          reason: 'rate limited',
+          stderr: '',
+          stdout: '',
+        });
+      });
+      const done = await runs.run(workflow({ onError: 'return', onPermissionDenied: 'fail' }), {
+        input: null,
+        runId: id,
+        stateDir,
+        harness,
+      });
+      expect(done.output).toMatchObject({ ok: false, error: { kind: id } });
+      expect(done.steps['call']?.warnings).toEqual([
+        'The session was over without an accepted report, and the program did not end well: claude rate limited [exit code 1]',
+      ]);
+    }
   });
 
   it('stops a program 60 seconds after its final report, and not earlier', async ({
@@ -658,12 +795,38 @@ describe.each(programs)('a whole call of %s', (program: Program) => {
 
   it('counts a report whose program ends with an error', async ({ stateDir, cwd, runs }) => {
     const test = { stateDir, cwd, runs };
-    // Claude Code ends by itself after an accepted report, so its fake must fail before that.
+    // Claude Code ends by itself after an accepted report, unless it is stuck.
     const turns = [report(items('T9')), report(good), { exit: 3 }];
-    const done = await start(test, turns);
+    const done = await start(test, turns, { agent: { stuck: true } });
     expect(done.output).toEqual({ ok: true, value: good });
-    if (program === 'codex')
-      expect(done.steps['call']?.warnings?.[0]).toContain('did not end well: codex');
+    expect(done.steps['call']?.warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(`^The report was accepted, .* did not end well: ${program} .*exit code 3`, 'u'),
+      ),
+    ]);
+  });
+
+  it('takes a schema that native output refuses, if it converts to JSON Schema', async ({
+    stateDir,
+    cwd,
+    runs,
+  }) => {
+    const test = { stateDir, cwd, runs };
+    const answer = ['a', { b: [1] }];
+    const done = await start(test, [report(answer)], {
+      schema: z.tuple([z.string(), z.unknown()]),
+    });
+    expect(done.output).toEqual({ ok: true, value: answer });
+    // Refused before the agent starts, whatever onError says.
+    await expect(
+      runs.run(definition([], { schema: z.object({ on: z.date() }) }), {
+        input: null,
+        runId: 'date',
+        stateDir,
+        cwd,
+        harness: new CliHarness({ claudeBinary: binary, codexBinary: binary }),
+      }),
+    ).rejects.toThrow('Date cannot be represented in JSON Schema');
   });
 
   it('has a refused report on record when the session is then cut off', async ({
@@ -722,6 +885,42 @@ describe.each(programs)('a whole call of %s', (program: Program) => {
       ),
     });
   });
+});
+
+it('blames the configuration when Codex could not start the tool', async ({ stateDir, runs }) => {
+  const binary = fileURLToPath(new URL('./bin/report-agent.mjs', import.meta.url));
+  const definition = defineWorkflow({
+    name: 'report',
+    version: '1',
+    input: z.null(),
+    output: z.json(),
+    run: async (ctx) =>
+      z.json().parse(
+        await ctx.codex.value('call', {
+          prompt: 'Plan.',
+          schema: Plan,
+          answerBy: 'report',
+          onError: 'return',
+          env: {
+            QUIET_CHOIR_FAKE_AGENT: JSON.stringify({ program: 'codex', starts: false, turns: [] }),
+          },
+        }),
+      ),
+  });
+  await expect(
+    runs.run(definition, {
+      input: null,
+      runId: 'unstarted',
+      stateDir,
+      cwd: stateDir,
+      harness: new CliHarness({ codexBinary: binary, killGraceMs: 50 }),
+    }),
+  ).rejects.toThrow(
+    /codex did not start the report tool, so the agent had no way to answer\..*No such file/u,
+  );
+  const { steps } = await readRun({ stateDir, runId: 'unstarted' });
+  expect(steps['call']).toMatchObject({ status: 'failed' });
+  expect(steps['call']?.attemptHistory?.[0]?.errorKind).toBe('configuration');
 });
 
 it('stops Claude Code when the agent cannot see the tool, and saves nothing as a failure', async ({

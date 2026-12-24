@@ -31,10 +31,11 @@ other, because a fallback would hide a tool that does not work. The option is a 
 policy: it is not part of a step's identity, and a finished step replays whatever it says.
 
 **The runtime judges.** `ReportGate` checks an answer with the original Zod schema, refinements
-included. The schema never leaves the process. A refused report comes back as a failed tool call
-with one `path: message` line per broken rule, at most 20 lines of 300 characters, and the agent
-corrects the answer in the same session. This replaces the retry feedback that #757 asked for, so
-`retry` has no `feedback` option.
+included. The schema never leaves the process. It must still convert to JSON Schema, which is what
+the agent reads, and check without a promise. A refused report comes back as a failed tool call with
+one `path: message` line per broken rule, at most 20 lines of 300 characters, and the agent corrects
+the answer in the same session. This replaces the retry feedback that #757 asked for, so `retry` has
+no `feedback` option.
 
 **They talk through files.** Each attempt has a private directory, `report` in the attempt's
 artifacts. The server writes each call there before anybody judged it, and the adapter looks there
@@ -55,8 +56,15 @@ at the same places. The Stop hook reminds at most three times in a row. After a 
 
 **How the program ends does not matter after a final verdict.** An answer that was accepted counts
 when the program hangs, is stopped, or ends with an error, and the error becomes a warning of the
-step. `onPermissionDenied: 'fail'` still fails the attempt. An accepted answer also completes the
-step when the run was cancelled meanwhile, as any valid result does (0008).
+step. An accepted answer also completes the step when the run was cancelled meanwhile, as any valid
+result does (0008).
+
+**An unknown number of refused tools is not none.** `onPermissionDenied: 'fail'` still fails an
+attempt whose agent had a tool refused. Claude Code gives that number only in its last event, and
+Codex never does, so a program that was killed or crashed has not said it. With this policy an
+accepted answer of such a program does not count: the program's own error is the outcome, and a
+warning of the step says why. The attempt keeps the report. A resume that will use saved reports has
+to keep this rule.
 
 **A session without an accepted report fails.** The kind is `no-report`, with the last message as
 evidence, or `schema` when the last report was refused. A refusal to answer is kind `declined`, with
@@ -104,5 +112,8 @@ a new version of a program are:
   continues an earlier session. The record already keeps what a resume needs:
   `report.accepted.value` while the step is unfinished, the refused report as the attempt's
   `response`, and the raw files.
+- Not decided here either: whether a result also gives the agent's last message, as #24 asks. After
+  an accepted report that message is only in the transcript, because `AgentResult` has no field for
+  it.
 - `answerBy: 'native'` has one use left once the tool is the default: many short Codex calls with a
   simple schema, where the extra request counts.

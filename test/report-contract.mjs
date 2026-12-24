@@ -26,6 +26,8 @@ const binaries = {
   claude: process.env['CLAUDE_BINARY'] ?? 'claude',
   codex: process.env['CODEX_BINARY'] ?? 'codex',
 };
+// Read now: each call below empties the environment. Set, it keeps the runs and prints where they are.
+const keep = process.env['QUIET_CHOIR_KEEP'] !== undefined;
 const root = await mkdtemp(join(tmpdir(), 'quiet-choir-report-'));
 
 const Plan = z
@@ -304,6 +306,32 @@ const cases = {
     });
     assert.deepEqual(result.output, { ok: true, value: tree });
   },
+  /**
+   * Claude Code counts the tools it refused in its last event only. So nobody knows the number when
+   * the deadline ends it, and `onPermissionDenied: 'fail'` must not read that as none.
+   */
+  async 'refused-then-killed'(program, { report, shell }) {
+    if (program === 'codex') return 'skip';
+    const options = {
+      tools: ['Bash'],
+      allowedTools: ['Bash(sleep *)'],
+      onPermissionDenied: 'fail',
+    };
+    const ended = await run(program, 'refused-then-ended', {
+      script: [shell('touch refused.txt'), report(good), { text: 'Bye.' }],
+      options,
+    });
+    assert.equal(ended.run.output.error?.kind, 'permission');
+    const killed = await run(program, 'refused-then-killed', {
+      script: [shell('touch refused.txt'), { tools: [report(good), shell('sleep 60')] }],
+      options: { ...options, timeoutMs: 12_000 },
+    });
+    assert.deepEqual(await readdir(killed.cwd), []);
+    assert.equal(killed.run.output.error?.kind, 'timeout');
+    assert.equal(attempt(killed.run).diagnostics.permissionDenials, undefined);
+    assert.deepEqual(attempt(killed.run).report.accepted.value, good);
+    assert.match(killed.run.steps['call'].warnings[0], /accepted report does not count/u);
+  },
   /** Other work in the same reply as the report is still done. */
   async 'with-other-work'(program, { report, shell }) {
     const { run: result, cwd } = await run(program, 'with-other-work', {
@@ -390,8 +418,7 @@ try {
     }
   }
 } finally {
-  if (process.env['QUIET_CHOIR_KEEP'] === undefined)
-    await rm(root, { recursive: true, force: true });
-  else console.log(root);
+  if (keep) console.log(root);
+  else await rm(root, { recursive: true, force: true });
 }
 process.exitCode = failed ? 1 : 0;

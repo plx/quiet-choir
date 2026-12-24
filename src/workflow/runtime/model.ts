@@ -493,8 +493,9 @@ export interface ReportVerdict {
  * rules: it checks a report with the original Zod schema, counts refusals, and saves its verdict
  * in the run record before it returns it. It aborts `invocation.signal` 60 seconds after a final
  * verdict if the program is still running; an answer that was accepted by then counts, whatever
- * `invoke` settles with. `serveReport` in quiet-choir/harness-kit connects a program that speaks
- * MCP to this port.
+ * `invoke` settles with. The exception is a call with `onPermissionDenied: 'fail'`: when `invoke`
+ * rejects without the number of refused tools (`HarnessError.permissionDenials`), that error is the
+ * outcome. `serveReport` in quiet-choir/harness-kit connects a program that speaks MCP to this port.
  */
 export interface ReportPort {
   /** Private directory of this attempt, inside the run's directory. */

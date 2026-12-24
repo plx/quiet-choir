@@ -58,14 +58,20 @@ const plan = await ctx.roster.Planner.value('plan', { prompt, schema: Plan, answ
 
 The agent then gets the tools `report({ result })` and `decline({ reason })`. The original schema
 checks each report at once. A refused one lists one `path: message` line per broken rule, and the
-agent corrects it in the same session. The prompt needs no change, and the schema may have any root.
+agent corrects it in the same session. The prompt needs no change. The schema may have any root and
+any shape that converts to JSON Schema (no transforms, class values, maps, dates or bigints), and
+its refinements must be synchronous.
 
 - A session gets 5 refused reports, or 3 in a row for the same rules at the same places. The attempt
   then fails with kind `schema`.
 - `decline` fails the attempt with kind `declined` and the agent's reason as the message. `retry`
   never repeats it; with `onError: 'return'` the workflow can read the reason.
 - A session that ends without a report fails with kind `no-report`.
-- An accepted report counts, also when the program then hangs or fails.
+- An accepted report counts, also when the program then hangs or fails. The exception is a call with
+  `onPermissionDenied: 'fail'` whose program was killed or crashed before it said how many tools it
+  refused. Then the program's own error is the outcome, and a step warning says why. Claude Code
+  says that number only when it ends by itself, and Codex never says it.
+- The agent's last message is not in the result; read it in the transcript.
 - Only the main agent can report. A subagent's report is refused.
 - A `disallowedTools` rule that takes the tool away, such as `mcp__*`, an MCP server of your own
   named `quiet-choir`, or a Codex `config` with `hooks` is refused before the call starts.
