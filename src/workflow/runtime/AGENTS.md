@@ -104,9 +104,10 @@ completion. An interrupt whose run-signal reason is a `RunInterruptedError` save
 `nextWakeAt` now and `interruptedBy` after the ordinary drain, keeps `staleRecovery`, and still
 rejects; every other abort keeps `cancelled`, and a new execution clears `interruptedBy` (ADR 0029).
 `RunOptions.drainSignal` (tick's deadline) stops only what has not started. Every scope has two
-signals in `scopes.ts`: `signal` stops new work and local callbacks, `running` stops agent calls and
-commands whose process runs. A cancellation aborts both, a drain only `signal`. An attempt follows
-`signal` until its action calls `keepRunning()`, right before the process starts. Decide with
+signals in `scopes.ts`: `signal` stops new work and local callbacks without a `timeoutMs`, `running`
+stops everything that runs. A cancellation aborts both, a drain only `signal`. An attempt follows
+`signal` until `keepRunning()` is called, right before its process or its bounded callback starts.
+`callback-limit.ts` bounds a callback, and never abandons one that ignores its signal. Decide with
 `running` whether work was cancelled, and with `isStopped` whether what a scope returned may be
 kept: `launch` marks a scope `unfinished` when an operation of it was refused or stopped, because
 the body may have caught that. The tracker marks every other scope that awaits such an operation.

@@ -600,7 +600,7 @@ export class TickWorkflowExecutor implements Executor<
       if (resuming !== undefined)
         this.options.logger.log(
           'info',
-          `Tick timeout reached while run ${resuming} was active. Nothing new starts; its running agent calls and commands finish within their own time limits, then tick saves the run and ends.`,
+          `Tick timeout reached while run ${resuming} was active. Nothing new starts; its running agent calls, commands and callbacks with a time limit finish, then tick saves the run and ends.`,
         );
       // A marked interruption: a run that this keeps from its next step is saved as a resumable
       // suspension, due now.

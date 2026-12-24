@@ -256,6 +256,7 @@ import { createMap, settledMapChange } from './map.js';
 import { failedByStop } from './settled-outcome.js';
 import { settledTemplateWarnings } from './settled-templates.js';
 import { attemptSignal, ExecutionScopes } from './scopes.js';
+import { callbackLimit } from './callback-limit.js';
 import { NameScopes } from './names.js';
 import { bindContext, type DecideCall } from './context.js';
 import { bindAgent, bindRole, roleOf, type BindHooks } from './bound-agent.js';
@@ -800,12 +801,12 @@ export interface RunOptions extends WorkflowCodeOptions {
   /**
    * Stop starting work without stopping what runs, as `workflow tick` does at its deadline. Once it
    * aborts, no effect, map or wait starts and no failed attempt is retried. Agent calls and commands
-   * whose process has started finish within their own time limits and are saved as usual. A `ctx.step`
-   * callback has no time limit, so its signal aborts, as does `ctx.signal`. Questions and waits stay
-   * parked. When nothing of the run was left out, the run ends as it would have. Otherwise, unless
-   * the body fails on a step, the reason decides how it is saved, as for `signal`: abort with a
-   * {@link RunInterruptedError} for a `suspended` run that is due at once. `signal` still stops
-   * everything, also during a drain.
+   * whose process has started finish within their own time limits and are saved as usual, and so does
+   * a running `ctx.step` callback that has a `timeoutMs`. The signal of any other callback aborts, as
+   * does `ctx.signal`. Questions and waits stay parked. When nothing of the run was left out, the run
+   * ends as it would have. Otherwise, unless the body fails on a step, the reason decides how it is
+   * saved, as for `signal`: abort with a {@link RunInterruptedError} for a `suspended` run that is due
+   * at once. `signal` still stops everything, also during a drain.
    */
   readonly drainSignal?: AbortSignal;
   /** Create a new run, reusing completed effects from an immutable source snapshot. */
@@ -2700,12 +2701,7 @@ export async function runWorkflow<
                 let reporting = true;
                 const context: Omit<StepContext, 'exec'> = {
                   reportUsage: (usage) => {
-                    if (
-                      !reporting ||
-                      kind !== 'step' ||
-                      attemptRecord.status !== 'running' ||
-                      closed
-                    )
+                    if (!reporting || kind !== 'step' || attemptRecord.status !== 'running')
                       throw new Error(
                         `Step ${id}: usage must be reported inside its active local callback.`,
                       );
@@ -2764,30 +2760,42 @@ export async function runWorkflow<
                     return transcriptFailure(error);
                   }
                 }
-                // Inner commands share the attempt signal and stop when the callback settles.
+                // Inner commands share the callback's signal and stop when it settles. A body that
+                // ended meanwhile does not stop them: running work finishes.
                 const actionCwd = lease ? lease.cwd : cwd;
+                const timeoutMs = kind === 'step' ? execution.policy.timeoutMs : undefined;
+                // Its limit bounds the callback, so a drain lets it finish.
+                if (timeoutMs !== undefined) stop.keepRunning();
+                const limit = callbackLimit(id, stop.signal, timeoutMs);
                 const innerExec = stepExec({
                   owner: { kind: 'step', id },
                   cwd: actionCwd,
                   attempt: step.attempts,
-                  signal: stop.signal,
+                  signal: limit.signal,
                   isolated: lease !== undefined,
-                  active: () => !closed,
+                  active: () => true,
                 });
                 try {
                   around.ran = undefined;
                   const value = finishing
                     ? await finishing.result(step)
-                    : await action(
-                        { ...context, cwd: actionCwd, exec: innerExec.exec },
-                        step,
-                        attemptRecord,
-                        (release) => {
-                          releases.push(release);
-                        },
-                        transcript,
-                        admitted?.permit,
-                        stop.keepRunning,
+                    : await limit.run(() =>
+                        action(
+                          {
+                            ...context,
+                            signal: limit.signal,
+                            cwd: actionCwd,
+                            exec: innerExec.exec,
+                          },
+                          step,
+                          attemptRecord,
+                          (release) => {
+                            releases.push(release);
+                          },
+                          transcript,
+                          admitted?.permit,
+                          stop.keepRunning,
+                        ),
                       );
                   if (kind === 'exec') around.ran = true;
                   return value;
@@ -4487,19 +4495,13 @@ export async function runWorkflow<
         step.worktree === undefined
           ? undefined
           : resolveWorktree(commandWorktreeSchema.parse(step.worktree));
+      const { retry, timeoutMs } = step;
       return effect<T, TMode>({
         id,
         kind: 'step',
         dependencies: step.input,
         schema: step.schema,
-        execution: resolvePolicy(
-          id,
-          'step',
-          step.retry === undefined ? {} : { retry: step.retry },
-          {},
-          policy,
-          matchedPolicy,
-        ),
+        execution: resolvePolicy(id, 'step', { retry, timeoutMs }, {}, policy, matchedPolicy),
         action:
           options.rehearsal === undefined
             ? step.run

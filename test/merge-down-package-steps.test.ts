@@ -260,6 +260,10 @@ describe('runCheck', () => {
     expect(run.steps['check']?.fingerprint).toBe(
       '8d88b5256ff4055d83e651a08c9874a59407b619bd5a27fd0ece330b1ac1fe04',
     );
+    // Its time limit is not part of that. With one, tick lets the suite finish (#955).
+    expect(run.steps['check']?.attemptHistory).toMatchObject([
+      { policy: { timeoutMs: 70 * 60_000 } },
+    ]);
   });
 });
 

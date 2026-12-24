@@ -3,8 +3,9 @@
 - Status: accepted
 - Issue: #199; amended by #288 (`workflow cancel`, ADR 0039), by #23 on 2026-12-24 (tick's deadline
   lets running agent calls and commands finish), by #954 on 2026-12-24 (a refused step also counts
-  for an item that only waits for it) and by #956 on 2026-12-24 (a body that replaces a signal's
-  interruption by its own error)
+  for an item that only waits for it), by #956 on 2026-12-24 (a body that replaces a signal's
+  interruption by its own error) and by #955 on 2026-12-24 (a callback with a time limit finishes
+  too)
 
 ## Context
 
@@ -96,7 +97,9 @@ commands whose process has started finish within their own time limits and are s
 - An agent call and a `ctx.exec` follow the drain until right before their process starts. So a call
   that waits for an agent slot, or whose worktree is still being prepared, is refused, and a failed
   attempt is not retried.
-- A `ctx.step` callback has no time limit, so it is interrupted as before. The same holds for
+- A `ctx.step` callback has no time limit, so it is interrupted as before. (Superseded for a
+  callback with a `timeoutMs` by the
+  [#955 amendment](#amendment-a-callback-with-a-time-limit-finishes-too-955).) The same holds for
   `ctx.decide`, file effects and merges, which are short and are repeated without a session.
 - Questions and waits are parked and not rejected: no check starts any more, and a check in flight
   is dropped. If waits are all that is left, the run suspends until the earliest is due, also when
@@ -132,11 +135,11 @@ up and stop the command, which interrupts the session after all. It should use
 `workflow start --resume`.
 
 Two repetitions remain. A worktree `setup` or a `ctx.step` callback that takes longer than the whole
-`--timeout` is still started again by every tick; that costs time, not a session. And when a body
-branch was refused its next step while a session in another branch still ran, a failure of that
-session is saved on its step, but the run is suspended and the next tick starts the step again,
-because the body had already ended. A limit on the sessions of one step, a separate part of #23,
-bounds that.
+`--timeout` is still started again by every tick; that costs time, not a session. (Since the #955
+amendment, only a callback without a time limit.) And when a body branch was refused its next step
+while a session in another branch still ran, a failure of that session is saved on its step, but the
+run is suspended and the next tick starts the step again, because the body had already ended. A
+limit on the sessions of one step, a separate part of #23, bounds that.
 
 One gap remains. The runtime attributes a refused step to the item that started it. An item of an
 `onError: 'return'` map that waits for a step of another item, catches the refusal and returns a
@@ -187,3 +190,31 @@ out, a failure that names no step counts as the stop's. The abort reason then de
 **Consequences.** If the error was the body's own after all, the next execution meets it again and
 then the run fails, at the cost of one more start. After `workflow cancel` nothing starts the run
 again, and the error is not saved: the run reports the cancel.
+
+## Amendment: a callback with a time limit finishes too (#955)
+
+Accepted 2026-12-24.
+
+**Problem.** The check suites of the packages here are commands inside a `ctx.step` callback. When a
+suite took longer than tick's `--timeout`, every tick stopped it and the next one started it again,
+so the run never got past that step under a plain cron line.
+
+**Decision.** `ctx.step` takes an optional `timeoutMs`. A callback with a limit is bounded, so it
+finishes after the deadline as a command does, with the commands that it runs and those that it
+still starts. One without a limit is stopped as before.
+
+- When the limit passes, the signal of the callback aborts and the attempt fails with kind
+  `timeout`, whatever the callback then returns. A value that comes after the abort may be only a
+  part of the work, and the runtime cannot tell. A command that is killed gives no result either.
+- The runtime waits for a callback that ignores its signal, as it does after a cancellation. An
+  abandoned callback could still write while its retry, or another owner of the run, works. So the
+  limit bounds only a callback that heeds its signal.
+- The limit is policy, like `retry`, and no part of the step's identity. Only the call sets it. A
+  policy rule for every kind of step has always left local steps alone, and would otherwise put a
+  limit on callbacks that never had one.
+- Commands and reported usage of a running callback are accepted until the callback ends. Before,
+  they were refused as soon as the body had ended, also when another branch had failed.
+- `ctx.decide`, file effects and merges are stopped as before, and so is a worktree `setup`.
+
+**Alternative.** The packages could run each suite as a `ctx.exec` between small steps. That helps
+only them, and the install, the suite and the Git checks around them belong to one result.

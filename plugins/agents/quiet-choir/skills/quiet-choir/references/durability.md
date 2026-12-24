@@ -615,12 +615,12 @@ callbacks must eventually settle or draining can hang. Run interruption cancels 
 Ctrl-C, SIGTERM or SIGHUP terminates owned harness groups, drains active work, saves a resumable run
 status `suspended` with `nextWakeAt` = now and `interruptedBy: {reason, at}` (no `rootCause`), and
 exits 130; the next tick or `resume` continues from completed steps. Tick's own --timeout saves the
-same suspension, but it lets running agent calls and commands finish first. An embedder opts in by
-aborting `RunOptions.signal` (or, to let them finish, `RunOptions.drainSignal`) with
-`RunInterruptedError`; any other abort reason, or a workflow-scoped `CancelledError`, saves
-`cancelled`. A body that throws an error of its own in place of the interruption does not change
-that. To end a live run on purpose use `workflow cancel RUN`, which signals only its
-identity-verified local owner and makes it save `cancelled` (see
+same suspension, but it lets running agent calls, commands and callbacks with a `timeoutMs` finish
+first. An embedder opts in by aborting `RunOptions.signal` (or, to let them finish,
+`RunOptions.drainSignal`) with `RunInterruptedError`; any other abort reason, or a workflow-scoped
+`CancelledError`, saves `cancelled`. A body that throws an error of its own in place of the
+interruption does not change that. To end a live run on purpose use `workflow cancel RUN`, which
+signals only its identity-verified local owner and makes it save `cancelled` (see
 [operating runs](operating-runs.md)). stderr prints “Send again to force.” Cancelled steps record
 `cancelledBy`; inspect `rootCause` to identify an initiating failure instead of reading cancellation
 messages as independent root failures. A second signal synchronously SIGKILLs every tracked group,

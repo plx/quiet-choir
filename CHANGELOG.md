@@ -48,6 +48,14 @@
   Such a link is now removed, with any version of Git; newer ones refused to reset the checkout. In
   a repository with submodules, the setting `submodule.recurse` no longer makes the steps on a
   handle fail.
+- Give a `ctx.step` callback a time limit with `timeoutMs` (#955; amends ADR 0029). When it passes,
+  the callback's signal aborts, its commands stop, and the attempt fails with kind `timeout`.
+  `workflow tick` lets a callback with a limit finish after its `--timeout`, as it does an agent
+  call or a command; one without a limit is still stopped and started again by the next tick. The
+  check suites of `merge-down` and `execute-epic-ticket` now have a limit of 70 minutes, so a suite
+  longer than tick's `--timeout` no longer starts again on every tick. The limit is not part of the
+  step's identity. A running callback can now also start commands and report usage after another
+  branch of the run has failed; both were refused before.
 - Keep a run resumable after Ctrl-C or SIGTERM when its body replaces the interruption by an error
   of its own (#956; amends ADR 0029). Such a run was saved `failed`, and tick never resumed it. It
   is now `suspended` and due at once, and `cancelled` after `workflow cancel` or another abort of

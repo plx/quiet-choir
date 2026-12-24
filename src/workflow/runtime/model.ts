@@ -949,6 +949,17 @@ export interface StepDefinition<T> {
   readonly schema: z.ZodType<T>;
   /** Optional retry policy; there are no automatic retries by default. */
   readonly retry?: RetryPolicy;
+  /**
+   * Time limit in milliseconds for the callback of one attempt; without it there is none. When it
+   * passes, `context.signal` aborts, which also stops the commands of `context.exec`, and the
+   * attempt fails with kind `timeout` as soon as the callback has ended, whatever it returned. A
+   * callback that ignores its signal is waited for.
+   *
+   * `workflow tick` lets a callback with a limit finish after its deadline, as it does a command;
+   * one without is stopped there (`RunOptions.drainSignal`). Policy, never part of the step's
+   * identity.
+   */
+  readonly timeoutMs?: number | undefined;
   /** Perform the effect. Do not nest workflow steps inside this callback. */
   readonly run: NoInfer<(context: StepContext) => Promise<T> | T>;
 }
