@@ -7,6 +7,8 @@
   a `rate-limit` or `overloaded` failure; see the last section.
 - Amended by #685: step mechanics that two packages share stay in a package; see the amendment
   below.
+- Amended by #766 on 2026-12-24: `std.flow.untilApproved` is the review and revise loop for typed
+  drafts and the caller's own calls; see the last amendment.
 - Issue: #588 (the first modules; #802 built the rest)
 - Builds on: [0063](0063-bound-agents-and-typed-rosters.md) §3 (entries to spread),
   [0065](0065-workflow-packages.md) (packages) and [0067](0067-teams-as-typed-slots.md) §3 (patterns
@@ -171,3 +173,34 @@ import adds no dependency.
 What the original text rejects is a copy that drifts, and that still holds: a package imports such a
 helper and passes in what differs, as `checkSuite` takes the step's version and the rule for whose
 worktree it is. When a package that does not need merge-down wants the same step, promote it.
+
+## Amendment: a review loop for typed drafts (#766, 2026-12-24)
+
+The original text says nothing about a draft that is not text. `critiqueRevise` takes a text draft
+and has one critique schema, and `reviewRevise` keeps its seeded shape. Workflows with a structured
+draft, a reply schema built from the draft, or a revision that applies a patch in code wrote the
+loop by hand, each with its own rules for the last round and for a failed call.
+
+`std.flow.untilApproved(ctx, { id, draft, rounds, review, approved, revise })` is that loop and
+nothing else. The caller's `review` and `revise` callbacks make the calls, so it has no team, prompt
+or schema and belongs to `std.flow`. It fixes what the hand-written loops disagreed on:
+
+- Round `n` records under `<id>/round/<n>`, and no revision follows the last review.
+- A callback returns a `Settled` result. A failure ends the loop and comes back in `failure` with
+  its stage and round. The call that failed journaled it, so the loop needs no journal of its own. A
+  callback that throws rejects the run.
+
+The library now has three shapes. `critiqueRevise` is for a text draft, with ready prompts, lenses
+and a critique schema. It runs on `untilApproved`; its step IDs and identities did not change.
+`untilApproved` is for every other loop. A panel of critics followed by one revision is no loop: a
+settled map and one settled call say it as briefly as a helper would.
+
+Rejected:
+
+- **A generic overload of `reviewRevise`.** Section 4 keeps its options and results, and its step
+  IDs put reviews and revisions in the caller's scope.
+- **A draft schema and settled author calls in `critiqueRevise`.** Its prompts are written for text,
+  and its result schema is released text (section 5).
+- **Run each callback in a one-item settled map**, so that any throw becomes data. The draft would
+  have to be a JSON map item, every failure would be journaled twice, and a bug in a callback would
+  look like a rejected draft.

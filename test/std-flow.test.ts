@@ -1,8 +1,8 @@
-// quiet-choir/std flow helpers end to end: untilDry, waves and each run real workflows against a
+// quiet-choir/std flow helpers end to end: untilDry, untilApproved, waves and each run real workflows against a
 // scripted harness, checking the exact step IDs, the loop and wave decisions, failure tolerance,
 // replay after a tail failure without new calls, and that waves/each fingerprint the caller's own
 // mapper source.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import {
   defineWorkflow,
   runWorkflow,
@@ -280,6 +280,169 @@ const plan: readonly Task[] = [
   { id: 'e', deps: [] },
   { id: 'f', deps: ['d'] },
 ];
+
+describe('untilApproved', () => {
+  interface Doc {
+    readonly title: string;
+    readonly parts: readonly string[];
+  }
+  const Gaps = (parts: readonly string[]) =>
+    z.object({ gaps: z.array(z.object({ part: z.enum(parts), missing: z.string() })) });
+  const Patch = z.object({ add: z.string() });
+  const first: Doc = { title: 'spec', parts: ['a'] };
+
+  /**
+   * A structured draft whose verdict schema is built from it and whose revision is a patch that code
+   * applies, as `doc/round/<n>/audit` and `doc/round/<n>/repair`.
+   */
+  const loop = (rounds = 3) =>
+    workflow('until-approved', async (ctx) => {
+      const agent = ctx.claude.bind({});
+      const result = await flow.untilApproved(ctx, {
+        id: 'doc',
+        draft: first,
+        rounds,
+        review: (draft, n) =>
+          agent.value('audit', {
+            prompt: `audit ${String(n)}: ${draft.parts.join(',')}`,
+            schema: Gaps(draft.parts),
+            onError: 'return',
+          }),
+        approved: ({ gaps }) => gaps.length === 0,
+        revise: async (draft, { gaps }, n) => {
+          const patch = await agent.value('repair', {
+            prompt: `repair ${String(n)}: ${gaps.map((gap) => gap.missing).join(',')}`,
+            schema: Patch,
+            onError: 'return',
+          });
+          if (!patch.ok) return patch;
+          return { ok: true, value: { ...draft, parts: [...draft.parts, patch.value.add] } };
+        },
+      });
+      expectTypeOf(result.draft).toEqualTypeOf<Doc>();
+      expectTypeOf(result.verdicts).toEqualTypeOf<z.infer<ReturnType<typeof Gaps>>[]>();
+      return result;
+    });
+  const gap = (part: string, missing: string) => ({ gaps: [{ part, missing }] });
+
+  it('revises a structured draft until a review approves it', async () => {
+    const harness = new ScriptedHarness((request) => {
+      if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
+      if (request.stepId === 'doc/round/0/repair') return { add: 'b' };
+      // The verdict schema of round 1 is built from the revised draft, so it accepts part b.
+      if (request.stepId === 'doc/round/1/audit') return gap('b', 'c');
+      if (request.stepId === 'doc/round/1/repair') return { add: 'c' };
+      if (request.stepId === 'doc/round/2/audit') return { gaps: [] };
+      throw new Error(`Unexpected call ${request.stepId}`);
+    });
+    const result = await replayAfterTail(loop(), null, harness, root);
+    expect(result.output).toEqual({
+      approved: true,
+      draft: { title: 'spec', parts: ['a', 'b', 'c'] },
+      rounds: 3,
+      verdicts: [gap('a', 'b'), gap('b', 'c'), { gaps: [] }],
+      failure: null,
+      status: 'complete',
+    });
+    expect(harness.ids()).toEqual([
+      'doc/round/0/audit',
+      'doc/round/0/repair',
+      'doc/round/1/audit',
+      'doc/round/1/repair',
+      'doc/round/2/audit',
+    ]);
+    expect(harness.prompt('doc/round/1/audit')).toBe('audit 1: a,b');
+    expect(harness.prompt('doc/round/1/repair')).toBe('repair 1: c');
+  });
+
+  it('returns the last reviewed draft when the rounds run out, without another revision', async () => {
+    const harness = new ScriptedHarness((request) =>
+      request.stepId.endsWith('/repair') ? { add: 'b' } : gap('a', 'more'),
+    );
+    const result = await run(loop(2), harness);
+    expect(result.output).toMatchObject({
+      approved: false,
+      draft: { parts: ['a', 'b'] },
+      rounds: 2,
+      failure: null,
+      status: 'complete',
+    });
+    expect(harness.ids()).toEqual(['doc/round/0/audit', 'doc/round/0/repair', 'doc/round/1/audit']);
+  });
+
+  it('returns a failed review as data and does not retry it on resume', async () => {
+    const harness = new ScriptedHarness((request) => {
+      if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
+      if (request.stepId === 'doc/round/0/repair') return { add: 'b' };
+      throw new Error('critic timed out');
+    });
+    const result = await replayAfterTail(loop(), null, harness, root);
+    // The draft is the revision whose review failed; the only verdict is about the one before.
+    expect(result.output).toMatchObject({
+      approved: false,
+      draft: { parts: ['a', 'b'] },
+      rounds: 2,
+      verdicts: [gap('a', 'b')],
+      failure: { stage: 'review', round: 1, error: { message: 'critic timed out', attempts: 1 } },
+      status: 'degraded',
+    });
+    expect(harness.count('doc/round/1/audit')).toBe(1);
+  });
+
+  it('keeps the reviewed draft when its revision fails', async () => {
+    const harness = new ScriptedHarness((request) => {
+      if (request.stepId === 'doc/round/0/audit') return gap('a', 'b');
+      throw new Error('author timed out');
+    });
+    const result = await replayAfterTail(loop(), null, harness, root);
+    expect(result.output).toMatchObject({
+      approved: false,
+      draft: first,
+      rounds: 1,
+      verdicts: [gap('a', 'b')],
+      failure: { stage: 'revise', round: 0, error: { message: 'author timed out' } },
+      status: 'degraded',
+    });
+  });
+
+  it('rejects the run when a callback throws, and a resume tries that call again', async () => {
+    let failing = true;
+    const harness = new ScriptedHarness((request) => {
+      if (request.stepId === 'text/round/0/review' && failing) throw new Error('critic timed out');
+      return 'yes';
+    });
+    const definition = workflow('throws', (ctx) =>
+      flow.untilApproved(ctx, {
+        id: 'text',
+        draft: 'draft',
+        rounds: 1,
+        review: async (draft) => ({
+          ok: true,
+          value: await ctx.claude.value('review', { prompt: draft }),
+        }),
+        approved: (verdict) => verdict === 'yes',
+        revise: (draft) => Promise.resolve({ ok: true, value: draft }),
+      }),
+    );
+    await expect(run(definition, harness)).rejects.toThrow('critic timed out');
+    failing = false;
+    const resumed = await runWorkflow(definition, {
+      ...runOptions(root),
+      harness,
+      resume: true,
+    });
+    expect(resumed.output).toMatchObject({ approved: true, draft: 'draft', verdicts: ['yes'] });
+    expect(harness.count('text/round/0/review')).toBe(2);
+  });
+
+  it('rejects a bad round limit before any call', async () => {
+    const harness = scripted({});
+    await expect(run(loop(0), harness)).rejects.toThrow(
+      'rounds must be a positive integer; got 0.',
+    );
+    expect(harness.calls).toHaveLength(0);
+  });
+});
 
 describe('waves', () => {
   /** Run `tasks` in waves under `build`, each item asking the worker at `<key>/do`. */

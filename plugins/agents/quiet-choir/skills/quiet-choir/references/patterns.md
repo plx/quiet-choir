@@ -344,7 +344,9 @@ explicitly at the call site, from its roster. Where roster names equal slot name
 `ReviewTeam.from({ ...ctx.roster, critic: ctx.roster.Skeptic })` overrides one slot: `from` keeps
 only the slot keys and throws if one is missing. A team registers nothing, checks no capability (put
 expectations in the slot description) and is not listed by `workflow validate`; a text-only agent
-does not fill a slot. Teams serve in-process patterns only.
+does not fill a slot. Teams serve in-process patterns only. For a draft that is not text, a verdict
+schema of your own, or failures returned as data, use
+`std.flow.untilApproved(ctx, { id, draft, rounds, review, approved, revise })`.
 
 <!-- skills-check: example pattern-review-revise -->
 

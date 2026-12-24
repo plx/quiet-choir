@@ -1,7 +1,8 @@
 /**
  * Team-free control flow over durable effects: {@link untilDry} repeats a discovery round until it
- * stops finding anything new, {@link waves} runs items in dependency order as settled maps, and
- * {@link each} is a settled fan-out that splits results into done and failed items.
+ * stops finding anything new, {@link untilApproved} reviews and revises a typed draft until a review
+ * approves it, {@link waves} runs items in dependency order as settled maps, and {@link each} is a
+ * settled fan-out that splits results into done and failed items.
  *
  * Each helper takes a required `id` and records its effects under it, and runs the caller's
  * callbacks inside deterministic scopes, so a resume replays the same steps. {@link waves} and
@@ -29,7 +30,7 @@
  *
  * @module
  */
-import type { MapStepError, WorkflowContext } from '../index.js';
+import type { MapStepError, Settled, StepError, WorkflowContext } from '../index.js';
 import { fresh, topoWaves, uniqueKeys, type Health } from './data.js';
 import { DEFAULT_CONCURRENCY, positiveInt, throwOn } from './pattern-kit.js';
 
@@ -149,6 +150,127 @@ export async function untilDry<T extends K, K = T>(
       failedRounds,
       ended: streak >= patience ? 'dry' : 'round-limit',
     };
+  });
+}
+
+/**
+ * Options of {@link untilApproved}. `D` is the draft type, inferred from `draft`; `V` is the verdict
+ * type, inferred from what `review` returns.
+ */
+export interface UntilApprovedOptions<D, V> {
+  /** The scope for every step the rounds record. */
+  readonly id: string;
+  /** The draft to review first: text, a document object, a task graph or any other value. */
+  readonly draft: D;
+  /** The most reviews, a positive integer. A revision follows every rejection except the last. */
+  readonly rounds: number;
+  /**
+   * Review `draft` in round `n` (from 0), under the scope `<id>/round/<n>`. Return what a call with
+   * `onError: 'return'` gives, or `{ ok: true, value: verdict }` for a verdict your code puts
+   * together. The reply schema may be built from `draft`.
+   */
+  readonly review: (draft: D, n: number) => Promise<Settled<V>>;
+  /**
+   * Whether `verdict` accepts `draft`. It runs again on every replay, so decide from the arguments
+   * alone.
+   */
+  readonly approved: (verdict: V, draft: D) => boolean;
+  /**
+   * Revise a rejected `draft`, under the same scope as its review, so give the two different step
+   * IDs. The next draft may be a reply, or `draft` with a patch your code applies.
+   */
+  readonly revise: (draft: D, verdict: V, n: number) => Promise<Settled<D>>;
+}
+
+/** The review or revision that ended an {@link untilApproved} loop by failing. */
+export interface UntilApprovedFailure {
+  /** The callback that returned the failure. */
+  readonly stage: 'review' | 'revise';
+  /** The round it failed in, from 0. */
+  readonly round: number;
+  /** The settled failure the callback returned. */
+  readonly error: StepError;
+}
+
+/** Result of {@link untilApproved}. */
+export interface UntilApprovedResult<D, V> {
+  /** Whether a review approved `draft`. */
+  readonly approved: boolean;
+  /** The approved draft, or the latest one: the last reviewed draft unless its review failed. */
+  readonly draft: D;
+  /** How many rounds ran. */
+  readonly rounds: number;
+  /**
+   * The verdict of every review that answered, in round order. The last one is about `draft` unless
+   * the review of `draft` failed.
+   */
+  readonly verdicts: V[];
+  /** The failure that ended the loop, or null. */
+  readonly failure: UntilApprovedFailure | null;
+  /** `'degraded'` when a failure ended the loop, else `'complete'`, approved or not. */
+  readonly status: Health;
+}
+
+/**
+ * Review a draft and revise it after each rejection, until a review approves it or the rounds run
+ * out. Round `n` runs under `ctx.scope(id)` and then `ctx.scope(ctx.id('round', n))`, so its effects
+ * record as `<id>/round/<n>/<leaf>`. The last round is never followed by a revision nobody reviews,
+ * so running out returns the last reviewed draft and its verdict as data.
+ *
+ * The callbacks make the calls, so the draft and the verdict have any type, and a revision may ask
+ * an agent, run a map or apply a patch in code. A callback returns a settled result: a failure ends
+ * the loop and is returned in `failure`. It was journaled by the call that made it, so a resume
+ * replays it without a retry. To go on after a failed review, count the failure in your verdict and
+ * return `ok: true`. A callback that throws rejects the run, and a resume tries that call again.
+ *
+ * `std.patterns.critiqueRevise` is this loop for a text draft, with prompts, a critique schema and a
+ * team.
+ *
+ * @typeParam D - The draft type.
+ * @typeParam V - The verdict type.
+ * @param ctx - The workflow context.
+ * @param options - The scope, the first draft, the round limit and the three callbacks.
+ * @returns Whether a draft was approved, that draft or the latest one, every verdict and the failure
+ * that ended the loop, if one did.
+ * @throws TypeError - Before any effect, when `rounds` is not a positive integer.
+ */
+export async function untilApproved<D, V>(
+  ctx: WorkflowContext,
+  options: UntilApprovedOptions<D, V>,
+): Promise<UntilApprovedResult<D, V>> {
+  const rounds = positiveInt('rounds', options.rounds);
+  const { review, approved, revise } = options;
+  return ctx.scope(options.id, async () => {
+    const verdicts: V[] = [];
+    let draft = options.draft;
+    /** Run round `n`; returns the loop's result when the round ends it. */
+    const run = async (n: number): Promise<UntilApprovedResult<D, V> | null> => {
+      const end = (
+        accepted: boolean,
+        failure: UntilApprovedFailure | null = null,
+      ): UntilApprovedResult<D, V> => ({
+        approved: accepted,
+        draft,
+        rounds: n + 1,
+        verdicts,
+        failure,
+        status: failure === null ? 'complete' : 'degraded',
+      });
+      const reviewed = await review(draft, n);
+      if (!reviewed.ok) return end(false, { stage: 'review', round: n, error: reviewed.error });
+      const verdict = reviewed.value;
+      verdicts.push(verdict);
+      if (approved(verdict, draft)) return end(true);
+      if (n + 1 === rounds) return end(false);
+      const revised = await revise(draft, verdict, n);
+      if (!revised.ok) return end(false, { stage: 'revise', round: n, error: revised.error });
+      draft = revised.value;
+      return null;
+    };
+    for (let n = 0; ; n++) {
+      const result = await ctx.scope(ctx.id('round', n), () => run(n));
+      if (result !== null) return result;
+    }
   });
 }
 

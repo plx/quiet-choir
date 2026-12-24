@@ -48,6 +48,7 @@ import {
 } from '../index.js';
 import { Health } from './data.js';
 import { check, json } from './exec.js';
+import { untilApproved } from './flow.js';
 import type { Lens } from './lenses.js';
 import {
   Count,
@@ -296,46 +297,46 @@ export async function critiqueRevise(
     return { issues, failed };
   };
 
-  return ctx.scope(options.id, async () => {
-    let draft =
-      options.draft ?? (await team.author.value('draft', { ...calls, prompt: draftFor(brief) }));
-    let failedCritics = 0;
-    let revisions = 0;
-    let last: RoundCritique = { issues: [], failed: 0 };
-    let ran = 0;
-    while (ran < rounds) {
-      const round = ran;
-      const current = draft;
-      last = await ctx.scope(ctx.id('round', round), async () => {
-        const found = await critique(current);
-        if (found.issues.length > 0 && round + 1 < rounds) {
-          draft = await team.author.value('revise', {
-            ...calls,
-            prompt: reviseFor(current, found.issues, brief),
-          });
-          revisions += 1;
-        }
-        return found;
-      });
-      ran += 1;
-      failedCritics += last.failed;
-      if (last.failed > 0)
+  const first =
+    options.draft ??
+    (await ctx.scope(options.id, () =>
+      team.author.value('draft', { ...calls, prompt: draftFor(brief) }),
+    ));
+  let revisions = 0;
+  // A failed critic is part of the verdict and a failed author call throws, so no callback returns
+  // a failure and every round has a verdict.
+  const loop = await untilApproved(ctx, {
+    id: options.id,
+    draft: first,
+    rounds,
+    async review(draft, round) {
+      const found = await critique(draft);
+      if (found.failed > 0)
         ctx.log(
-          `${options.id}: ${String(last.failed)} critic call(s) failed in round ${String(round)}`,
+          `${options.id}: ${String(found.failed)} critic call(s) failed in round ${String(round)}`,
         );
-      if (last.issues.length === 0 && last.failed === 0) break;
-    }
-    return {
-      draft,
-      approved: last.issues.length === 0 && last.failed === 0,
-      rounds: ran,
-      revisions,
-      issues: last.issues,
-      failedCritics,
-      failures: failedCritics,
-      status: statusOf(failedCritics),
-    };
+      return { ok: true, value: found };
+    },
+    approved: ({ issues, failed }) => issues.length === 0 && failed === 0,
+    async revise(draft, { issues }) {
+      // Only critics failed: critique the same draft again.
+      if (issues.length === 0) return { ok: true, value: draft };
+      revisions += 1;
+      const prompt = reviseFor(draft, issues, brief);
+      return { ok: true, value: await team.author.value('revise', { ...calls, prompt }) };
+    },
   });
+  const failedCritics = loop.verdicts.reduce((sum, { failed }) => sum + failed, 0);
+  return {
+    draft: loop.draft,
+    approved: loop.approved,
+    rounds: loop.rounds,
+    revisions,
+    issues: loop.verdicts.at(-1)?.issues ?? [],
+    failedCritics,
+    failures: failedCritics,
+    status: statusOf(failedCritics),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
