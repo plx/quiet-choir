@@ -1,13 +1,9 @@
 // ctx.budget (#17, ADR 0025): a saved reading of the run's and the current ID scope's spend. It
 // replays unchanged, separates concurrent scopes, and never shows an unreported cost as zero.
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
 import {
   defineWorkflow,
   readRun,
-  runWorkflow,
   z,
   type AgentUsage,
   type BudgetObservation,
@@ -17,14 +13,7 @@ import {
   type WorkflowContext,
 } from '../src/index.js';
 import { FixtureHarness } from '../src/harnesses/fixture.js';
-
-let stateDir: string;
-beforeEach(async () => {
-  stateDir = await mkdtemp(join(tmpdir(), 'choir-ctx-budget-'));
-});
-afterEach(async () => {
-  await rm(stateDir, { recursive: true, force: true });
-});
+import { it } from './setup/state-dir.js';
 
 const workflow = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
   defineWorkflow({
@@ -34,7 +23,7 @@ const workflow = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
     output: z.unknown(),
     run: async (ctx) => (await run(ctx)) ?? null,
   });
-const options = (overrides: Partial<RunOptions> = {}): RunOptions => ({
+const options = (stateDir: string, overrides: Partial<RunOptions> = {}): RunOptions => ({
   runId: 'spend',
   stateDir,
   input: null,
@@ -73,8 +62,11 @@ const harness: Harness = {
 };
 
 describe('ctx.budget', () => {
-  it('reports no spend as zero, and unreported cost as unknown instead of zero', async () => {
-    const result = await runWorkflow(
+  it('reports no spend as zero, and unreported cost as unknown instead of zero', async ({
+    stateDir,
+    runs,
+  }) => {
+    const result = await runs.run(
       workflow(async (ctx) => {
         const none = await ctx.budget('none');
         await ctx.codex.value('codex', { prompt: 'x' });
@@ -82,7 +74,7 @@ describe('ctx.budget', () => {
         await ctx.claude.value('claude', { prompt: 'x' });
         return { none, unknown, partial: await ctx.budget('partial') };
       }),
-      options({ harness, maxRunCostUsd: 5, maxRunAgentAttempts: 9 }),
+      options(stateDir, { harness, maxRunCostUsd: 5, maxRunAgentAttempts: 9 }),
     );
     const caps = { maxRunCostUsd: 5, maxRunAgentAttempts: 9 };
     const codex = spent({
@@ -100,7 +92,10 @@ describe('ctx.budget', () => {
     });
   });
 
-  it('counts failed attempts and helper cost, as the run cost cap does', async () => {
+  it('counts failed attempts and helper cost, as the run cost cap does', async ({
+    stateDir,
+    runs,
+  }) => {
     let calls = 0;
     const flaky: Harness = {
       invoke: () => {
@@ -130,7 +125,7 @@ describe('ctx.budget', () => {
       return budget;
     });
     await expect(
-      runWorkflow(definition, options({ harness: flaky, maxRunCostUsd: 0.6 })),
+      runs.run(definition, options(stateDir, { harness: flaky, maxRunCostUsd: 0.6 })),
     ).rejects.toThrow('maxRunCostUsd limit 0.6 reached');
     const run = await readRun({ stateDir, runId: 'spend' });
     const saved = run.steps['budget']?.output as unknown as BudgetObservation;
@@ -140,7 +135,10 @@ describe('ctx.budget', () => {
     expect(run.budgetStop?.observed).toBe(saved.run.costUsd);
   });
 
-  it('replays the saved numbers after more spend and a raised cap; a new ID reads again', async () => {
+  it('replays the saved numbers after more spend and a raised cap; a new ID reads again', async ({
+    stateDir,
+    runs,
+  }) => {
     let failing = true;
     const definition = workflow(async (ctx) => {
       await ctx.claude.value('one', { prompt: 'x' });
@@ -149,12 +147,12 @@ describe('ctx.budget', () => {
       if (failing) throw new Error('stop here');
       return { before, after: await ctx.budget('after') };
     });
-    await expect(runWorkflow(definition, options({ harness, maxRunCostUsd: 1 }))).rejects.toThrow(
-      'stop here',
-    );
+    await expect(
+      runs.run(definition, options(stateDir, { harness, maxRunCostUsd: 1 })),
+    ).rejects.toThrow('stop here');
     failing = false;
-    const resumed = await runWorkflow(definition, {
-      ...options({ harness, maxRunCostUsd: 2 }),
+    const resumed = await runs.run(definition, {
+      ...options(stateDir, { harness, maxRunCostUsd: 2 }),
       resume: true,
     });
     expect(resumed.output).toMatchObject({
@@ -163,7 +161,7 @@ describe('ctx.budget', () => {
     });
   });
 
-  it('gives each scope its own spend while siblings run', async () => {
+  it('gives each scope its own spend while siblings run', async ({ stateDir, runs }) => {
     const child = defineWorkflow({
       name: 'child',
       version: '1',
@@ -214,7 +212,7 @@ describe('ctx.budget', () => {
         return { fast: items[1], view, other };
       },
     });
-    const result = await runWorkflow(definition, options({ harness: gated, agentLimit: 4 }));
+    const result = await runs.run(definition, options(stateDir, { harness: gated, agentLimit: 4 }));
     const one = spent({ agentAttempts: 1, costUsd: 0.25, inputTokens: 10, outputTokens: 2 });
     const two = spent({ agentAttempts: 2, costUsd: 0.5, inputTokens: 20, outputTokens: 4 });
     const running = { unknownCostAttempts: 1, unknownTokenAttempts: 1 };
@@ -250,7 +248,10 @@ describe('ctx.budget', () => {
   const costs = (budgets: unknown) =>
     (budgets as BudgetObservation[]).map(({ run, scope }) => [scope.costUsd, run.costUsd]);
 
-  it('counts inline children with long IDs in the scopes around them, also after a resume', async () => {
+  it('counts inline children with long IDs in the scopes around them, also after a resume', async ({
+    stateDir,
+    runs,
+  }) => {
     let failing = true;
     const definition = defineWorkflow({
       name: 'long',
@@ -271,9 +272,9 @@ describe('ctx.budget', () => {
           return readings;
         }),
     });
-    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    await expect(runs.run(definition, options(stateDir, { harness }))).rejects.toThrow('stop here');
     failing = false;
-    const resumed = await runWorkflow(definition, { ...options({ harness }), resume: true });
+    const resumed = await runs.run(definition, { ...options(stateDir, { harness }), resume: true });
     expect(Object.keys(resumed.children ?? {}).every((id) => id.startsWith('child:'))).toBe(true);
     // The loop stops at its own allocation: the third reading is the first at or over 0.7 dollars.
     const [readings] = resumed.output as unknown[];
@@ -284,7 +285,10 @@ describe('ctx.budget', () => {
     ]);
   });
 
-  it('counts long children of a settled item and a settled frame that a resume skips', async () => {
+  it('counts long children of a settled item and a settled frame that a resume skips', async ({
+    stateDir,
+    runs,
+  }) => {
     const entered: string[] = [];
     // Its own ID stays short in the root and long in the map; its child's ID is long in both.
     const outer = defineWorkflow({
@@ -327,10 +331,10 @@ describe('ctx.budget', () => {
           return { items, frame, views };
         }),
     });
-    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    await expect(runs.run(definition, options(stateDir, { harness }))).rejects.toThrow('stop here');
     expect(entered).toEqual(['item', 'frame']);
     failing = false;
-    const resumed = await runWorkflow(definition, { ...options({ harness }), resume: true });
+    const resumed = await runs.run(definition, { ...options(stateDir, { harness }), resume: true });
     expect(entered).toEqual(['item', 'frame']);
     const output = resumed.output as {
       items: { value: unknown }[];
@@ -354,7 +358,10 @@ describe('ctx.budget', () => {
     ]);
   });
 
-  it('keeps the numbers of the source run in a fork, whose own spend starts at zero', async () => {
+  it('keeps the numbers of the source run in a fork, whose own spend starts at zero', async ({
+    stateDir,
+    runs,
+  }) => {
     let failing = true;
     const definition = workflow(async (ctx) => {
       await ctx.claude.value('one', { prompt: 'x' });
@@ -362,11 +369,11 @@ describe('ctx.budget', () => {
       if (failing) throw new Error('stop here');
       return { reused, live: await ctx.budget('live') };
     });
-    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    await expect(runs.run(definition, options(stateDir, { harness }))).rejects.toThrow('stop here');
     failing = false;
-    const forked = await runWorkflow(
+    const forked = await runs.run(
       definition,
-      options({ harness, runId: 'fork', forkFrom: { runId: 'spend' } }),
+      options(stateDir, { harness, runId: 'fork', forkFrom: { runId: 'spend' } }),
     );
     expect(forked.output).toMatchObject({
       reused: { run: { agentAttempts: 1, costUsd: 0.25 } },
@@ -374,7 +381,10 @@ describe('ctx.budget', () => {
     });
   });
 
-  it('ends a loop on its own allocation, and a rehearsal at the round limit', async () => {
+  it('ends a loop on its own allocation, and a rehearsal at the round limit', async ({
+    stateDir,
+    runs,
+  }) => {
     // The guide's loop-local budget: the loop stops, and the workflow goes on.
     const definition = workflow(async (ctx) => {
       const rounds = await ctx.scope('polish', async () => {
@@ -388,9 +398,9 @@ describe('ctx.budget', () => {
       await ctx.claude.value('publish', { prompt: 'x' });
       return rounds;
     });
-    const priced = await runWorkflow(
+    const priced = await runs.run(
       definition,
-      options({
+      options(stateDir, {
         harness: new FixtureHarness({
           version: 1,
           calls: [{ step: '**', text: 'done', usage: { costUsd: 0.25 } }],
@@ -399,9 +409,9 @@ describe('ctx.budget', () => {
     );
     expect(priced.output).toBe(3);
     expect(priced.steps['publish']?.status).toBe('completed');
-    const unpriced = await runWorkflow(
+    const unpriced = await runs.run(
       definition,
-      options({
+      options(stateDir, {
         runId: 'unpriced',
         harness: new FixtureHarness({ version: 1, calls: [{ step: '**', text: 'done' }] }),
       }),
