@@ -508,7 +508,7 @@ describe('report renderers', () => {
 
   it('renders a gate result with its decision and each dimension', () => {
     const report: GateReport = {
-      decision: 'conditional-go',
+      decision: 'no-go',
       assessments: [
         {
           key: 'tests',
@@ -529,7 +529,7 @@ describe('report renderers', () => {
     };
     expect(text.gate(report)).toBe(
       [
-        'Decision: **conditional-go**',
+        'Decision: **no-go**',
         '',
         '- **tests** (pass): The suite covers the flag.',
         '  - test/cli.test.ts:40 checks the flag.',
