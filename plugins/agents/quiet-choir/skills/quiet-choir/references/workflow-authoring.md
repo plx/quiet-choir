@@ -355,8 +355,9 @@ would end the work early or lose it.
 - The patterns of `quiet-choir/std` always set `['rate-limit', 'overloaded']`. `guardFile` treats
   these kinds in the same way, but a resume runs its whole
   [body](commands-files.md#guarding-a-mutation) again.
-- The resume can warn `Healed step ... now succeeded` and list steps that other map items or
-  branches started after the failure. Nothing is wrong unless one of them was a fallback for it.
+- The resume can warn `Healed step ... now succeeded` and list steps that another branch, such as
+  one of a `Promise.all`, started after the failure. Steps of sibling items of the same map are left
+  out. Nothing is wrong unless one of the listed steps was a fallback for the failure.
   `--strict-replay` turns this warning into a stop, so leave that flag out here.
 
 ## Data constraints

@@ -1589,6 +1589,7 @@ export async function runWorkflow<
       id,
       seq: step.seq ?? 0,
       launchStamp: step.launchStamp,
+      mapItems: step.mapItems,
     }));
     const healed = new Set<string>();
     let strictHealedDivergence: ReplayDivergenceError | undefined;
@@ -2144,6 +2145,7 @@ export async function runWorkflow<
       const priorFailureStamp = prior?.failureStamp;
       const priorFailures = prior?.failureHistory?.map((entry) => ({ ...entry }));
       const priorLaunchStamp = prior?.launchStamp;
+      const priorMapItems = prior?.mapItems;
       if (outcome.kind === 'reuse-fork' && forkedFrom) {
         const { candidate } = outcome;
         const copied: StepRecord = {
@@ -2707,6 +2709,9 @@ export async function runWorkflow<
                   failureStamp: priorFailureStamp,
                   failures: priorFailures,
                   launchStamp: priorLaunchStamp,
+                  mapItems: priorMapItems,
+                  // A map prefix is the map's journal ID with a slash.
+                  settledItems: mapItems.filter(({ map }) => visitedMaps.has(map.slice(0, -1))),
                 },
                 priorSequence,
               );

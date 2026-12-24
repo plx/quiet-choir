@@ -2,6 +2,12 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Leave sibling map items out of the healed-step warning (#922; amends ADR 0006 and 0007). When a
+  resume repaired a failed step in a map item, it listed the later steps of the other items as
+  possible dependents, and `--strict-replay` stopped there. The items of one map are independent, so
+  these steps are no longer listed. For a default map this needs both steps to come from the same
+  execution of the run. Steps of other `Promise.all` branches are still listed, because the record
+  cannot tell them apart from a fallback.
 - Run the body of `guardFile` again on a resume after a used-up usage window or an overloaded
   provider (#921; amends ADR 0007 and 0021). The failure was saved as the body's final outcome, so
   every resume failed in the same way. The guard still restores the file and fails the run, but a

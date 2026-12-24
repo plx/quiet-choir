@@ -583,6 +583,70 @@ describe('healedDependents', () => {
   });
 });
 
+describe('healedDependents in map items (#922)', () => {
+  const at = (item: string, invocation: string): StepMapItem => ({ item, invocation });
+  // H failed at stamp 5 in item 0 of the invocation 'first' of the map `m`; every other step was
+  // launched after that failure.
+  const healed: HealedStep = {
+    id: 'm/0/h',
+    seq: 1,
+    failureStamp: 5,
+    mapItems: [at('m/0/', 'first')],
+  };
+  const settledItems: MapItemScope[] = [
+    { map: 'm/', item: 'm/0/', items: new Set(['m/0/', 'm/1/']), invocation: 'now' },
+  ];
+  const later = (id: string, ...mapItems: StepMapItem[]): PriorLaunch => ({
+    id,
+    seq: 2,
+    launchStamp: 6,
+    ...(mapItems.length ? { mapItems } : {}),
+  });
+  const cases: { name: string; healed?: HealedStep; prior: PriorLaunch; flagged: boolean }[] = [
+    { name: 'a sibling item', prior: later('m/1/s', at('m/1/', 'first')), flagged: false },
+    {
+      name: 'a sibling item without stamps',
+      prior: { id: 'm/1/s', seq: 2, mapItems: [at('m/1/', 'first')] },
+      flagged: false,
+    },
+    { name: 'the same item', prior: later('m/0/s', at('m/0/', 'first')), flagged: true },
+    { name: 'a step outside the map', prior: later('s'), flagged: true },
+    {
+      name: 'an item of another invocation, such as a later loop round',
+      prior: later('m/1/s', at('m/1/', 'second')),
+      flagged: true,
+    },
+    {
+      name: 'an item of a settled map that another execution launched',
+      healed: { ...healed, settledItems },
+      prior: later('m/1/s', at('m/1/', 'second')),
+      flagged: false,
+    },
+    {
+      name: 'the same item of a settled map that another execution launched',
+      healed: { ...healed, settledItems },
+      prior: later('m/0/s', at('m/0/', 'second')),
+      flagged: true,
+    },
+    {
+      name: 'an item of a map that a sibling item started',
+      prior: later('m/1/inner/0/s', at('m/1/', 'first'), at('m/1/inner/0/', 'inner')),
+      flagged: false,
+    },
+    {
+      name: 'an item of a map that the same item started',
+      prior: later('m/0/inner/0/s', at('m/0/', 'first'), at('m/0/inner/0/', 'inner')),
+      flagged: true,
+    },
+  ];
+
+  it.each(cases)('$name', (testCase) => {
+    expect(healedDependents(testCase.healed ?? healed, [testCase.prior])).toEqual(
+      testCase.flagged ? [testCase.prior.id] : [],
+    );
+  });
+});
+
 describe('healedDependents with a failure history', () => {
   // The ticket's scenario (#300): H launched at 0 and failed at 2 in run 1; run 2 started its
   // counter one past the highest persisted stamp, at 3, relaunched H at 3 (failed again at 5) and a

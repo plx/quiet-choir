@@ -24,6 +24,7 @@ that Codex prints). Amended by #906 on 2026-12-24 (a used-up Codex plan window i
 Amended by #799 on 2026-12-24 (`throwOn` names the kinds that `onError: 'return'` does not save).
 Amended by #921 on 2026-12-24 (`guardFile` runs its body again after such a kind; see
 [ADR 0021](0021-durable-commands-and-files.md#amendment-a-guard-body-that-fails-for-now-921-2026-12-24)).
+Amended by #922 on 2026-12-24 (the healed-step check leaves out sibling items of the same map).
 
 ## Context
 
@@ -536,6 +537,7 @@ alone keeps its meaning, that every failure comes back as data.
 - **The healed-step warning.** Work that had started can record steps after the failure. When the
   resumed call succeeds, those steps are reported as possible dependents, as after any thrown
   failure, and strict replay stops there. The warning now says that it matters only for a fallback.
+  (Since #922, steps of sibling items of the same map are not reported.)
 - **`guardFile` has no `throwOn`.** It must restore the file before it fails, and the completed
   restore replays, so its body must not run again under the same IDs. (Since #921 a resume starts a
   new guard with new IDs after `rate-limit` or `overloaded`; see
@@ -549,3 +551,28 @@ The shipped packages and every pattern of `quiet-choir/std` list both kinds
 
 `classifyAttemptFailure` encodes the rule for an attempt, and `namesErrorKind` in `step-error.ts`
 decides for `retry.on` and for every `throwOn` whether a list names a kind.
+
+## Amendment: sibling items of a healed step (#922, 2026-12-24)
+
+Since #799 a resume after a `rate-limit` or `overloaded` failure is the ordinary way to go on. When
+the failed call was in a map item, the items beside it had often started more steps after the
+failure. The resume listed those steps as possible dependents of the healed step, and strict replay
+stopped. But the items of one map are independent by declaration
+([ADR 0009](0009-scoped-step-ids.md)), and default fork reuse already relies on that
+([ADR 0006](0006-code-change-recovery.md#amendment-causal-prefix-reuse-145)).
+
+`healedDependents` now leaves out a step in another item of a map around the healed step. It uses
+what each step recorded at its latest launch (`mapItems`, #302) and counts two steps as siblings in
+two cases:
+
+- **One invocation.** Both recorded the same invocation with different items. The digest of an
+  invocation is per execution, so this holds only for steps that one execution launched. It tells
+  the rounds of a loop over one map ID apart: a later round may well depend on the failure.
+- **One settled map.** Both recorded different items of a map with `onError: 'return'`. Such a map
+  runs once per run, so its items are the same ones in every execution. This matters when a resume
+  came too early and failed again.
+
+For a default map whose steps come from different executions, the check cannot tell a sibling item
+from a later round, so it still reports the step. Branches of a `Promise.all` leave no trace in the
+record at all, so their steps are reported as before. Neither the record nor the other replay rules
+change.
