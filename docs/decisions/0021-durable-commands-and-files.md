@@ -6,8 +6,9 @@ not JSON is kind `process`), by #792 (`passEnv` passes host variables by name), 
 [ADR 0007](0007-durable-failure-outcomes.md#amendment-why-a-file-effect-failed-755)), by #756 (a
 path that does not resolve is the effect's failure; see
 [ADR 0007](0007-durable-failure-outcomes.md#amendment-a-file-path-that-does-not-resolve-756)), by
-#764 (a cut stream keeps its ends as separate values) and by #798 (a file written into the workspace
-gets the umask's permissions).
+#764 (a cut stream keeps its ends as separate values), by #798 (a file written into the workspace
+gets the umask's permissions) and by #921 on 2026-12-24 (a guard body that fails for now runs again
+on a resume).
 
 ## Context
 
@@ -40,7 +41,7 @@ contain hashes, never supplied content. Conditional replacement is optimistic; c
 publication is exclusive. Expose run cwd to callbacks. A Git-backed `guardFile` composes durable
 commands and a settled one-item map, so restore can resume after a terminal body without rerunning
 it. Blob bytes stay within the restoring process. The body outcome is intentionally terminal for the
-guard ID.
+guard ID, except after a failure that says "not now" (#921).
 
 ## Consequences
 
@@ -157,3 +158,27 @@ umask gives. Outside that directory both stay 0600 and 0700. Choices:
 
 The cost: a workflow that writes something sensitive into the checkout no longer gets a private file
 without asking. Write it outside the directory, or run with umask 077.
+
+## Amendment: a guard body that fails for now (#921, 2026-12-24)
+
+A `rate-limit` or `overloaded` failure in the body was saved as its final outcome, so every resume
+failed in the same way. `throwOn` on the body's map could not repair this. The map would reject
+before the restore, and a completed restore replays, so nothing would restore the file after a
+second run of the body.
+
+A guard now runs in rounds. Each round is a baseline, a body and a restore with their own IDs. The
+first round keeps the IDs it had; later ones are under `round-2/`, `round-3/` and so on. After a
+body that failed with one of the two kinds, the file is restored and the run fails with the body's
+error as the cause. The resume replays the ended rounds and starts the next one.
+
+- **What tells a resume from the first failure.** The body's outcome is saved for its round, as
+  before. If the body threw in this execution, the guard fails. If the saved outcome replayed, an
+  earlier execution already ended there, so the guard goes on. No new record is needed, and a guard
+  that an older build left in this state runs its body again too.
+- **The whole body runs again.** With the old IDs its completed steps would replay, although the
+  restore has undone what they did to the file, and a later step would then work on the wrong text.
+  The cost is that completed agent calls in the body are paid again.
+- **A fresh baseline.** The file may change while the run waits, and the restore releases the ref
+  that keeps the old blob. The next round therefore saves the file as it is then.
+- **The two kinds are fixed**, as in every pattern of `quiet-choir/std`
+  ([ADR 0068](0068-standard-library-scope.md)). Other failures stay final for the guard ID.

@@ -22,6 +22,8 @@ a wrapped error; see
 (a settled merge says why it was refused). Amended by #900 (the Codex adapter reads the HTTP status
 that Codex prints). Amended by #906 on 2026-12-24 (a used-up Codex plan window is `rate-limit`).
 Amended by #799 on 2026-12-24 (`throwOn` names the kinds that `onError: 'return'` does not save).
+Amended by #921 on 2026-12-24 (`guardFile` runs its body again after such a kind; see
+[ADR 0021](0021-durable-commands-and-files.md#amendment-a-guard-body-that-fails-for-now-921-2026-12-24)).
 
 ## Context
 
@@ -535,7 +537,9 @@ alone keeps its meaning, that every failure comes back as data.
   resumed call succeeds, those steps are reported as possible dependents, as after any thrown
   failure, and strict replay stops there. The warning now says that it matters only for a fallback.
 - **`guardFile` has no `throwOn`.** It must restore the file before it fails, and the completed
-  restore replays. Its body must therefore not run again, so its outcome stays final.
+  restore replays, so its body must not run again under the same IDs. (Since #921 a resume starts a
+  new guard with new IDs after `rate-limit` or `overloaded`; see
+  [ADR 0021](0021-durable-commands-and-files.md#amendment-a-guard-body-that-fails-for-now-921-2026-12-24).)
 - **Not a policy rule.** `--policy` cannot set it: a rule matches steps, not maps or children, so
   the settled map around a call would still save the failure.
 

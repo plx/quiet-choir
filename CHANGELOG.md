@@ -2,6 +2,13 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Run the body of `guardFile` again on a resume after a used-up usage window or an overloaded
+  provider (#921; amends ADR 0007 and 0021). The failure was saved as the body's final outcome, so
+  every resume failed in the same way. The guard still restores the file and fails the run, but a
+  resume now saves the file as it is then, runs the whole body again and restores the file after it.
+  The new steps are under `<id>/round-2/`. Steps that the body had completed run again too, because
+  the restore undid what they did to the file. This also repairs a run that failed this way before.
+  Any other failure of the body stays final.
 - Resume an interrupted `cancelSiblings` map with `onError: 'return'` when a cancelled item had
   completed a step (#919; amends ADR 0008). The resume saved the item as cancelled without its
   completed steps, so every resume failed with `Replay skipped recorded steps`. The saved outcome

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { execIdentityKey, type InternalExecIdentity } from '../runtime/exec-identity.js';
 import type { Command, ExecOptions } from '../runtime/exec-model.js';
-import type { WorkflowContext } from '../runtime/model.js';
+import type { MapStepError } from '../runtime/fan-out.js';
+import type { ErrorKind, Settled, WorkflowContext } from '../runtime/model.js';
 import { GUARD_PROGRAM_VERSION, guardProgram } from './guard-program.js';
 
 /** The real argv runs the program; the identity names it by version and arguments only. */
@@ -32,9 +33,57 @@ export interface GuardFileOptions {
   readonly version?: string;
 }
 
+/** The kinds that say "not now", as every pattern of `quiet-choir/std` lists them in `throwOn`. */
+const notNow: readonly ErrorKind[] = ['rate-limit', 'overloaded'];
+
+/** Save the file, run the body once and restore the file, under the current scope. */
+async function guardOnce<T>(
+  ctx: WorkflowContext,
+  path: string,
+  maxBytes: string,
+  identity: string,
+  body: () => Promise<T>,
+): Promise<{ file: string; outcome: Settled<T, MapStepError>; changed: boolean }> {
+  const baseline = await ctx.exec.json(
+    'baseline',
+    ...guardStep(
+      z.object({
+        path: z.string(),
+        blob: z.string().min(1),
+        mode: z.number().int().nonnegative(),
+        // No pattern here: dry-run must synthesize it; the restore program validates the ref.
+        ref: z.string().min(1),
+      }),
+      ['baseline', path, maxBytes],
+    ),
+  );
+  // A terminal body prevents a later resume from mutating again after restore has already replayed.
+  const [outcome] = await ctx.map(
+    'body',
+    [{ path: baseline.path, blob: baseline.blob, identity }],
+    { concurrency: 1, onError: 'return' },
+    () => body(),
+  );
+  if (!outcome) throw new Error('Guard body outcome is missing.');
+  const { changed } = await ctx.exec.json(
+    'restore',
+    ...guardStep(z.object({ changed: z.boolean() }), [
+      'restore',
+      baseline.path,
+      maxBytes,
+      baseline.blob,
+      String(baseline.mode),
+      baseline.ref,
+    ]),
+  );
+  return { file: baseline.path, outcome, changed };
+}
+
 /**
  * Preserve an uncommitted UTF-8 Git blob and restore in code after one journaled body outcome.
- * The body must return JSON. Its success or ordinary failure is terminal for this guard ID.
+ * The body must return JSON. Its success or ordinary failure is terminal for this guard ID. After a
+ * `rate-limit` or `overloaded` failure the file is restored and the run fails, and a resume runs the
+ * whole body again, under new step IDs (`round-2/…`), because the file is back at its baseline.
  * No concurrent-writer protection or automatic restore before an interrupted body reruns.
  */
 export function guardFile<T>(
@@ -53,19 +102,6 @@ export function guardFile<T>(
       })
       .parse(options);
     if (typeof body !== 'function') throw new Error('guardFile requires a body callback.');
-    const baseline = await ctx.exec.json(
-      'baseline',
-      ...guardStep(
-        z.object({
-          path: z.string(),
-          blob: z.string().min(1),
-          mode: z.number().int().nonnegative(),
-          // No pattern here: dry-run must synthesize it; the restore program validates the ref.
-          ref: z.string().min(1),
-        }),
-        ['baseline', path, String(settings.maxBytes)],
-      ),
-    );
     const identity = createHash('sha256')
       .update(
         JSON.stringify({
@@ -75,28 +111,32 @@ export function guardFile<T>(
         }),
       )
       .digest('hex');
-    // A terminal body prevents a later resume from mutating again after restore has already replayed.
-    const [outcome] = await ctx.map(
-      'body',
-      [{ path: baseline.path, blob: baseline.blob, identity }],
-      { concurrency: 1, onError: 'return' },
-      () => body(),
-    );
-    if (!outcome) throw new Error('Guard body outcome is missing.');
-    const restored = await ctx.exec.json(
-      'restore',
-      ...guardStep(z.object({ changed: z.boolean() }), [
-        'restore',
-        baseline.path,
-        String(settings.maxBytes),
-        baseline.blob,
-        String(baseline.mode),
-        baseline.ref,
-      ]),
-    );
-    if (!outcome.ok) throw new Error(`Guarded body failed: ${outcome.error.message}`);
-    if (restored.changed && settings.onChange === 'error')
-      throw new Error(`Guarded file changed and was restored: ${baseline.path}`);
-    return outcome.value;
+    for (let round = 1; ; round++) {
+      // What the body threw in this execution; it stays empty when a saved outcome replays.
+      const thrown: unknown[] = [];
+      const guard = () =>
+        guardOnce(ctx, path, String(settings.maxBytes), identity, async () => {
+          try {
+            return await body();
+          } catch (error) {
+            thrown.push(error);
+            throw error;
+          }
+        });
+      // A body that completed some steps cannot go on after the restore undid their changes to the
+      // file. Each round is therefore a new guard, and the earlier ones replay as they ended.
+      const { file, outcome, changed } = await (round === 1
+        ? guard()
+        : ctx.scope(`round-${String(round)}`, guard));
+      if (outcome.ok) {
+        if (changed && settings.onChange === 'error')
+          throw new Error(`Guarded file changed and was restored: ${file}`);
+        return outcome.value;
+      }
+      const message = `Guarded body failed: ${outcome.error.message}`;
+      if (!notNow.includes(outcome.error.kind)) throw new Error(message);
+      if (thrown.length > 0) throw new Error(message, { cause: thrown[0] });
+      // An earlier execution of the run ended with this failure, so this resume starts a round.
+    }
   });
 }
