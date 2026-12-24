@@ -1,27 +1,22 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
 import { groupState } from '../src/processes/identity.js';
-import { NodeProcessRunner, runWorkflow } from '../src/index.js';
+import { NodeProcessRunner } from '../src/index.js';
+import { it, type RunScope } from './setup/state-dir.js';
 import { fingerprint, lifecycle, pollLifecycle } from './step-exec-workflow.js';
 
-let directory: string;
 const groups: number[] = [];
-beforeEach(async () => {
-  directory = await realpath(await mkdtemp(join(tmpdir(), 'choir-step-exec-lifecycle-')));
-});
-afterEach(async () => {
+afterEach(() => {
   for (const pgid of groups.splice(0))
     try {
       process.kill(-pgid, 'SIGKILL');
     } catch {
       /* already gone */
     }
-  await rm(directory, { recursive: true, force: true });
 });
 
 interface ProcessRecord {
@@ -35,20 +30,34 @@ interface ProcessRecord {
  * Fork a runner of `mode`'s workflow, SIGKILL it while its command hangs, and check that the
  * command was recorded under `stepId`, refused as an orphan on resume and reaped by killOrphans.
  */
-async function orphanAfterSigkill(mode: 'step' | 'poll', stepId: string): Promise<void> {
-  const stateDir = join(directory, 'state');
-  const ready = join(directory, 'ready');
-  const resumed = join(directory, 'resumed');
-  const child = fork(
-    fileURLToPath(new URL('./step-exec-lifecycle-child.mjs', import.meta.url)),
-    [stateDir, directory, ready, resumed, mode],
-    { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'pipe', 'pipe', 'ipc'] },
+async function orphanAfterSigkill(
+  cwd: string,
+  runs: RunScope,
+  mode: 'step' | 'poll',
+  stepId: string,
+): Promise<void> {
+  const stateDir = join(cwd, 'state');
+  const ready = join(cwd, 'ready');
+  const resumed = join(cwd, 'resumed');
+  const child = runs.child(
+    fork(
+      fileURLToPath(new URL('./step-exec-lifecycle-child.mjs', import.meta.url)),
+      [stateDir, cwd, ready, resumed, mode],
+      {
+        execArgv: ['--import', 'tsx'],
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        signal: runs.signal,
+        killSignal: 'SIGKILL',
+      },
+    ),
   );
   let stderr = '';
   child.stderr?.on('data', (chunk) => {
     stderr += String(chunk);
   });
   const exited = once(child, 'exit');
+  // A timeout kills the child while this still waits for its records; `await exited` reports it.
+  exited.catch(() => undefined);
   const processes = join(stateDir, 'lifecycle', 'lock', 'processes');
   let recorded: ProcessRecord | undefined;
   try {
@@ -75,13 +84,13 @@ async function orphanAfterSigkill(mode: 'step' | 'poll', stepId: string): Promis
   const options = {
     runId: 'lifecycle',
     stateDir,
-    cwd: directory,
+    cwd,
     resume: true,
     fingerprint,
     processRunner: new NodeProcessRunner(),
   };
   const workflow = mode === 'poll' ? pollLifecycle : lifecycle;
-  const refused = await runWorkflow(workflow, options).catch((error: unknown) => error);
+  const refused = await runs.run(workflow, options).catch((error: unknown) => error);
   expect(refused).toMatchObject({
     code: 'run.orphans',
     details: { processes: [{ state: 'alive', process: { stepId, attempt: 1 } }] },
@@ -89,7 +98,7 @@ async function orphanAfterSigkill(mode: 'step' | 'poll', stepId: string): Promis
   expect(groupState(recorded)).toBe('alive');
 
   await writeFile(resumed, '');
-  const run = await runWorkflow(workflow, { ...options, killOrphans: true, killGraceMs: 100 });
+  const run = await runs.run(workflow, { ...options, killOrphans: true, killGraceMs: 100 });
   expect(run).toMatchObject({ status: 'completed', output: 'done' });
   expect(groupState(recorded)).toBe('dead');
   await expect(stat(join(stateDir, 'lifecycle', 'lock'))).rejects.toMatchObject({
@@ -102,12 +111,12 @@ async function orphanAfterSigkill(mode: 'step' | 'poll', stepId: string): Promis
 it.skipIf(process.platform === 'win32')(
   'records an inner command under the parent step and recovers it as an orphan after SIGKILL',
   { timeout: 15_000 },
-  () => orphanAfterSigkill('step', 'parent'),
+  ({ cwd, runs }) => orphanAfterSigkill(cwd, runs, 'step', 'parent'),
 );
 
 // measured: 0.5 s alone, like the case above (one tsx child startup, two in-process resumes).
 it.skipIf(process.platform === 'win32')(
   'records a command poll command under its wait and recovers it as an orphan after SIGKILL',
   { timeout: 15_000 },
-  () => orphanAfterSigkill('poll', 'ci'),
+  ({ cwd, runs }) => orphanAfterSigkill(cwd, runs, 'poll', 'ci'),
 );
