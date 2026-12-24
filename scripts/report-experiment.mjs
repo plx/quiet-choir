@@ -47,15 +47,21 @@ export function firstLine(error) {
 
 /**
  * One line per call and the verdict, from `{ program, outcome, error, rejected, seconds, costUsd,
- * tokens }`. A call that was not accepted also says why, so that nobody pays again to learn it.
+ * tokens }`. A call that was not accepted also says why, so that nobody pays again to learn it. Fewer
+ * calls than `planned` are never a pass, however good they were: the run stopped early.
  */
-export function resultBlock(results, versions) {
+export function resultBlock(results, versions, planned) {
   const accepted = results.filter(({ outcome }) => outcome === 'accepted').length;
-  const passed = results.length > 0 && accepted >= Math.ceil(results.length * neededShare);
+  const verdict =
+    results.length < planned
+      ? `INCOMPLETE, ${results.length} of ${planned} calls were started`
+      : accepted >= Math.ceil(planned * neededShare)
+        ? 'PASS'
+        : 'FAIL';
   const spent = results.reduce((sum, { costUsd }) => sum + (costUsd ?? 0), 0);
   return [
     '--- report experiment, paste from here ---',
-    `accepted ${accepted} of ${results.length}: ${passed ? 'PASS' : 'FAIL'}`,
+    `accepted ${accepted} of ${planned}: ${verdict}`,
     ...Object.entries(versions).map(([program, version]) => `${program} ${version ?? 'unknown'}`),
     ...results.flatMap(({ program, outcome, error, rejected, seconds, costUsd, tokens }, index) => [
       `${index + 1}. ${program}: ${outcome}, ${rejected} refused, ${seconds} s, ${costUsd === null ? 'cost unknown' : `$${costUsd.toFixed(3)}`}, ${tokens ?? 'unknown'} tokens`,
@@ -77,8 +83,9 @@ async function main() {
     (name) =>
       args.includes(`--${name}`) || !(args.includes('--claude') || args.includes('--codex')),
   );
+  const planned = callsPerProgram * programs.length;
   console.log(
-    `This asks real models for ${callsPerProgram * programs.length} short answers, with your own login. It costs money.\n\n${costStatement(programs)}\n`,
+    `This asks real models for ${planned} short answers, with your own login. It costs money.\n\n${costStatement(programs)}\n`,
   );
   if (args.includes('--dry-run')) {
     console.log('Dry run: nothing was called.');
@@ -163,7 +170,7 @@ async function main() {
     cwd: directory,
     harness: new CliHarness(),
     // No session beyond the ones that were announced, whatever happens.
-    maxRunAgentAttempts: callsPerProgram * programs.length,
+    maxRunAgentAttempts: planned,
     signal: stop.signal,
   }).catch((error) => {
     console.error(`The run stopped early: ${error.message}`);
@@ -187,9 +194,9 @@ async function main() {
   const versions = Object.fromEntries(
     programs.map((program) => [program, run.harnesses?.[program]?.version]),
   );
-  console.log(`\n${resultBlock(results, versions)}`);
+  console.log(`\n${resultBlock(results, versions, planned)}`);
   // The answers of a call that went wrong were paid for, so they stay.
-  if (results.length > 0 && results.every(({ outcome }) => outcome === 'accepted'))
+  if (results.length === planned && results.every(({ outcome }) => outcome === 'accepted'))
     await rm(directory, { recursive: true, force: true });
   else
     console.log(

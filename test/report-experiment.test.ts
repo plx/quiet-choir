@@ -12,7 +12,11 @@ const script = join(root, 'scripts/report-experiment.mjs');
 const { costStatement, firstLine, resultBlock } = (await import(pathToFileURL(script).href)) as {
   costStatement: (programs: string[]) => string;
   firstLine: (error: string | undefined) => string;
-  resultBlock: (results: object[], versions: Record<string, string | undefined>) => string;
+  resultBlock: (
+    results: object[],
+    versions: Record<string, string | undefined>,
+    planned: number,
+  ) => string;
 };
 const start = (args: string[], signal: AbortSignal) =>
   new Promise<{ code: unknown; stdout: string; stderr: string }>((done) => {
@@ -59,10 +63,11 @@ describe('scripts/report-experiment.mjs', () => {
       tokens: 1200,
     });
     const nine = Array.from({ length: 9 }, () => call('accepted'));
-    const block = resultBlock([...nine, call('no-report', 'codex')], {
-      claude: '2.1.300',
-      codex: undefined,
-    });
+    const block = resultBlock(
+      [...nine, call('no-report', 'codex')],
+      { claude: '2.1.300', codex: undefined },
+      10,
+    );
     expect(block).toContain('accepted 9 of 10: PASS');
     // Only the call that was not accepted says why, in one line.
     expect(block).toContain(
@@ -73,7 +78,11 @@ describe('scripts/report-experiment.mjs', () => {
     expect(firstLine(undefined)).toBe('no reason given');
     expect(block).toContain('codex unknown');
     expect(block).toContain('Claude Code reported $0.18 in all');
-    expect(resultBlock(nine.slice(0, 4).concat(call('declined')), {})).toContain('4 of 5: FAIL');
-    expect(resultBlock([], {})).toContain('FAIL');
+    expect(resultBlock(nine.slice(0, 4).concat(call('declined')), {}, 5)).toContain('4 of 5: FAIL');
+    // A run that stopped early is no pass, however good its calls were.
+    expect(resultBlock(nine, {}, 10)).toContain(
+      'accepted 9 of 10: INCOMPLETE, 9 of 10 calls were started',
+    );
+    expect(resultBlock([], {}, 5)).toContain('accepted 0 of 5: INCOMPLETE');
   });
 });
