@@ -747,6 +747,17 @@ empty, so only `run.json` is checked in. The temporary paths are scrubbed to `/f
 file was formatted with Prettier; nothing else was edited. Its read-view digest was computed on the
 same unmodified base from this file.
 
+`launch-without-skip-checkpoint.json` was generated at base `e4ce510`, before the launch policy
+gained `skipConfig` (#773) in revision 36. Its run ID is `launch-without-skip` and it carries
+`schemaRevision: 34`: the base called that revision 32, and the number was edited when its change
+was merged after two others. It ran a workflow `schema-revision` that has the hook `make deps`,
+makes the completed `ctx.now` effect `prepare`, and fails with `throw new Error('fixture tail')`.
+Its launch policy has `worktrees.keep: 'all'`, `worktrees.files: 'off'` and the hook `npm ci`, and
+the flags were passed as a configuration layer too, so `configuration` has three entries. The
+journal was empty, so only `run.json` is checked in. The temporary paths are scrubbed to
+`/fixture/...`, and the file was formatted with Prettier; nothing else was edited. Its read-view
+digest was computed on unmodified main `2b99a79` from this file.
+
 `network-roles-checkpoint.json` was generated the same way at origin/main `5645dc3`, before the
 access classes `read+network` and `write+network` (#779) entered `capabilities` in revision 30. Its
 run ID is `revision-twenty-eight`, and it carries `schemaRevision: 28`. It ran the definition of the

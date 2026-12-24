@@ -121,16 +121,17 @@ subscription rate-limit windows, a `rateLimits` map by harness (see
 [usage budgets](usage-budgets.md#subscription-rate-limit-windows)), and, only when the latest
 execution was refused by a run cap, its `budgetStop`, and, only when something sets how
 [new checkouts](worktrees.md#which-value-counts) are prepared, a `configuration` list with one entry
-per source (`effective: true` marks the value that counts). A step's `worktree.copied` names the
-ignored files that were copied into its checkout. Text prints a completed command on one line and
-the last 20 completed agent calls, with `template <Name>` for a templated call, `tools N` and any
-`no-tool-use` warning (a listed agent step's line shows `template <Name>` too), then a
-`Rate windows` line per harness after the usage lines when windows were reported and a
-`Budget stop:` line for a saved `budgetStop`. A completed `ctx.decide` step is listed with a
-`decision` object (`op`, `provider` and `requestedModel` from the latest attempt, `servedModel`,
-`usage` as `{ attempts, inputTokens, outputTokens }` over every attempt, including any before a
-redefinition, null totals when any attempt reported no count, `reusedFrom` the source run id on a
-fork-reused step whose `usage` is zero, and `questions` as
+per source (`effective: true` marks the value that counts, and a project command has `approvedAt`
+once it is approved), and `skipConfig` when `--skip-config` leaves the project file out. A step's
+`worktree.copied` names the ignored files that were copied into its checkout. Text prints a
+completed command on one line and the last 20 completed agent calls, with `template <Name>` for a
+templated call, `tools N` and any `no-tool-use` warning (a listed agent step's line shows
+`template <Name>` too), then a `Rate windows` line per harness after the usage lines when windows
+were reported and a `Budget stop:` line for a saved `budgetStop`. A completed `ctx.decide` step is
+listed with a `decision` object (`op`, `provider` and `requestedModel` from the latest attempt,
+`servedModel`, `usage` as `{ attempts, inputTokens, outputTokens }` over every attempt, including
+any before a redefinition, null totals when any attempt reported no count, `reusedFrom` the source
+run id on a fork-reused step whose `usage` is zero, and `questions` as
 `{ name, kind, answer, level?, confidence? }` where `kind` is `noul`, `choice`, `score` or
 `unknown`, taken from the recorded answer's shape; `noul` has no `confidence`, `score` has the
 nearest legend `level`), and text prints a `completed ID  decision PROVIDER MODEL -> SERVED` line

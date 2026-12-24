@@ -131,6 +131,12 @@ export interface ExecuteWorkflowPlan extends ExecutionPlan {
    */
   readonly hooks?: { readonly 'worktree.created'?: string | null };
   /**
+   * Sticky `--skip-config`: the configuration layers that this run leaves out, where `project` is
+   * the repository's `quiet-choir.json`. Recorded in the launch policy; on resume, omitted means the
+   * run's recorded ones and an empty list reads every layer again.
+   */
+  readonly skipConfig?: readonly 'project'[];
+  /**
    * On resume, replace the kind and fixtures of `harness` with the run's recorded launch policy,
    * keeping its configuration. The CLI sets it when no `--harness` flag was given.
    */

@@ -192,7 +192,10 @@ their failure is a configuration failure; a handle's checkout where they did not
 again. What they change in tracked files, HEAD or submodules is put back, with HEAD detached first,
 because a reset moves the branch that is checked out. waft copies under the administration lock.
 `configuration-layers.ts` is the single place that knows which layer's setting counts,
-`CheckoutPreparation.runHook` is the only function that starts a hook, and no execution reads a
+`CheckoutPreparation.runHook` is the only function that starts a hook. It checks the approval of a
+project command every time, through a callback of the loader; the same check before
+`git worktree add` only saves work. The runtime never looks for a project file
+([ADR 0073](../../../docs/decisions/0073-project-file-and-approval.md)), and no execution reads a
 command from the record's `configuration`. Forks may reuse immutable changes, never another run’s
 handle ownership. Git merge computations leave checkouts alone; only an explicit checkout target
 without uncommitted changes to tracked files may update its tree. Cleanup touches only ledger-owned

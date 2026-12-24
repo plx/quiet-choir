@@ -157,8 +157,8 @@ also carries the [package section](#validate-output), and the human line reads
 A package that isolates its work runs your test command in a new checkout, which has no
 `node_modules` and no `.env`. Pass `--hook 'worktree.created=npm ci'` for the dependencies; the
 files that your repository's `.worktreeinclude` lists are copied by themselves. If a run already
-failed for that reason, resume it with the hook. See
-[new checkouts](worktrees.md#prepare-new-checkouts).
+failed for that reason, resume it with the hook. To give every run the same command, commit it in
+[`quiet-choir.json`](configuration.md). See [new checkouts](worktrees.md#prepare-new-checkouts).
 
 An author of a general package sets no hook, because it depends on the repository. A package whose
 checkouts only read, or that makes its own checkouts, says that it needs neither, as the three

@@ -231,6 +231,8 @@ export interface RunSummary {
    * saved: `effective` marks the value that counts. The key is absent when no layer sets anything.
    */
   readonly configuration?: readonly ConfigurationEntry[];
+  /** The configuration layers that `--skip-config` leaves out. The key is absent without any. */
+  readonly skipConfig?: readonly 'project'[];
   /** The last 5 `log`, `phase` and `wait.tolerated` (tolerated poll error) entries, as stored. */
   readonly recent: readonly RunEvent[];
   /** The latest accepted code changes, at most 5, as stored; a map entry names its settled map. */
@@ -644,6 +646,7 @@ export function summarizeRun(
     ...(Object.keys(rateLimits).length > 0 ? { rateLimits } : {}),
     ...(run.budgetStop ? { budgetStop: run.budgetStop } : {}),
     ...(run.configuration ? { configuration: run.configuration } : {}),
+    ...(run.launch?.policy?.skipConfig ? { skipConfig: run.launch.policy.skipConfig } : {}),
     recent,
     codeChanges: (run.codeChanges ?? []).slice(-5),
     warnings: [

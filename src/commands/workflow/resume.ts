@@ -5,6 +5,7 @@ import { WorkflowCommand } from '../../cli/workflow-command.js';
 import {
   eventsFlag,
   executeFlags,
+  worktreeFlags,
   worktreePlan,
   type WorktreeFlagValues,
 } from '../../cli/execute-flags.js';
@@ -83,6 +84,7 @@ export default class WorkflowResume extends WorkflowCommand {
       multiple: true,
       multipleNonGreedy: true,
     }),
+    'skip-config': worktreeFlags['skip-config'],
     'state-dir': Flags.directory({
       description:
         'Runs container; defaults to environment, legacy run discovery, then project XDG state',

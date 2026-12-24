@@ -593,8 +593,9 @@ export default defineWorkflow({
 ```
 
 The value is a shell command, `{ command, timeoutMs? }` with an argument list or `{ shell }`, or
-`null` for no command. Set a hook in a workflow of your own repository. A general package does not
-know how your repository installs its dependencies, so it should not set one.
+`null` for no command. A general package does not know how your repository installs its
+dependencies, so it should not set one. To give every run in your repository the same command,
+commit it in [`quiet-choir.json`](#the-repositorys-quiet-choirjson).
 
 - **What it does outside the checkout must be safe to repeat**, such as starting a container. If it
   does not finish, it runs again, in a new checkout.
@@ -640,11 +641,42 @@ script without the sandbox. The same is true of `worktrees.setup`. What helps:
   `if git merge-base --is-ancestor HEAD origin/main; then npm ci; fi`.
 - For a real limit, run quiet-choir in a container or as another user.
 
+### The repository's `quiet-choir.json`
+
+A repository can commit one file at the root of its checkout. The CLI reads it for every run, resume
+and tick; `runWorkflow` never does:
+
+```json
+{
+  "version": 1,
+  "hooks": { "worktree.created": "npm ci" }
+}
+```
+
+It can also hold `"worktrees": { "files": "off" }`, which switches the copying of ignored files off.
+Nothing else is allowed. The command is one line of 1 to 500 printable ASCII characters. A wrong
+file, or one that is missing although the run used it, is refused before anything runs
+(`usage.project_config`, exit 2). `--skip-config project` leaves the whole file out, for this run
+and its resumes; `--skip-config none` reads it again.
+
+**The command runs only after a person approved its exact text for this repository on this
+machine**, in a terminal: `configuration approve [PATH]`. Until then a run prints a notice at its
+start and fails with a configuration error at its first new checkout, before the step starts. After
+the approval, resume it. `tick` skips such a run as `configuration`, and it keeps waiting.
+`configuration approvals` lists the approvals, and `configuration revoke [PATH]` removes one.
+
+**Never approve a project command, or pass it with `--hook`, unless your user has seen it and told
+you to.** Show your user the command and the approve command from the message. In CI or a cloud
+session, where nobody has a terminal, the way is `--hook 'worktree.created=COMMAND'`, after your
+user agreed. The approval is for the text only: `npm ci` still runs the install scripts of whatever
+commit is in the checkout.
+
 ### Which value counts
 
-A flag replaces `RunOptions`, and `RunOptions` replaces the root workflow's own value, for each
-setting on its own. "Nothing" is a value too: `null` in code, `--hook worktree.created=` on the
-command line, and `off` for the files. A child workflow's settings are ignored.
+A flag replaces `RunOptions`, `RunOptions` replaces the root workflow's own value, and that replaces
+the value in the repository's `quiet-choir.json`, for each setting on its own. "Nothing" is a value
+too: `null` in code, `--hook worktree.created=` on the command line, and `off` for the files. A
+child workflow's settings are ignored.
 
 With a fixture harness (`--harness fixture:FILE`, with or without named ones), only `RunOptions` and
 the flags count, and files are off by default. So a test needs no waft and pays for no install, and
@@ -660,7 +692,7 @@ workflow fingerprint, so a changed one never repeats a finished step.
 
 ```
 Worktree files: off (workflow file)
-Hook worktree.created: pnpm install (--hook; replaces npm ci from workflow file)
+Hook worktree.created: pnpm install (--hook; replaces npm ci from /home/me/app/quiet-choir.json)
 ```
 
 A dry run copies nothing and runs no hook. It says what the real run would do, and fails if waft is
@@ -712,8 +744,8 @@ From the CLI, `--worktree-keep all|failed|none` and `--worktree-root DIR` on `wo
 resolves against the invocation's directory. Like `--wait-mode`, both are recorded in the run's
 launch policy and inherited, field by field, by a later `workflow resume`, `execute --resume`,
 `answer --resume` or `workflow tick` that does not repeat them; emitted resume commands include
-them. So are `--worktree-files` and `--hook`. Tick has no worktree flags of its own. `setup` and
-`captureExclude` have no flags: declare them in code.
+them. So are `--worktree-files`, `--hook` and `--skip-config`. Tick has no worktree flags of its
+own. `setup` and `captureExclude` have no flags: declare them in code.
 
 The default root is project-specific XDG state outside the checkout; an explicit root must also be
 outside it. The canonical root is pinned on first use, so a different root on a later execution does

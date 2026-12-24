@@ -30,6 +30,7 @@ export interface WorktreeFlagValues {
   readonly 'worktree-root': string | undefined;
   readonly 'worktree-files': string | undefined;
   readonly hook: string[] | undefined;
+  readonly 'skip-config': 'project' | 'none' | undefined;
 }
 
 /** The sticky worktree flags shared by execute (and so start) and resume. @internal */
@@ -54,6 +55,10 @@ export const worktreeFlags: Interfaces.FlagInput<WorktreeFlagValues> = {
     multiple: true,
     // Otherwise the workflow file after it would be read as a second value.
     multipleNonGreedy: true,
+  }),
+  'skip-config': Flags.option({ options: ['project', 'none'] as const })({
+    description:
+      "Leave out a configuration layer: project is the repository's quiet-choir.json, which is then not opened; none reads every layer again. This also drops the project's files: off, so ignored files are copied again; to go on without only its command, use --hook worktree.created=. Saved, and reused by a resume without it",
   }),
 };
 
@@ -92,8 +97,8 @@ function hookFlags(values: readonly string[]): { 'worktree.created'?: string | n
 
 /**
  * The plan fragment for the worktree flags: the root validated like `RunOptions.worktrees.root` and
- * resolved against `cwd`, and the commands as they were given. Throws a plain error for the caller
- * to report as `usage.flag`. @internal
+ * resolved against `cwd`, the commands as they were given, and the skipped layers as a list, which
+ * is empty for `none`. Throws a plain error for the caller to report as `usage.flag`. @internal
  */
 export function worktreePlan(
   flags: WorktreeFlagValues,
@@ -105,8 +110,10 @@ export function worktreePlan(
     readonly files?: string;
   };
   readonly hooks?: { readonly 'worktree.created'?: string | null };
+  readonly skipConfig?: readonly 'project'[];
 } {
   const { 'worktree-keep': keep, 'worktree-root': root, 'worktree-files': files, hook } = flags;
+  const skip = flags['skip-config'];
   if (root !== undefined) checkWorktreeRoot(root, '--worktree-root');
   if (files !== undefined) checkFilesFlag(files);
   return {
@@ -120,6 +127,7 @@ export function worktreePlan(
           },
         }),
     ...(hook === undefined ? {} : { hooks: hookFlags(hook) }),
+    ...(skip === undefined ? {} : { skipConfig: skip === 'project' ? ['project'] : [] }),
   };
 }
 

@@ -291,6 +291,11 @@ error: fix the cause and resume. If a package's test command fails in a checkout
 dependencies are missing, resume with a hook that installs them. See
 [new checkouts](worktrees.md#prepare-new-checkouts).
 
+A repository can commit the command in `quiet-choir.json`. It runs only after a person approved it
+with `configuration approve` in a terminal. Never approve it, or pass the same text with `--hook`,
+unless your user has seen it and told you to. `--skip-config project` leaves the file out. See
+[the repository's `quiet-choir.json`](worktrees.md#the-repositorys-quiet-choirjson).
+
 ## Code recovery flags
 
 `--fork-from OLD` creates a new run, defaulting to prefix reuse. `--reuse matching` opts into all

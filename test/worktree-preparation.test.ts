@@ -1016,11 +1016,31 @@ describe('the layers', () => {
     await expect(run.run()).rejects.toThrow('revoked');
     expect(run.invoked).toEqual(['one']);
     expect(await logged()).toEqual(['hook']);
+    // Before the first checkout, before its hook, and before the second checkout.
     const check = [{ shell: `echo hook >> '${log}'` }, join(repo, '.git')];
-    expect(checked).toEqual([check, check]);
+    expect(checked).toEqual([check, check, check]);
+    expect(await caches(run)).toHaveLength(1);
     expect(await text(run)).toEqual([
-      `Hook worktree.created: echo hook >> '${log}' (/r/quiet-choir.json, approved 2026-12-24)`,
+      `Hook worktree.created: echo hook >> '${log}' (/r/quiet-choir.json, not approved)`,
     ]);
+
+    // The check before the checkout only saves work: a revoke after it still stops the command.
+    await rm(join(directory, 'runs'), { recursive: true });
+    let calls = 0;
+    const late = start({
+      options: {
+        configuration: {
+          ...configuration,
+          checkApproval: () =>
+            ++calls === 1
+              ? Promise.resolve('2026-12-24T10:00:00.000Z')
+              : Promise.reject(new ConfigurationError('revoked')),
+        },
+      },
+      body,
+    });
+    await expect(late.run()).rejects.toThrow('revoked');
+    expect([calls, late.invoked, await logged()]).toEqual([2, [], ['hook']]);
   });
   const steps2 = async (ctx: WorkflowContext) => {
     await read(ctx, 'one');

@@ -110,3 +110,14 @@ flags, only a flag is recorded, never the definition's value.
 - The text is readable in the record. The documentation says that it must not hold a secret.
 - The effective values go into the run's top-level `configuration` with their sources, not into the
   policy. The policy says what a resume repeats; the list says what the latest execution used.
+
+## Amendment: skipped configuration layers (#773, 2026-12-24)
+
+`--skip-config project` joins the policy as `skipConfig: ['project']`, on `execute`, `start` and
+`resume`. It leaves out the repository's `quiet-choir.json`
+([ADR 0073](0073-project-file-and-approval.md)). It is inherited on every resume path and repeated
+by `launchPolicyFlags`. `--skip-config none` takes it back, and then nothing is recorded. The list
+has room for a later layer. Only a flag can leave a layer out, never a file.
+
+The file itself is not in the policy. Like a fixture, it is read again on a resume: a changed value
+is a warning, and a missing file that the last execution used is an error (`usage.project_config`).

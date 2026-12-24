@@ -14,7 +14,8 @@ import type { RunRecord } from './store.js';
  * `watch.record_not_created` means a `--wait-created` watch never saw the run's record appear
  * within its bound. `worktree.locked` means `workflow unlock --worktree-admin` refused to clear a
  * repository's worktree administration lock whose holder is alive, unverifiable or on a foreign
- * host; it names no run.
+ * host; it names no run. `usage.project_config` means the repository's `quiet-choir.json` was
+ * refused, or a resume misses the one that the run last used; nothing ran and nothing was saved.
  */
 export type CliErrorCode =
   | 'answer.invalid'
@@ -27,6 +28,7 @@ export type CliErrorCode =
   | 'usage.input_file'
   | 'usage.input_schema'
   | 'usage.resume_requires_run_id'
+  | 'usage.project_config'
   | 'run.exists'
   | 'run.not_found'
   | 'run.locked'
@@ -59,6 +61,7 @@ const cliErrorCodes: Readonly<Record<CliErrorCode, true>> = {
   'usage.input_file': true,
   'usage.input_schema': true,
   'usage.resume_requires_run_id': true,
+  'usage.project_config': true,
   'run.exists': true,
   'run.not_found': true,
   'run.locked': true,

@@ -21,6 +21,7 @@ export const workflowExitCodes = {
   'usage.input_file': 2,
   'usage.input_schema': 2,
   'usage.resume_requires_run_id': 2,
+  'usage.project_config': 2,
   'run.exists': 3,
   'run.not_found': 3,
   'run.locked': 3,

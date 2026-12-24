@@ -3,7 +3,10 @@
 // own hook, or a waft that is not installed, could stop them after paid steps. Only the root
 // workflow's settings count, so each of the three needs them.
 import { expect, it, vi } from 'vitest';
-import { effectiveConfiguration } from '../src/workflow/runtime/configuration-layers.js';
+import {
+  effectiveConfiguration,
+  unapprovedCommand,
+} from '../src/workflow/runtime/configuration-layers.js';
 import type { WorkflowHooks, WorktreePolicy } from '../src/index.js';
 
 // See test/package-toolchain.test.ts for the mapping and the computed specifier.
@@ -31,7 +34,11 @@ const definitions = [
 it.each(definitions)(
   '%s asks for nothing in new checkouts, but a flag counts',
   (_name, definition) => {
-    const project = { source: 'project' as const, hooks: { 'worktree.created': 'npm ci' } };
+    const project = {
+      source: 'project' as const,
+      path: '/r/quiet-choir.json',
+      hooks: { 'worktree.created': 'npm ci' },
+    };
     const own = { source: 'workflow' as const, ...definition };
     const flag = { source: 'flag' as const, hooks: { 'worktree.created': 'npm ci' } };
     const used = (...layers: Parameters<typeof effectiveConfiguration>[0]) =>
@@ -42,6 +49,10 @@ it.each(definitions)(
       ['worktrees.files', 'workflow', 'off'],
       ['hooks.worktree.created', 'workflow', null],
     ]);
+    // So a run of the package never waits for an approval of the repository's command.
+    const needed = (...layers: Parameters<typeof effectiveConfiguration>[0]) =>
+      unapprovedCommand(effectiveConfiguration(layers, { fixture: false }))?.text;
+    expect([needed(project), needed(project, own)]).toEqual(['npm ci', undefined]);
     expect(used(project, own, flag)).toContainEqual([
       'hooks.worktree.created',
       'flag',

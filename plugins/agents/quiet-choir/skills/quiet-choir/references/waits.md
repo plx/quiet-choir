@@ -213,15 +213,18 @@ kind change still needs `--allow-harness-change`.
 
 The JSON lists `resumed` entries (outcome completed, suspended, interrupted, failed, cancelled or
 incompatible), `skipped` entries (reason not due, no longer due, locked, orphans, crash-loop,
-deadline, incompatible, unreadable or cancelled, the last for a run a forced `workflow cancel` left
-behind its killed owner's lock) and an `observed` count of already-terminal runs, with each run in
-at most one entry. With --run, exits are 0 completed (now or earlier), 75
-pending/interrupted/locked/orphans/deadline, 1 failed/cancelled/crash-loop/incompatible/unreadable.
-Without it, run failures are data and the batch exits 0 unless the command fails. --max-runs bounds
-executed resumes across one invocation. Without --run, each scan visits runs in ascending run-ID
-order (by character code, so uppercase sorts before lowercase), so --max-runs resumes the first due
-runs in that order. --watch uses inbox events, next due time, and a one-second fallback scan;
---timeout (default 540s) says when tick stops starting work, not when the command ends.
+deadline, incompatible, configuration, unreadable or cancelled, the last for a run a forced
+`workflow cancel` left behind its killed owner's lock; `configuration` is a run that keeps waiting
+because its [`quiet-choir.json`](worktrees.md#the-repositorys-quiet-choirjson) is broken or gone, or
+its command is not approved) and an `observed` count of already-terminal runs, with each run in at
+most one entry. With --run, exits are 0 completed (now or earlier), 75
+pending/interrupted/locked/orphans/configuration/deadline, 1
+failed/cancelled/crash-loop/incompatible/unreadable. Without it, run failures are data and the batch
+exits 0 unless the command fails. --max-runs bounds executed resumes across one invocation. Without
+--run, each scan visits runs in ascending run-ID order (by character code, so uppercase sorts before
+lowercase), so --max-runs resumes the first due runs in that order. --watch uses inbox events, next
+due time, and a one-second fallback scan; --timeout (default 540s) says when tick stops starting
+work, not when the command ends.
 
 When --timeout fires during a resume, tick starts nothing new. Agent calls and `ctx.exec` commands
 that run finish within their own time limits and are saved, so a session longer than --timeout is

@@ -23,6 +23,7 @@ import { inspectRunOwnership, readRun, type RunRecord } from '../runtime/store.j
 import type { DurabilityDiagnostic, TypecheckDiagnostic } from '../typecheck/model.js';
 import { workflowFailure, type StartLaunchEvidence, type WorkflowFailure } from './failure.js';
 import { failureNextCommands, relaunchNextCommands, type NextCommand } from './next-commands.js';
+import { projectNotices } from './configuration-notices.js';
 import { decideStart, type StartChildDocument } from './start-readiness.js';
 
 /**
@@ -87,6 +88,11 @@ export interface StartWorkflowResult extends ExecutionResult {
   readonly log: string;
   /** Absolute path of the runner's stdout, which receives its final JSON document. */
   readonly result: string;
+  /**
+   * What the run said at its start about the command of the repository's project file, such as that
+   * nobody approved it. The run itself wrote it to `log`. Normally empty.
+   */
+  readonly notices: readonly string[];
   /** Launcher-correct follow-ups: a summary inspect and a watch. */
   readonly next: readonly NextCommand[];
 }
@@ -615,6 +621,8 @@ export class StartWorkflowExecutor implements Executor<
       if (decision.type === 'started') {
         untrack?.();
         runner.unref();
+        // Saved together with the execution that made the start succeed.
+        const saved = await readRun({ stateDir, runId }).catch(() => undefined);
         return {
           kind: 'workflow.start.result',
           ok: true,
@@ -625,6 +633,9 @@ export class StartWorkflowExecutor implements Executor<
           status: observed.status ?? 'running',
           log: files.log,
           result: files.result,
+          notices: projectNotices(saved?.configuration ?? [], this.#options.commandLauncher).map(
+            ({ message }) => message,
+          ),
           next: [
             {
               why: 'Read the run’s compact status; exit 0 means the record was read, not that it completed.',
