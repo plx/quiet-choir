@@ -45,12 +45,14 @@ export function capturePathspecs(
     .join('');
 }
 
-/** One entry of `git diff-tree -r -z --no-renames` raw output. @internal */
+/** One entry of `git diff-tree` or `git diff-index` raw output with `-z --no-renames`. @internal */
 export interface RawTreeChange {
   /** Mode in the first tree, `000000` when added. */
   readonly oldMode: string;
   /** Mode in the second tree, `120000` for a symlink, `000000` when deleted. */
   readonly newMode: string;
+  /** Object ID in the first tree. */
+  readonly oldOid: string;
   /** Object ID in the second tree. */
   readonly oid: string;
   /** Single-letter Git status such as A, M, T or D. */
@@ -60,8 +62,8 @@ export interface RawTreeChange {
 }
 
 /**
- * Parse `git diff-tree -r -z --no-renames` raw output (`:old new oldOid newOid S\0path\0`).
- * Malformed fields are skipped. @internal
+ * Parse raw output of `git diff-tree` or `git diff-index` with `-z --no-renames`
+ * (`:old new oldOid newOid S\0path\0`). Malformed fields are skipped. @internal
  */
 export function rawTreeChanges(output: string): RawTreeChange[] {
   const fields = output.split('\0');
@@ -69,11 +71,11 @@ export function rawTreeChanges(output: string): RawTreeChange[] {
   for (let index = 0; index + 1 < fields.length; index++) {
     const meta = fields[index] ?? '';
     if (!meta.startsWith(':')) continue;
-    const [oldMode, newMode, , oid, status] = meta.slice(1).split(' ');
+    const [oldMode, newMode, oldOid, oid, status] = meta.slice(1).split(' ');
     const path = fields[index + 1] ?? '';
     index++;
-    if (!oldMode || !newMode || !oid || !status || !path) continue;
-    changes.push({ oldMode, newMode, oid, status: status.slice(0, 1), path });
+    if (!oldMode || !newMode || !oldOid || !oid || !status || !path) continue;
+    changes.push({ oldMode, newMode, oldOid, oid, status: status.slice(0, 1), path });
   }
   return changes;
 }

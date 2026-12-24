@@ -1,7 +1,8 @@
 import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js';
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
-import { randomUUID } from 'node:crypto';
-import { mkdir, readlink, realpath } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -119,6 +120,17 @@ function worktreeRegistration(output: string, path: string): string[] | undefine
     .split('\0\0')
     .map((entry) => entry.split('\0'))
     .find(([first]) => first === `worktree ${path}`);
+}
+
+/** Whether `file` is a regular file with exactly the bytes of the Git blob `oid`, unconverted. */
+async function holdsBlob(file: string, oid: string): Promise<boolean> {
+  // It may be gone: `captureExclude` keeps a file staged that the agent deleted.
+  const info = await lstat(file).catch(() => undefined);
+  if (!info?.isFile()) return false;
+  const hash = createHash(oid.length === 40 ? 'sha1' : 'sha256');
+  hash.update(`blob ${String(info.size)}\0`);
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest('hex') === oid;
 }
 
 /** One handle cannot be prepared again until its prior outcome has committed. @internal */
@@ -487,13 +499,20 @@ export class RunWorktrees {
     await this.save();
   }
 
-  /** Stage everything a capture may take, reading setup's paths from the saved ledger entry. */
+  /**
+   * Stage everything a capture may take, reading setup's paths from the saved ledger entry. Staging
+   * a file again can store it in another form, such as one committed with CRLF that .gitattributes
+   * now declares as text. A file with exactly the bytes that `start` stores keeps that blob, so a
+   * capture never reports a file that only Git changes.
+   */
   private async stage(
     ledger: WorktreeLedger,
     path: string,
+    start: string,
     invocation: HarnessInvocation,
   ): Promise<void> {
-    await this.driver().run(
+    const git = this.driver();
+    await git.run(
       path,
       ['add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
       invocation,
@@ -504,6 +523,21 @@ export class RunWorktrees {
         ),
       },
     );
+    const modified = await git.run(
+      path,
+      ['diff-index', '--cached', '-z', '--no-renames', '--diff-filter=M', start, '--'],
+      invocation,
+    );
+    let kept = '';
+    for (const { newMode, oldOid, oid, path: file } of rawTreeChanges(modified.stdout))
+      if (
+        oid !== oldOid &&
+        newMode.startsWith('100') &&
+        (await holdsBlob(join(path, file), oldOid))
+      )
+        kept += `${newMode} ${oldOid}\t${file}\0`;
+    if (kept)
+      await git.run(path, ['update-index', '-z', '--index-info'], invocation, { input: kept });
   }
 
   /** Warn about each captured symlink whose target lies outside the repository, lexically. */
@@ -786,12 +820,11 @@ export class RunWorktrees {
         stepId: id,
       });
       await this.recordSetupPaths(path, cache, invocation);
-      // The tree a read-only call must leave as it is. It can differ from the base's before the call:
-      // setup may modify tracked files, and staging a file again can store it in another form, such
-      // as one committed with CRLF that .gitattributes now declares as text.
+      // The tree a read-only call must leave as it is. It can differ from the base's before the call,
+      // since setup may modify tracked files.
       let expected: string | undefined;
       if (!('id' in parsed) && parsed.access === 'read') {
-        await this.stage(ledger, path, invocation);
+        await this.stage(ledger, path, start, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
       let retired = false;
@@ -820,7 +853,7 @@ export class RunWorktrees {
           // and registered under the same owner, but does not inherit the already-aborted scope.
           const capture = { ...invocation, signal: new AbortController().signal };
           const git = this.driver();
-          await this.stage(ledger, path, capture);
+          await this.stage(ledger, path, start, capture);
           if (expected !== undefined) {
             // Against the index, not HEAD, so a commit that the agent made counts as well.
             const changed = await git.run(

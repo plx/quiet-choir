@@ -512,6 +512,13 @@ directory (judged lexically, without following other links), adds a worktree war
 step, the link and its target. Run results and `workflow inspect` show it. The link is still
 captured; create it from `setup` or list it in `captureExclude` to keep it out.
 
+A file that only Git would change is left out too. Git stores a file in another form when it is
+staged again if it was committed with CRLF before `.gitattributes` declared it as `text`, or raw
+before a clean filter such as LFS applied to it. While such a file has the bytes that the starting
+commit stores, the snapshot keeps that version, even if the agent ran `git add`. An edit of the file
+is captured in Git's form, which can change every line. To convert all such files, run
+`git add --renormalize .` in the repository itself and commit; an isolated call leaves that out.
+
 ### Node dependencies
 
 Git's `node_modules/` ignore rule matches directories only, so a `node_modules` symlink is untracked

@@ -27,6 +27,12 @@
   (#885). A call with only a prompt failed typecheck, and so did `cwd`, `timeoutMs` and the other
   per-call options, on `ctx.agent(name).bind(...)` and on a roster entry of that harness. Such an
   agent now takes every `BoundCallOptions` key. Only types change.
+- Do not report a file that only Git changes as an isolated call's edit (#890; amends ADR 0022). A
+  file committed with CRLF before `.gitattributes` declared it as `text`, or raw before a clean
+  filter applied to it, was captured as `modified` by every writing call, and
+  `std.patterns.isolatedEdits` with `owns` rejected every item. If the file still has the bytes of
+  the starting commit, the snapshot now keeps that version, and an `access: 'read'` call never
+  fails because of it. A real edit of such a file is captured as before.
 - Finish the removal of a worktree checkout that `git worktree remove` left half done (#889; amends
   ADR 0022). If Git was stopped after it had deleted the checkout's `.git` file, it refused the
   directory for good: each cleanup only warned, `workflow rm` stopped, and the next effect on a

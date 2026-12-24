@@ -203,3 +203,26 @@ the next effect on a handle.
 - A cancelled cleanup and a registration that someone locked are left as they are, with a warning.
 - A handle's checkout in this state is deleted and created again before its next effect. Only
   directories that the ledger already names are treated this way.
+
+## Amendment: files that only Git changes (#890)
+
+`git add` stores a file in another form when its attributes changed after it was committed, for
+example a CRLF file that `.gitattributes` now declares as text. Every writing call then captured
+that file as `modified`, and `std.patterns.isolatedEdits` with `owns` rejected every item. Whether
+Git looked at the file at all depended on file times, so a large checkout could behave differently,
+and a read-only call could still be blamed when the agent only touched the file.
+
+- After staging, the runtime compares the index with the commit that the checkout started from. A
+  modified file whose bytes are exactly that commit's blob gets this blob back in the index. The
+  snapshot then holds the bytes that are in the checkout, so no edit can be lost, and a later merge
+  does not carry the conversion.
+- The comparison is with the stored bytes, not with a second staged tree. Two staged trees are also
+  equal when the agent converted the line endings, which is a real edit.
+- A file that the checkout itself converted (`eol=crlf` with mixed line endings, `ident`) can differ
+  from its blob. It is captured as before.
+- `git add --renormalize` in an isolated call has no effect on the snapshot, because it changes no
+  file. The guide says to run it in the repository.
+- Read-only calls use the same staging, before and after the call.
+
+A warning that names the files was the alternative. It would leave `owns` unusable in such a
+repository until someone converts the files.
