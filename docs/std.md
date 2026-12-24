@@ -506,7 +506,9 @@ Git would read it as an option, so text from data cannot change the command. `gi
 - `repositoryPrefix(ctx, id, options?)` records `git rev-parse --show-prefix` and returns where the
   run's directory (or `options.cwd`) lies in its repository, for a run started in a subdirectory:
   `prefix` (`pkg/app/`, or empty at the root), `root` (`../../`, or `.`), `toRoot(path)` and
-  `toCwd(path)`. See [paths in a subdirectory run](worktrees.md#runs-started-in-a-subdirectory).
+  `toCwd(path)`. Without `options.cwd`, `root` is a `cwd` for another call; with it, `root` starts
+  from that directory, while a call's `cwd` starts from `ctx.cwd`. See
+  [paths in a subdirectory run](worktrees.md#runs-started-in-a-subdirectory).
 - `status(ctx, id, options?)` records
   `git --no-optional-locks status --porcelain=v1 --untracked-files=all` and returns the status lines
   (`XY path`, or `XY orig -> path` for a staged rename), without ignored files; empty when the tree

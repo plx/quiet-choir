@@ -223,7 +223,11 @@ export async function head(
 export interface RepositoryPrefix {
   /** The directory from the repository root, with a trailing slash (`pkg/app/`); empty at the root. */
   readonly prefix: string;
-  /** The repository root from the directory, ready to pass as `cwd`: `../../`, or `.` at the root. */
+  /**
+   * The repository root from the directory: `../../`, or `.` at the root. Pass it as the `cwd` of
+   * another call only when the directory is the run's own: with `options.cwd` it starts from that
+   * directory, but a call's `cwd` starts from `ctx.cwd`.
+   */
   readonly root: string;
   /**
    * The repository-relative form of a path that is relative to the directory: under `pkg/app`,
