@@ -7,6 +7,8 @@ import {
 import type { HarnessDeclaration, WorkflowHarnesses } from './harness-model.js';
 import type { WorkflowDeclaration } from './child-model.js';
 import {
+  budgetObservationSchema,
+  observeBudget,
   RunBudget,
   RunBudgetExceededError,
   runBudgetFlag,
@@ -804,6 +806,8 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 const transcriptSettleMs = 2000;
 /** Step version that identifies ctx.now; see the `now` implementation before changing it. */
 const NOW_STEP_VERSION = 'now/1';
+/** Step version that identifies ctx.budget, under the same rule as {@link NOW_STEP_VERSION}. */
+const BUDGET_STEP_VERSION = 'budget/1';
 
 /**
  * Bound a transcript close/discard so a writer stalled behind a never-settling write cannot hold
@@ -4129,6 +4133,18 @@ export async function runWorkflow<
           schema: z.number().int().nonnegative(),
           run: () => clockNow(clock),
         }),
+      budget: (id) => {
+        // Captured at invocation, like the prefix of the step's own ID.
+        const scope = names.path;
+        return context.step(id, {
+          // Identified by BUDGET_STEP_VERSION, not callback text; test/builtin-identity.test.ts pins it.
+          version: BUDGET_STEP_VERSION,
+          identity: 'version',
+          input: null,
+          schema: budgetObservationSchema,
+          run: () => observeBudget(record, runBudget, scope),
+        });
+      },
       decide: ((leaf: string, settings: unknown) =>
         decideCall(leaf, settings)) as WorkflowContext['decide'],
       // Cast: WaitSources<N> types previous.note for the author from noteSchema; the runtime passes

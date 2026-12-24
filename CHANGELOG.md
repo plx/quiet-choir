@@ -170,6 +170,13 @@
   no longer end the run as `blocked`. An answer from GitHub that is no refusal, such as a 403 or a
   502, fails the run, and a resume tries again. A PR merged at another head fails the run for good,
   so start a new one if you still need it.
+- Add `ctx.budget(id)`, so a workflow can read what it has spent (#17; amends ADR 0025). The step
+  saves the attempts, cost and tokens of the run and of the current ID scope, with the run's caps,
+  and a replay returns the same numbers. Read again under a new ID. `costUsd` adds up reported costs
+  only and is null when there is none; `unknownCostAttempts` counts the attempts it leaves out, such
+  as every Codex call. There is no price list. A rehearsal reports no usage, so a loop that stops on
+  spend also needs a round limit. An object that you type as `WorkflowContext` yourself, such as a
+  test double, needs the new method.
 - Add `std.flow.untilApproved`, a review and revise loop for a draft of any type (#766; amends ADR
   0068). Your `review` and `revise` callbacks make the calls, so the verdict has your own type, its
   schema can depend on the draft, and a revision can apply a patch in code. The callbacks return

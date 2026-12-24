@@ -24,7 +24,7 @@ map, markdown templates replace the prompt literals and durable steps replace th
 | `pipeline(items, ...stages)`                                                  | A named `ctx.map` whose mapper awaits each stage in turn, as in the [per-item pipeline](patterns.md#per-item-pipeline): a failed stage resumes alone and sibling items keep their completed stages                                                                                                                                                                 |
 | `phase(title)`, `log(message)`                                                | `ctx.phase(title)` (or `ctx.phase(title, body)` for concurrent work) and `ctx.log(message, data?)`; neither affects replay identity                                                                                                                                                                                                                                |
 | `args`                                                                        | The workflow's `input` Zod schema, passed with `--input JSON` and validated before any effect                                                                                                                                                                                                                                                                      |
-| `budget`                                                                      | A loop bounded in code (a `maxRounds` input), plus the run caps `--max-run-cost-usd` and `--max-run-agent-attempts`; see [a bounded loop under run caps](#a-bounded-loop-under-run-caps)                                                                                                                                                                           |
+| `budget`                                                                      | A loop bounded in code (a `maxRounds` input) that may read its spend with `ctx.budget(id)`, plus the run caps `--max-run-cost-usd` and `--max-run-agent-attempts`; see [a bounded loop under run caps](#a-bounded-loop-under-run-caps)                                                                                                                             |
 | `model`, `effort`                                                             | On the roster entry (`{ harness: 'claude', model, effort }`), so roles carry their tier; a raw call may still set them per call                                                                                                                                                                                                                                    |
 | `isolation: 'worktree'`                                                       | `worktree: true` on the call: a fresh checkout per attempt, captured and integrated with `ctx.merge` ([worktrees](worktrees.md))                                                                                                                                                                                                                                   |
 | `agentType`                                                                   | A roster entry with the role's tools, limits and standing prompt; see [an exec role](#an-exec-role-and-its-grant)                                                                                                                                                                                                                                                  |
@@ -57,9 +57,11 @@ map, markdown templates replace the prompt literals and durable steps replace th
 - **Edit and relaunch is a fork.** Native resume reuses the longest unchanged prefix of agent calls.
   quiet-choir refuses a changed completed step on resume; fork with `--reuse matching` to keep every
   matching completed effect, or `--reuse prefix` (the default) for causal reuse.
-- **There is no token budget.** Native `budget` is a hard ceiling that makes further `agent()` calls
-  throw. quiet-choir caps reported cost and agent attempts per run; cost is not a hard ceiling, and
-  live usage totals must not drive replay-sensitive branches ([run caps](usage-budgets.md)).
+- **There is no token ceiling.** Native `budget` is a hard ceiling that makes further `agent()`
+  calls throw. quiet-choir caps reported cost and agent attempts per run, and cost is not a hard
+  ceiling. For `budget.spent()`, read `ctx.budget(id)`, whose saved numbers replay unchanged; Codex
+  cost is unknown there, not zero
+  ([spend in a workflow](usage-budgets.md#read-spend-in-a-workflow)).
 - **IDs are the contract.** Every effect needs a stable ID that is unique in the run; inside a loop
   derive it with `ctx.id(...)` from replayed data, such as a round number or a head SHA.
 
@@ -115,7 +117,9 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute "$QC_WORKFLOW" --run-id fix-1 \
 ## A bounded loop under run caps
 
 Bound the loop in code, as native scripts bound theirs by `budget.remaining()`, and cap spend from
-the command line. This is [loop until dry](patterns.md#loop-until-dry) with a round limit:
+the command line. To also stop on spend, read
+[`ctx.budget`](usage-budgets.md#read-spend-in-a-workflow) after each round and keep the round limit.
+This is [loop until dry](patterns.md#loop-until-dry) with a round limit:
 
 <!-- skills-check: example porting-budget-loop -->
 

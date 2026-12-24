@@ -30,7 +30,12 @@ export type {
   AgentAttemptOutcome,
   ProviderUsageTotals,
 } from './workflow/runtime/usage-model.js';
-export type { TokenCounts, ModelUsage } from './workflow/runtime/usage-model.js';
+export type {
+  BudgetObservation,
+  BudgetSpend,
+  TokenCounts,
+  ModelUsage,
+} from './workflow/runtime/usage-model.js';
 export { z } from 'zod';
 export type {
   ChildOptions,

@@ -15,6 +15,7 @@ export default defineWorkflow({
     ctx.sleep('nap', 1).catch(() => undefined);
     ctx.scope('scoped', async () => ctx.step('inner', text));
     ctx.phase('Phase', async () => ctx.step('phased', text));
+    void ctx.budget('spent');
     /* eslint-enable @typescript-eslint/no-floating-promises */
     ctx.phase('Marker');
     const kept = ctx.step('kept', text);

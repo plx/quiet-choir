@@ -53,7 +53,9 @@ redefinition records the earlier kind and attempt count. When an older redefinit
 attempt is left out of provider totals but still counted in `legacyAttempts`. Old token counts
 retain their historical semantics; `legacyTokenAttempts` warns against treating them as normalized
 session totals. Uncheckpointed work cannot be recovered from counters. These summaries do not apply
-price cards, reconcile subagents, or expose replay-sensitive `ctx.usage()` observations.
+price cards or reconcile subagents. A workflow reads its own spend with
+[`ctx.budget`](#read-spend-in-a-workflow), never with `summarizeUsage`, whose live totals would
+change a branch on replay.
 
 Usage validation is separate from the frozen three-field usage schema used in agent identity. This
 change preserves fingerprints from the preceding runtime. Earlier isolation and diagnostics upgrades
@@ -77,6 +79,69 @@ saves one). A configuration failure before the request, such as a missing token,
 `inspect` prints one `Provider <name> model <model>` line per group. Reported helper cost
 contributes to the next agent's cost gate, while helper calls never consume agent-attempt slots.
 Metadata is visible in inspection but does not change step identity.
+
+## Read spend in a workflow
+
+`ctx.budget(id)` saves what the run has spent so far, as `ctx.now` saves the clock. Every replay
+returns the saved numbers, so a branch on them never changes. To read again, use a new ID.
+
+```ts
+const { run, scope, caps } = await ctx.budget('before-review');
+```
+
+`run` covers the whole run, inline children included. `scope` covers only the steps under the ID
+scope of the call: the current `ctx.scope`, `ctx.within`, `ctx.map` item or inline child. Work that
+runs at the same time in another scope is not in it. Outside every scope the two are equal. Both
+have these fields:
+
+| Field                         | Meaning                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `agentAttempts`               | Agent attempts, failed and running ones included                             |
+| `costUsd`                     | The sum of the reported costs, or null when there were attempts and none did |
+| `unknownCostAttempts`         | Attempts without a reported cost, which `costUsd` leaves out                 |
+| `inputTokens`, `outputTokens` | The sums of the reported token counts, or null in the same way               |
+| `unknownTokenAttempts`        | Attempts without a reported input or output count                            |
+
+`caps` has the run's `maxRunCostUsd` and `maxRunAgentAttempts` at that moment, null when unlimited.
+Cost and tokens include what helpers and `ctx.decide` reported, so `run.costUsd` is the number that
+the cost cap compares, and `run.agentAttempts` is the one the attempt cap compares.
+
+**`costUsd` is not the whole bill while `unknownCostAttempts` is above zero.** Codex reports no
+cost, so every Codex call is unknown, and so are a call that is still running and one that ended
+without a report. quiet-choir has no price list and does not guess. Limit Codex work by attempts,
+rounds or tokens.
+
+Stop a workflow before an expensive stage:
+
+```ts
+const { run } = await ctx.budget('before-deep-review');
+if (run.costUsd === null || run.costUsd > 5 || run.unknownCostAttempts > 0)
+  return { status: 'skipped', reason: 'spend is over 5 dollars or not fully known' };
+```
+
+Give one loop its own allocation, and continue after it. A round limit always goes with it:
+
+```ts
+await ctx.scope('polish', async () => {
+  for (let round = 0; round < maxRounds; round++) {
+    const review = await ctx.roster.Critic.value(ctx.id('review', round), { prompt, schema });
+    if (review.approved) return;
+    const { scope } = await ctx.budget(ctx.id('budget', round));
+    if ((scope.costUsd ?? 0) >= 2 || scope.agentAttempts >= 12) return;
+    await ctx.roster.Writer.value(ctx.id('revise', round), { prompt: revise(review) });
+  }
+});
+```
+
+- A reading is taken after the calls you awaited were saved. Calls that still run can add to it, so
+  it is a check between calls and not a ceiling. The run caps below remain the operator's control.
+- A raised cap does not change a saved reading. Only a reading under a new ID sees the new cap.
+- A fork that reuses the step gets the source run's numbers. Its own spend and caps start fresh, so
+  a new reading in the fork does not include the reused steps.
+- A rehearsal reports no usage: `costUsd` is null and every attempt is unknown. The loop then ends
+  at its round limit. To rehearse the other exit, give the fixture rules a `usage`.
+- An inline child whose full ID is over 96 characters records under a short ID of its own. The scope
+  around it does not count it, but `run` does.
 
 ## Stop new attempts after a threshold
 

@@ -114,9 +114,10 @@ belongs on and check the code agrees:
 - A new optional identity field must leave existing requests byte-identical when absent, as
   `poll.command` does for observer-form polls. Writing a default (`false`, `[]`, `null`, `{}`) into
   every request changes every existing fingerprint.
-- Built-in helpers with `identity: 'version'` (`now/1`, `decision/2`, `committed-artifact/1`,
-  `assert-clean/1`, the GitHub writes), and settled maps with a `mapperVersion` (the std patterns),
-  change behavior only together with a version bump; their callback text is not identity.
+- Built-in helpers with `identity: 'version'` (`now/1`, `budget/1`, `decision/2`,
+  `committed-artifact/1`, `assert-clean/1`, the GitHub writes), and settled maps with a
+  `mapperVersion` (the std patterns), change behavior only together with a version bump; their
+  callback text is not identity.
 - Names and scope prefixes are captured at invocation, before policy resolution or any `await`. IDs
   must never come from completion-order counters.
 

@@ -1,0 +1,294 @@
+// ctx.budget (#17, ADR 0025): a saved reading of the run's and the current ID scope's spend. It
+// replays unchanged, separates concurrent scopes, and never shows an unreported cost as zero.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  defineWorkflow,
+  readRun,
+  runWorkflow,
+  z,
+  type AgentUsage,
+  type BudgetObservation,
+  type BudgetSpend,
+  type Harness,
+  type RunOptions,
+  type WorkflowContext,
+} from '../src/index.js';
+import { FixtureHarness } from '../src/harnesses/fixture.js';
+
+let stateDir: string;
+beforeEach(async () => {
+  stateDir = await mkdtemp(join(tmpdir(), 'choir-ctx-budget-'));
+});
+afterEach(async () => {
+  await rm(stateDir, { recursive: true, force: true });
+});
+
+const workflow = (run: (ctx: WorkflowContext) => Promise<unknown>) =>
+  defineWorkflow({
+    name: 'spend',
+    version: '1',
+    input: z.null(),
+    output: z.unknown(),
+    run: async (ctx) => (await run(ctx)) ?? null,
+  });
+const options = (overrides: Partial<RunOptions> = {}): RunOptions => ({
+  runId: 'spend',
+  stateDir,
+  input: null,
+  fingerprint: 'same',
+  ...overrides,
+});
+const spent = (usage: Partial<BudgetSpend>): BudgetSpend => ({
+  agentAttempts: 0,
+  costUsd: 0,
+  unknownCostAttempts: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  unknownTokenAttempts: 0,
+  ...usage,
+});
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+const uncapped = { maxRunCostUsd: null, maxRunAgentAttempts: null };
+const claudeUsage: AgentUsage = { inputTokens: 10, outputTokens: 2, costUsd: 0.25 };
+/** Claude calls report 0.25 dollars; Codex calls report tokens and, as the real CLI, no cost. */
+const harness: Harness = {
+  invoke: (request) =>
+    Promise.resolve({
+      text: 'done',
+      sessionId: null,
+      usage:
+        request.harness === 'codex'
+          ? { inputTokens: 100, outputTokens: 20, costUsd: null }
+          : claudeUsage,
+    }),
+};
+
+describe('ctx.budget', () => {
+  it('reports no spend as zero, and unreported cost as unknown instead of zero', async () => {
+    const result = await runWorkflow(
+      workflow(async (ctx) => {
+        const none = await ctx.budget('none');
+        await ctx.codex.value('codex', { prompt: 'x' });
+        const unknown = await ctx.budget('unknown');
+        await ctx.claude.value('claude', { prompt: 'x' });
+        return { none, unknown, partial: await ctx.budget('partial') };
+      }),
+      options({ harness, maxRunCostUsd: 5, maxRunAgentAttempts: 9 }),
+    );
+    const caps = { maxRunCostUsd: 5, maxRunAgentAttempts: 9 };
+    const codex = spent({
+      agentAttempts: 1,
+      costUsd: null,
+      unknownCostAttempts: 1,
+      inputTokens: 100,
+      outputTokens: 20,
+    });
+    const both = { ...codex, agentAttempts: 2, costUsd: 0.25, inputTokens: 110, outputTokens: 22 };
+    expect(result.output).toEqual({
+      none: { run: spent({}), scope: spent({}), caps },
+      unknown: { run: codex, scope: codex, caps },
+      partial: { run: both, scope: both, caps },
+    });
+  });
+
+  it('counts failed attempts and helper cost, as the run cost cap does', async () => {
+    let calls = 0;
+    const flaky: Harness = {
+      invoke: () => {
+        calls += 1;
+        // The first reply fails its schema, so its cost is spent without a result.
+        const text = calls === 1 ? 'not JSON' : '"ok"';
+        return Promise.resolve({ text, sessionId: null, usage: claudeUsage });
+      },
+    };
+    const definition = workflow(async (ctx) => {
+      await ctx.claude.value('retried', {
+        prompt: 'x',
+        schema: z.string(),
+        retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
+      });
+      await ctx.step('paid', {
+        input: null,
+        schema: z.null(),
+        meta: { integration: 'tracker' },
+        run({ reportUsage }) {
+          reportUsage({ inputTokens: 1, outputTokens: 1, costUsd: 0.1 });
+          return null;
+        },
+      });
+      const budget = await ctx.budget('budget');
+      await ctx.claude.value('refused', { prompt: 'x' });
+      return budget;
+    });
+    await expect(
+      runWorkflow(definition, options({ harness: flaky, maxRunCostUsd: 0.6 })),
+    ).rejects.toThrow('maxRunCostUsd limit 0.6 reached');
+    const run = await readRun({ stateDir, runId: 'spend' });
+    const saved = run.steps['budget']?.output as unknown as BudgetObservation;
+    expect(saved.run).toEqual(
+      spent({ agentAttempts: 2, costUsd: 0.6, inputTokens: 21, outputTokens: 5 }),
+    );
+    expect(run.budgetStop?.observed).toBe(saved.run.costUsd);
+  });
+
+  it('replays the saved numbers after more spend and a raised cap; a new ID reads again', async () => {
+    let failing = true;
+    const definition = workflow(async (ctx) => {
+      await ctx.claude.value('one', { prompt: 'x' });
+      const before = await ctx.budget('before');
+      await ctx.claude.value('two', { prompt: 'x' });
+      if (failing) throw new Error('stop here');
+      return { before, after: await ctx.budget('after') };
+    });
+    await expect(runWorkflow(definition, options({ harness, maxRunCostUsd: 1 }))).rejects.toThrow(
+      'stop here',
+    );
+    failing = false;
+    const resumed = await runWorkflow(definition, {
+      ...options({ harness, maxRunCostUsd: 2 }),
+      resume: true,
+    });
+    expect(resumed.output).toMatchObject({
+      before: { run: { agentAttempts: 1, costUsd: 0.25 }, caps: { maxRunCostUsd: 1 } },
+      after: { run: { agentAttempts: 2, costUsd: 0.5 }, caps: { maxRunCostUsd: 2 } },
+    });
+  });
+
+  it('gives each scope its own spend while siblings run', async () => {
+    const child = defineWorkflow({
+      name: 'child',
+      version: '1',
+      input: z.null(),
+      output: z.unknown(),
+      async run(ctx) {
+        await ctx.claude.value('inner', { prompt: 'x' });
+        return ctx.budget('budget');
+      },
+    });
+    const started = deferred();
+    const finish = deferred();
+    const gated: Harness = {
+      async invoke(request, invocation) {
+        if (request.stepId === 'files/slow/call') {
+          started.resolve();
+          await finish.promise;
+        }
+        if (request.stepId === 'files/fast/call') await started.promise;
+        return harness.invoke(request, invocation);
+      },
+    };
+    const definition = defineWorkflow({
+      name: 'scopes',
+      version: '1',
+      children: [child],
+      input: z.null(),
+      output: z.unknown(),
+      run: async (ctx) => {
+        const items = await ctx.map(
+          'files',
+          ['slow', 'fast'],
+          { concurrency: 2, key: (item) => item },
+          async (item) => {
+            await ctx.claude.value('call', { prompt: item });
+            if (item === 'slow') return null;
+            // The slow item's call is still running.
+            const own = await ctx.budget('budget');
+            const nested = await ctx.workflow('review', child, null);
+            const after = await ctx.budget('after');
+            finish.resolve();
+            return { own, nested, after };
+          },
+        );
+        const view = await ctx.within('files/fast').budget('late');
+        // `files/fas` is no scope of its own: a prefix ends at a segment boundary.
+        const other = await ctx.scope('files/fas', () => ctx.budget('budget'));
+        return { fast: items[1], view, other };
+      },
+    });
+    const result = await runWorkflow(definition, options({ harness: gated, agentLimit: 4 }));
+    const one = spent({ agentAttempts: 1, costUsd: 0.25, inputTokens: 10, outputTokens: 2 });
+    const two = spent({ agentAttempts: 2, costUsd: 0.5, inputTokens: 20, outputTokens: 4 });
+    const running = { unknownCostAttempts: 1, unknownTokenAttempts: 1 };
+    expect(result.output).toEqual({
+      fast: {
+        own: { run: { ...one, agentAttempts: 2, ...running }, scope: one, caps: uncapped },
+        nested: { run: { ...two, agentAttempts: 3, ...running }, scope: one, caps: uncapped },
+        after: { run: { ...two, agentAttempts: 3, ...running }, scope: two, caps: uncapped },
+      },
+      view: {
+        run: spent({ agentAttempts: 3, costUsd: 0.75, inputTokens: 30, outputTokens: 6 }),
+        scope: two,
+        caps: uncapped,
+      },
+      other: {
+        run: spent({ agentAttempts: 3, costUsd: 0.75, inputTokens: 30, outputTokens: 6 }),
+        scope: spent({}),
+        caps: uncapped,
+      },
+    });
+  });
+
+  it('keeps the numbers of the source run in a fork, whose own spend starts at zero', async () => {
+    let failing = true;
+    const definition = workflow(async (ctx) => {
+      await ctx.claude.value('one', { prompt: 'x' });
+      const reused = await ctx.budget('reused');
+      if (failing) throw new Error('stop here');
+      return { reused, live: await ctx.budget('live') };
+    });
+    await expect(runWorkflow(definition, options({ harness }))).rejects.toThrow('stop here');
+    failing = false;
+    const forked = await runWorkflow(
+      definition,
+      options({ harness, runId: 'fork', forkFrom: { runId: 'spend' } }),
+    );
+    expect(forked.output).toMatchObject({
+      reused: { run: { agentAttempts: 1, costUsd: 0.25 } },
+      live: { run: spent({}) },
+    });
+  });
+
+  it('ends a loop on its own allocation, and a rehearsal at the round limit', async () => {
+    // The guide's loop-local budget: the loop stops, and the workflow goes on.
+    const definition = workflow(async (ctx) => {
+      const rounds = await ctx.scope('polish', async () => {
+        for (let round = 0; round < 6; round++) {
+          await ctx.claude.value(ctx.id('revise', round), { prompt: 'x' });
+          const { scope } = await ctx.budget(ctx.id('budget', round));
+          if (scope.costUsd !== null && scope.costUsd >= 0.7) return round + 1;
+        }
+        return 6;
+      });
+      await ctx.claude.value('publish', { prompt: 'x' });
+      return rounds;
+    });
+    const priced = await runWorkflow(
+      definition,
+      options({
+        harness: new FixtureHarness({
+          version: 1,
+          calls: [{ step: '**', text: 'done', usage: { costUsd: 0.25 } }],
+        }),
+      }),
+    );
+    expect(priced.output).toBe(3);
+    expect(priced.steps['publish']?.status).toBe('completed');
+    const unpriced = await runWorkflow(
+      definition,
+      options({
+        runId: 'unpriced',
+        harness: new FixtureHarness({ version: 1, calls: [{ step: '**', text: 'done' }] }),
+      }),
+    );
+    expect(unpriced.output).toBe(6);
+  });
+});

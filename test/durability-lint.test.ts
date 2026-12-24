@@ -128,7 +128,7 @@ describe('durability lint', () => {
   });
 
   it('flags discarded effect, scope and phase promises, also through then chains', () => {
-    // Statement, void + then, statement + catch, scope, phase with a body; awaited, kept,
+    // Statement, void + then, statement + catch, scope, phase with a body, void budget; awaited, kept,
     // Promise.all-ed and body-less phase calls are clean.
     expect(found('qc001-forms')).toEqual([
       'QC001@13',
@@ -136,6 +136,7 @@ describe('durability lint', () => {
       'QC001@15',
       'QC001@16',
       'QC001@17',
+      'QC001@18',
     ]);
   });
 

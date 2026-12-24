@@ -1,6 +1,7 @@
 # Usage and run budgets
 
-Use `summarizeUsage(run)` outside the replayed workflow body, or inspect the run without importing
+Inside a workflow, read spend with [`ctx.budget`](#read-spend-in-a-workflow). Use
+`summarizeUsage(run)` only outside the replayed workflow body, or inspect the run without importing
 its code. `workflow inspect RUN --json` adds `usageSummary`; `--json --summary` exposes the same
 projection as `usage`. Text output includes attempt outcomes, known cost, unknown counts and
 harness/model groups.
@@ -35,6 +36,56 @@ excluded from totals but still counted in `legacyAttempts`. `legacyTokenAttempts
 input counts retain provider-specific meanings. This is not an invoice, price calculator or subagent
 reconciler.
 
+## Read spend in a workflow
+
+`await ctx.budget(id)` saves `{ run, scope, caps }` once, as `ctx.now` saves the clock. A replay
+returns the saved numbers, also after more spend or a raised cap; read again under a new ID, such as
+`ctx.id('budget', round)`. `run` is the whole run with its inline children. `scope` is only the
+steps under the current `ctx.scope`, `ctx.within`, `ctx.map` item or inline child, so concurrent
+siblings are not in it. Each has `agentAttempts`, `costUsd`, `unknownCostAttempts`, `inputTokens`,
+`outputTokens` and `unknownTokenAttempts`; `caps` has `maxRunCostUsd` and `maxRunAgentAttempts`,
+null when unlimited.
+
+- `costUsd` adds up reported costs only. It is null when no attempt reported one, and a lower bound
+  while `unknownCostAttempts` is above zero. Every Codex call is unknown, and so is a call that
+  still runs. There is no price list; limit Codex work by attempts, rounds or tokens.
+- Always give a budget loop a round limit too. A rehearsal reports no usage, so only the round limit
+  ends the loop there, unless its fixture rules carry `usage`.
+- A fork that reuses the step gets the source run's numbers; its own spend starts at zero.
+- An inline child whose full ID is over 96 characters counts in `run`, but not in the scope around
+  it.
+
+```ts
+import { defineWorkflow, z } from 'quiet-choir';
+import * as std from 'quiet-choir/std';
+
+export default defineWorkflow({
+  name: 'budgeted-polish',
+  version: '1',
+  roster: std.rosters.readers,
+  input: z.object({ draft: z.string(), maxRounds: z.int().min(1).max(10) }),
+  output: z.object({ draft: z.string(), approved: z.boolean() }),
+  run: (ctx, input) =>
+    ctx.scope('polish', async () => {
+      let draft = input.draft;
+      for (let round = 0; round < input.maxRounds; round++) {
+        const { issues } = await ctx.roster.Critic.value(ctx.id('review', round), {
+          prompt: `List what keeps this draft from being clear:\n\n${draft}`,
+          schema: std.types.Critique,
+        });
+        if (issues.length === 0) return { draft, approved: true };
+        // The loop's own allocation. The attempts bound it when a cost is unknown.
+        const { scope } = await ctx.budget(ctx.id('budget', round));
+        if ((scope.costUsd ?? 0) >= 2 || scope.agentAttempts >= 12) break;
+        draft = await ctx.roster.Writer.value(ctx.id('revise', round), {
+          prompt: `Fix these issues:\n${JSON.stringify(issues)}\n\nDraft:\n\n${draft}`,
+        });
+      }
+      return { draft, approved: false };
+    }),
+});
+```
+
 ## Gate new work
 
 ```sh
@@ -67,8 +118,8 @@ abort so the run can drain.
 
 Usage validation is outside the frozen prior usage schema used for identity. This upgrade preserves
 fingerprints from the preceding runtime; it does not remove older isolation/diagnostics upgrade
-boundaries. Do not read live totals inside workflow control flow to choose replay-sensitive
-branches.
+boundaries. Do not call `summarizeUsage` or `readRun` in a workflow body: a live total changes a
+branch on replay.
 
 ## Subscription rate-limit windows
 

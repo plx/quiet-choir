@@ -60,7 +60,7 @@ function message(name: string): string {
     `Pinned built-in step identity changed: ${name}.`,
     `Changing it makes completed steps of existing suspended runs refuse on resume with "changed on a completed step".`,
     `Do not just update the golden: see docs/decisions/0005-step-identity-and-policy.md and the durability reference, plugins/*/quiet-choir/skills/quiet-choir/references/durability.md.`,
-    `Bump a built-in's version constant (now/1, decision/2) only for a deliberate behavior change, and record the one-time break in CHANGELOG.md.`,
+    `Bump a built-in's version constant (now/1, budget/1, decision/2) only for a deliberate behavior change, and record the one-time break in CHANGELOG.md.`,
   ].join('\n');
 }
 
@@ -182,6 +182,23 @@ describe('built-in step identity', () => {
     expect(steps['reordered']).toEqual(steps['passed']);
     const distinct = ['clean', ...Object.keys(other)];
     expect(new Set(distinct.map((id) => steps[id]?.fingerprint)).size).toBe(distinct.length);
+  });
+
+  it('pins ctx.budget without a callback component', async () => {
+    const definition = workflow((ctx) => ctx.budget('spent'));
+    await runWorkflow(definition, options());
+    const step = (await recorded())['spent'];
+    expect(step?.identity).not.toHaveProperty('callback');
+    pinned('ctx.budget version', step?.identity['version'], digest('budget/1'));
+    pinned('ctx.budget', step, {
+      identity: {
+        ...sharedComponents,
+        input: '74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b',
+        schema: '1184b4afaf78f6b45d92c4b2332221195ca247cfc4e19db556037e7ed8eba1f9',
+        version: 'ec706735274f71a0ec7f4440336d43c226a865bceffe89495a3c2ce2cae36b0a',
+      },
+      fingerprint: '6660e9c0ac2a6363e68f56818719a4a9db9b6fc847d1f0353b68a56962411ae4',
+    });
   });
 
   it('keeps the identity of a plain user step, captured before the change', async () => {
