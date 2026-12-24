@@ -680,7 +680,14 @@ records read, replay and resume unchanged, and their work is found by its IDs, a
 gains the field when a resume runs it again. A revision-34 build reads a revision-35 record, but its
 parse strips `launchItems`, so it refuses to rewrite it. Revision 36 (#773) is nested-only:
 `launch.policy` gains `skipConfig`, the configuration layers that `--skip-config` leaves out. Older
-records read and resume unchanged.
+records read and resume unchanged. Revision 37 (#23) is nested-only: the checkout of a read-only
+agent call with `answerBy: 'report'` gains the optional `readTree` in `worktrees.caches`, the Git
+tree that the call must leave as it is. A resume needs it when it captures the checkout of a session
+that ended without an outcome
+([saved reports](harness-controls.md#what-a-resume-does-with-a-saved-report)). For the same reason
+the checkout of any such call now lists its `preparedPaths` until its files are captured. Older
+records read, replay and resume unchanged, and a resume uses the reports in them too. A revision-36
+build reads a revision-37 record, but its parse strips `readTree`, so it refuses to rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

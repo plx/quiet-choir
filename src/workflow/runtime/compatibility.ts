@@ -14,6 +14,7 @@ import {
   type InputPreparation,
 } from './prepare-input.js';
 import type { ResumeCheck, SourceFingerprint, WorkflowIdentity } from './replay-model.js';
+import { describeSavedReports, savedReports } from './saved-report.js';
 import { schemaJson } from './schema.js';
 import {
   hasTerminalOutcomes,
@@ -148,6 +149,8 @@ export function compareResume(
   const hint = refinalizable
     ? ' All recorded effects have terminal outcomes; a tail/output fix can re-finalize with --resume --accept-code-change and zero repeated effects if step identities and replay order remain compatible.'
     : '';
+  // Nothing to say about a run that no resume can go on with.
+  const reports = compatible || canAcceptCodeChange ? savedReports(saved) : [];
   const message = drift
     ? recordSchemaRefusalMessage(saved.id, drift)
     : !formatSupported
@@ -168,7 +171,8 @@ export function compareResume(
     savedFingerprint: saved.workflow.fingerprint,
     canAcceptCodeChange,
     refinalizable,
-    message,
+    message: `${message}${describeSavedReports(reports)}`,
+    ...(reports.length ? { savedReports: reports } : {}),
     ...(drift
       ? {
           reason: 'record_schema' as const,

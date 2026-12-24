@@ -26,9 +26,11 @@
  *   pass by itself, or which may start no further session (`step-sessions.ts`), gets what to change
  *   first, and the flag that starts a session without a change.
  *
- * ESLint keeps this module free of runtime imports other than the pure access classes.
+ * ESLint keeps this module free of runtime imports other than the pure access classes and the text
+ * about a saved report.
  */
 import { runWideGrantsFor } from './access-class.js';
+import { refusedReportAdvice } from './saved-report.js';
 import type { StepAdvice } from './step-sessions.js';
 
 /**
@@ -150,6 +152,7 @@ export function spellingAdvice(tools: readonly string[] | undefined): string {
 /** The recovery hint to save on a failed run, or undefined for none. @internal */
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause, step } = input;
+  const report = step?.refusedReport ? refusedReportAdvice : '';
   if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
     case 'grant': {
@@ -188,7 +191,7 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
           step.newCount
             ? 'A changed prompt, schema, model or limit starts a new count: edit the workflow and resume with --resume --accept-code-change, or raise the limit.'
             : 'Resume with --resume and the higher limit once the cause is fixed.'
-        } Completed steps are reused.`;
+        }${report} Completed steps are reused.`;
       return `A run budget refused a new agent attempt. Resume with --resume and a higher ${cause.flag} value, or ${cause.flag} off; completed steps are reused and replay without new spend.`;
     case 'configuration':
     case 'authoring':
@@ -198,14 +201,14 @@ export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined
     case 'effect':
       if (step?.nextLimit !== undefined)
         return step.newCount
-          ? `${step.change}, then resume with --resume --accept-code-change; a resume without a change is refused, unless it passes --max-step-agent-attempts ${String(step.nextLimit)}. Completed steps are reused.`
-          : `${step.change}, then resume with --resume --max-step-agent-attempts ${String(step.nextLimit)}; a resume without the higher limit is refused. Completed steps are reused.`;
+          ? `${step.change}, then resume with --resume --accept-code-change; a resume without a change is refused, unless it passes --max-step-agent-attempts ${String(step.nextLimit)}.${report} Completed steps are reused.`
+          : `${step.change}, then resume with --resume --max-step-agent-attempts ${String(step.nextLimit)}; a resume without the higher limit is refused.${report} Completed steps are reused.`;
       if (step !== undefined)
         return `${step.change} first, then resume with --resume${
           step.newCount
             ? ', and --accept-code-change if you edited the workflow: a new session would probably fail the same way'
             : ''
-        }. Completed steps are reused.`;
+        }.${report} Completed steps are reused.`;
       return 'Resume with --resume once the cause is fixed or has passed; completed steps are reused and the failed step runs again.';
     case 'cancelled':
       return 'Resume with --resume to continue; completed steps are reused.';

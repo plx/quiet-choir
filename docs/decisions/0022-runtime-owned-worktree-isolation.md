@@ -4,6 +4,10 @@ Status: accepted. Amended below, most recently by #759 (a merge into the checkou
 uncommitted changes to tracked files, so the Decision's "clean source checkout" describes the
 original rule), #771 (one base pin per commit, and no shared checkouts) and #773 (what prepares a
 new checkout, once; [ADR 0073](0073-project-file-and-approval.md) adds the committed project file).
+Amended by #23 on 2026-12-24: a resume captures the checkout that a dead or failed session left,
+without a reset, when the report of that session finishes its step. The ledger then also keeps the
+prepared names of a per-call checkout, and the tree that a read-only call must leave
+([ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
 
 ## Context
 

@@ -80,8 +80,33 @@ its refinements must be synchronous.
 - On Codex every such call costs one more request to the model, so many short calls with a simple
   schema are cheaper with `'native'`.
 
-A resume does not use a saved report yet: a step that was interrupted runs again. A finished step
-replays, whatever `answerBy` says now.
+A finished step replays, whatever `answerBy` says now.
+
+### What a resume does with a saved report
+
+An unfinished step can hold the last report of its last session. A resume then finishes the step
+without starting an agent:
+
+- When the report was accepted and quiet-choir died before the step was saved. A plain resume is
+  enough; it needs `--kill-orphans` while the old program still runs.
+- When the report was refused, and the schema accepts it now. If the work was fine and the rule was
+  too strict, change only the schema and resume with `--accept-code-change`. It does not matter how
+  the session ended.
+
+The prompt, options, directory, requested model and effort must be what they were. Limits may
+change. Files of a `worktree` call are captured from the checkout that the session left. No attempt
+is added, no session limit or cost cap applies, and a step warning says how the step was finished.
+The cost of a session that a crash cut off stays unknown.
+
+Otherwise a session starts, and a run warning says why an accepted report was not used: the schema
+refuses it now, the definition changed, the checkout is gone or its handle was used since, or
+`onPermissionDenied` is `'fail'` and the program had not said that it refused no tool. A report also
+does not count once a later session has started, after a `decline`, after its files could not be
+captured, when it was refused and is over 256 KiB, or when the agent saved it after quiet-choir had
+died. A failure that `onError: 'return'` saved stays as it is.
+
+A fork never uses such a report, because it copies finished steps only. Resume the source run
+instead. `inspect`, `check-resume` and `next` name the steps that have one.
 
 ## Roster
 

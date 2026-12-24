@@ -73,6 +73,7 @@ const fields = {
   onError: 'throw' as const,
   throwOn: ['rate-limit'] as const,
   isolation: { value: {}, cwd: '/repo' },
+  reported: () => undefined,
   unresolvedPath: new Error('ENOTDIR'),
 };
 
@@ -159,7 +160,7 @@ it('pins what each kind requires and allows, and refuses every other field', () 
         legacyDependencies: JsonValue;
         legacySchema: z.ZodType;
       };
-      optional: 'onError' | 'throwOn' | 'isolation';
+      optional: 'onError' | 'throwOn' | 'isolation' | 'reported';
     };
     exec: {
       required: { identity: StepIdentity; exec: ExecSummary };

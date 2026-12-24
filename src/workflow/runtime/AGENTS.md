@@ -280,5 +280,8 @@ place that judges a report, counts refusals or ends a reporting session. Save a 
 attempt's record before the agent is answered. After a final verdict the program's own end is a
 warning, not the outcome, except under `onPermissionDenied: 'fail'` when nobody knows how many tools
 it refused; a session without an accepted report always fails, and never falls back to the response
-text. `answerBy` is policy: it is removed before the request is hashed. See
+text. `answerBy` is policy: it is removed before the request is hashed. A resume can finish an
+unfinished step with the last report of its last session. `saved-report.ts` is the single place that
+says when: nothing but the schema may have changed, and the checkout must be as the session left it.
+It completes the old attempt and adds none, so no admission, limit or cap applies. See
 [ADR 0071](../../../docs/decisions/0071-answer-through-a-report-tool.md).

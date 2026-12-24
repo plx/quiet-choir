@@ -111,7 +111,10 @@ export interface AttemptRecord extends AttemptPolicy {
   diagnostics?: AgentDiagnostics;
   /** Private transcript receipt, present even while the agent is running. */
   transcript?: AgentTranscript;
-  /** Rejected native response, bounded to 256 KiB. */
+  /**
+   * Rejected native response, bounded to 256 KiB. When the last report of an unfinished attempt was
+   * refused, it is that report, saved before the agent hears it: a later schema may accept it.
+   */
   response?: string | null;
   /** Whether response exceeded its evidence budget. */
   responseTruncated?: boolean;
@@ -1576,9 +1579,11 @@ export function withProjectInstructions(
  * Revision 35 (#939) changed only nested shapes: the optional `launchItems` in `steps`, `maps` and
  * `children`.
  * Revision 36 (#773) changed only a nested shape: the optional `skipConfig` of `launch.policy`.
+ * Revision 37 (#23) changed only a nested shape: the optional `readTree` of a checkout in
+ * `worktrees.caches`.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 36;
+export const SUPPORTED_SCHEMA_REVISION = 37;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

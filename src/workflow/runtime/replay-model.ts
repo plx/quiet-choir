@@ -138,6 +138,19 @@ export interface ResumeCheck {
   /** Human-readable diagnosis and recovery choices. */
   readonly message: string;
   /**
+   * The unfinished agent steps whose last session handed in a report, when there are any and a resume
+   * can go on. A resume finishes such a step without a new session if the report was `accepted` and
+   * the current schema accepts it too, or if it was refused and only the schema has changed since and
+   * accepts it now. The check does not run the body, so it cannot tell whether the step is still
+   * defined as it was.
+   */
+  readonly savedReports?: readonly {
+    /** The step. */
+    readonly stepId: string;
+    /** Whether the schema of that session accepted the report. */
+    readonly accepted: boolean;
+  }[];
+  /**
    * `record_schema` when this build cannot fully read the record (a newer `schemaRevision` or
    * unknown top-level fields), which no flag overrides; the next three fields then say why, as in
    * the `run.incompatible` refusal a resume returns. `input_not_restorable` when the input was

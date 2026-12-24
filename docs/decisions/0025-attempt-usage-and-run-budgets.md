@@ -5,7 +5,9 @@
 Accepted. Refines the budget-enabled admission window in [0012](0012-agent-admission.md). Amended by
 #17 on 2026-12-24 (a workflow can read its own spend with `ctx.budget`) and by #23 on 2026-12-24 (an
 agent step gets at most three sessions, and an unreported cost counts toward the cost cap); see the
-last two sections.
+last two sections. A step that a saved report finishes needs no session, so no cap or limit applies
+to it, and the cost of a session that a crash cut off is recorded as unknown (#23,
+[ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)).
 
 ## Context
 

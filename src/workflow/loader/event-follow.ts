@@ -220,13 +220,18 @@ function stepCandidates(
       // Produced on a later read, under the same key, once its cleanup warning is final.
       if (latest && step.status === 'completed' && cleanupPending(record, step, attempt, stale))
         return;
+      // A later execution may have finished the step with this attempt's report, which it accepted
+      // then if the attempt's own schema had refused it.
+      const accepted = attempt.report?.accepted?.at;
+      const at =
+        accepted !== undefined && accepted > attempt.finishedAt ? accepted : attempt.finishedAt;
       result.push({
         key: `attempt\u0000${id}\u0000${String(attempt.attempt)}\u0000completed`,
-        execution: attempt.execution,
+        execution: accepted === undefined ? attempt.execution : executionAt(record, at),
         rank: 1,
         fields: {
           ...common,
-          t: attempt.finishedAt,
+          t: at,
           ev: 'step.completed',
           ms: attempt.durationMs ?? undefined,
           costUsd: attempt.usage?.costUsd,

@@ -88,7 +88,8 @@ export function reportHelper(
     });
     const answer = await verdict(number);
     if (answer === undefined) {
-      // The engine is gone. Its next resume can still read the file.
+      // The engine is gone. The file stays, but no resume uses it yet: nobody can say any more
+      // whether a subagent made the report (ADR 0071).
       over = true;
       return text('Saved. It will be checked later. End your turn now.');
     }

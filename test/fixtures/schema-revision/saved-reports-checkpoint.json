@@ -1,0 +1,466 @@
+{
+  "allowModelOverride": false,
+  "capabilities": {
+    "defaultProfile": "text",
+    "defaults": {
+      "access": "read",
+      "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+      "claudeAccess": "none",
+      "codex": { "isolation": "restricted", "sandbox": "read-only" },
+      "codexAccess": "read",
+      "environment": {
+        "claude": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "codex": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        }
+      },
+      "expectsToolUse": false,
+      "maxBudgetUsd": 0.5,
+      "maxTurns": 10,
+      "name": "text",
+      "onPermissionDenied": "warn",
+      "timeoutMs": 300000
+    },
+    "profiles": {
+      "text": {
+        "access": "read",
+        "claude": { "allowedTools": [], "isolation": "restricted", "tools": [] },
+        "claudeAccess": "none",
+        "codex": { "isolation": "restricted", "sandbox": "read-only" },
+        "codexAccess": "read",
+        "environment": {
+          "claude": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          },
+          "codex": {
+            "set": [],
+            "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+            "unset": []
+          }
+        },
+        "expectsToolUse": false,
+        "maxBudgetUsd": 0.5,
+        "maxTurns": 10,
+        "name": "text",
+        "onPermissionDenied": "warn",
+        "timeoutMs": 300000
+      }
+    },
+    "requiredGrants": [],
+    "strictProfiles": false
+  },
+  "createdAt": "2026-12-24T19:05:12.524Z",
+  "cwd": "/",
+  "engine": { "node": "v26.15.1", "quietChoir": "0.0.0", "tsx": "4.23.16", "zod": "4.6.7" },
+  "error": null,
+  "errorStack": null,
+  "eventCounts": {},
+  "events": [
+    {
+      "at": "2026-12-24T19:05:12.527Z",
+      "data": null,
+      "execution": 1,
+      "message": null,
+      "phase": null,
+      "stepId": null,
+      "total": null,
+      "type": "run.started"
+    }
+  ],
+  "executions": [
+    {
+      "endedAt": null,
+      "error": null,
+      "errorStack": null,
+      "n": 1,
+      "outcome": "running",
+      "pid": 30452,
+      "startedAt": "2026-12-24T19:05:12.526Z"
+    }
+  ],
+  "formatVersion": 7,
+  "generation": "bdc3874f-f961-44fc-a5e1-18e17b8afee7",
+  "grantedProfiles": {},
+  "grants": [],
+  "harness": { "kind": "custom", "previousKinds": [] },
+  "id": "saved-reports",
+  "input": null,
+  "maps": {},
+  "maxChildDepth": 8,
+  "output": null,
+  "phase": null,
+  "policy": [],
+  "policyWarnings": [],
+  "profileOverrides": [],
+  "replayWarnings": [],
+  "rootCause": null,
+  "runBudget": {
+    "maxRunAgentAttempts": null,
+    "maxRunCostUsd": null,
+    "maxStepAgentAttempts": 3,
+    "maxWindowUtilization": null
+  },
+  "schemaRevision": 35,
+  "seq": 0,
+  "sessionSalt": "0235b0ac-2478-440a-93cb-39b05154c892",
+  "status": "running",
+  "steps": {
+    "accepted": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {
+            "transcript": {
+              "bytes": 0,
+              "path": "/fixture/state/saved-reports/attempts/070c160a6299c5438070b1aa737b14fc2992ed49579c14264884886a5876f971/1.codex.jsonl",
+              "retained": true,
+              "truncated": false
+            }
+          },
+          "durationMs": null,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dd0ffea88eb2e7c7017ef07ccd3e0b2db760c3e6d550bdb4ceb2edae063156ce",
+          "finishedAt": null,
+          "policy": {
+            "maxTranscriptBytes": 67108864,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "on"
+          },
+          "profile": "text",
+          "report": {
+            "accepted": {
+              "at": "2026-12-24T19:05:12.725Z",
+              "value": { "items": [{ "id": "T1" }] }
+            },
+            "rejected": 0
+          },
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "codex",
+            "instructions": "native",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": null,
+              "maxTurns": null,
+              "sandbox": "read-only",
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "x",
+            "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "revision": 1,
+            "structured": true,
+            "tools": null
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "sources": {
+            "maxTranscriptBytes": "runtime",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "runtime"
+          },
+          "startedAt": "2026-12-24T19:05:12.706Z",
+          "status": "running",
+          "transcript": {
+            "bytes": 0,
+            "path": "/fixture/state/saved-reports/attempts/070c160a6299c5438070b1aa737b14fc2992ed49579c14264884886a5876f971/1.codex.jsonl",
+            "retained": true,
+            "truncated": false
+          },
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": null,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dd0ffea88eb2e7c7017ef07ccd3e0b2db760c3e6d550bdb4ceb2edae063156ce",
+      "finishedAt": null,
+      "harness": "codex",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "08f6b585592467d20717e8abd8dd02b9fb430ba65eb4b745c373ce3001ef5dae",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "a934cf7b045595a2ef88630d75931890c49e8bbe99e0f499a6089b4d2f1d1a7e"
+      },
+      "kind": "agent",
+      "launchStamp": 2,
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "codex",
+        "instructions": "native",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": null,
+          "maxTurns": null,
+          "sandbox": "read-only",
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "x",
+        "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "revision": 1,
+        "structured": true,
+        "tools": null
+      },
+      "revision": 1,
+      "seq": 3,
+      "startedAt": "2026-12-24T19:05:12.706Z",
+      "status": "running",
+      "wakeAt": null
+    },
+    "prepare": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "durationMs": 17,
+          "effort": null,
+          "error": null,
+          "errorStack": null,
+          "execution": 1,
+          "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+          "finishedAt": "2026-12-24T19:05:12.598Z",
+          "policy": { "retry": { "delayMs": 100, "maxAttempts": 1 } },
+          "request": null,
+          "requestedModel": null,
+          "sources": { "retry.delayMs": "runtime", "retry.maxAttempts": "runtime" },
+          "startedAt": "2026-12-24T19:05:12.581Z",
+          "status": "completed",
+          "usage": null
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 17,
+      "error": null,
+      "errorStack": null,
+      "fingerprint": "dc5dfe8f6cc3a702a19c34ad8722dd72c8ae1e808163fb818161ebbd31b94b3f",
+      "finishedAt": "2026-12-24T19:05:12.598Z",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "input": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "kind": "0d9f50d8178cb7c5b044c4dce43f1a35c44697ac03e70407e2dda2324fa92f56",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "schema": "63cd27a58e68ba86d947651d017132f4047c5f4f75d0984e107921b3293f20c4",
+        "version": "ef6a278dd5d8158fa3434604272b65ef77886edc6efaf60cee77ea6e6f0d8e27"
+      },
+      "kind": "step",
+      "launchStamp": 0,
+      "output": 1798139112598,
+      "phase": null,
+      "request": null,
+      "seq": 1,
+      "settleStamp": 1,
+      "startedAt": "2026-12-24T19:05:12.581Z",
+      "status": "completed",
+      "wakeAt": null
+    },
+    "refused": {
+      "attemptHistory": [
+        {
+          "attempt": 1,
+          "diagnostics": {
+            "transcript": {
+              "bytes": 0,
+              "path": "/fixture/state/saved-reports/attempts/83c874d33e8bff73caaa762c79cd1ed101d727c7f20fe4972c67e67978292f23/1.claude.jsonl",
+              "retained": true,
+              "truncated": false
+            }
+          },
+          "durationMs": 58,
+          "effort": null,
+          "error": "items.0.id: T9 should be numbered T1",
+          "errorKind": "schema",
+          "errorStack": "ZodError: [\n  {\n    \"code\": \"custom\",\n    \"path\": [\n      \"items\",\n      0,\n      \"id\"\n    ],\n    \"message\": \"T9 should be numbered T1\"\n  }\n]\n    at ReportGate.answer (/fixture/src/workflow/runtime/report-gate.ts:156:13)\n    at action (/fixture/src/workflow/runtime/runner.ts:3774:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+          "execution": 1,
+          "failureOrigin": "other",
+          "fingerprint": "df92891585971ea01bd93a6c4980ca44f1cc06a412cbb636dc93f3c91c43975f",
+          "finishedAt": "2026-12-24T19:05:12.680Z",
+          "policy": {
+            "maxBudgetUsd": 0.5,
+            "maxTranscriptBytes": 67108864,
+            "maxTurns": 10,
+            "retry": { "delayMs": 100, "maxAttempts": 1 },
+            "timeoutMs": 300000,
+            "transcripts": "on"
+          },
+          "profile": "text",
+          "report": { "rejected": 1 },
+          "request": {
+            "cwd": "/",
+            "environment": {
+              "set": [],
+              "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+              "unset": []
+            },
+            "harness": "claude",
+            "isolation": "restricted",
+            "limits": {
+              "idleTimeoutMs": null,
+              "killGraceMs": null,
+              "maxBudgetUsd": 0.5,
+              "maxTurns": 10,
+              "sandbox": null,
+              "timeoutMs": 300000
+            },
+            "model": null,
+            "profile": "text",
+            "promptPreview": "x",
+            "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+            "revision": 1,
+            "structured": true,
+            "tools": []
+          },
+          "requested": { "effort": "inherited", "model": "inherited" },
+          "requestedModel": null,
+          "requestedSessionId": "d45745a4-a595-554d-99ec-b2a0ab73bbef",
+          "response": "{\"items\":[{\"id\":\"T9\"}]}",
+          "responseTruncated": false,
+          "sessionId": "session",
+          "sources": {
+            "maxBudgetUsd": "profile:text",
+            "maxTranscriptBytes": "runtime",
+            "maxTurns": "profile:text",
+            "retry.delayMs": "runtime",
+            "retry.maxAttempts": "runtime",
+            "timeoutMs": "profile:text",
+            "transcripts": "runtime"
+          },
+          "startedAt": "2026-12-24T19:05:12.622Z",
+          "status": "failed",
+          "transcript": {
+            "bytes": 0,
+            "path": "/fixture/state/saved-reports/attempts/83c874d33e8bff73caaa762c79cd1ed101d727c7f20fe4972c67e67978292f23/1.claude.jsonl",
+            "retained": true,
+            "truncated": false
+          },
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": 1,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 1
+          },
+          "validationIssues": [
+            { "code": "custom", "message": "T9 should be numbered T1", "path": ["items", 0, "id"] }
+          ]
+        }
+      ],
+      "attempts": 1,
+      "durationMs": 58,
+      "error": "items.0.id: T9 should be numbered T1",
+      "errorStack": "ZodError: [\n  {\n    \"code\": \"custom\",\n    \"path\": [\n      \"items\",\n      0,\n      \"id\"\n    ],\n    \"message\": \"T9 should be numbered T1\"\n  }\n]\n    at ReportGate.answer (/fixture/src/workflow/runtime/report-gate.ts:156:13)\n    at action (/fixture/src/workflow/runtime/runner.ts:3774:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:2635:33)\n    at async effect (/fixture/src/workflow/runtime/runner.ts:2560:30)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:3443:26)\n    at async <anonymous> (/fixture/src/workflow/runtime/runner.ts:1847:20)",
+      "failedAttempts": [
+        {
+          "attempt": 1,
+          "sessionId": "session",
+          "usage": {
+            "completeness": "reported",
+            "costUsd": 4.7,
+            "inputTokens": 1,
+            "model": { "effective": null, "requested": null },
+            "outputTokens": 1
+          }
+        }
+      ],
+      "failureHistory": [{ "failureStamp": 2, "launchStamp": 1 }],
+      "failureStamp": 2,
+      "fingerprint": "df92891585971ea01bd93a6c4980ca44f1cc06a412cbb636dc93f3c91c43975f",
+      "finishedAt": "2026-12-24T19:05:12.680Z",
+      "harness": "claude",
+      "identity": {
+        "cwd": "df7e940f72aa93cbcb6d70cc35124b0767c7a0e353043c7c24b660ea9be7b952",
+        "kind": "389432cbf83f3d1b64029a75864ec96f8fd06451b4c99d7b28385d395d480bfa",
+        "model": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "onError": "a8ae35eaddff8b9970e3075d77d711798ddfa511a5391581aef83e1a8ebbf64f",
+        "option.isolation": "cd28dab5321c1d3031e52e50cf1d8a3f5db1f8b1088046c8025efb84bd02ba03",
+        "prompt": "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+        "reasoningEffort": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+        "schema": "a934cf7b045595a2ef88630d75931890c49e8bbe99e0f499a6089b4d2f1d1a7e"
+      },
+      "kind": "agent",
+      "launchStamp": 1,
+      "output": null,
+      "phase": null,
+      "request": {
+        "cwd": "/",
+        "environment": {
+          "set": [],
+          "sha256": "2427b8a3193f4941d731ebcc7f2ea9ae4029bd00b6f30c119edb89cc70dd7247",
+          "unset": []
+        },
+        "harness": "claude",
+        "isolation": "restricted",
+        "limits": {
+          "idleTimeoutMs": null,
+          "killGraceMs": null,
+          "maxBudgetUsd": 0.5,
+          "maxTurns": 10,
+          "sandbox": null,
+          "timeoutMs": 300000
+        },
+        "model": null,
+        "profile": "text",
+        "promptPreview": "x",
+        "promptSha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+        "revision": 1,
+        "structured": true,
+        "tools": []
+      },
+      "revision": 1,
+      "seq": 2,
+      "settleStamp": 2,
+      "startedAt": "2026-12-24T19:05:12.622Z",
+      "status": "failed",
+      "wakeAt": null
+    }
+  },
+  "updatedAt": "2026-12-24T19:05:12.725Z",
+  "workflow": {
+    "fingerprint": "fbd16d6260602af37e4f87392b8a896e7059d0ac8694532f2cd0e55d76565838",
+    "identity": {
+      "code": "schema-revision",
+      "engine": { "formatVersion": 6, "version": "0.0.0" },
+      "files": {},
+      "inputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2",
+      "outputSchema": "199490fad0bd9dd1925ebbce2ed02f949ef0396fcbabcd41baa5ffa3b1ea49b2"
+    },
+    "name": "schema-revision",
+    "version": "1"
+  }
+}

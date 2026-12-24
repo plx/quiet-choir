@@ -239,6 +239,13 @@ import { resolveReview, reviewCall, reviewUsage, type ReviewedCommits } from './
 import type { Review, ReviewTarget, ReviewingAgentClient } from './review-model.js';
 import { reviewAnswerSchema, reviewIdentityVersion, reviewSchema } from './review-schema.js';
 import { WorktreeGit } from '../../worktrees/git.js';
+import {
+  reportObstacle,
+  sameButForSchema,
+  savedReport,
+  takeUpReport,
+  type SavedReport,
+} from './saved-report.js';
 import { promptRoots } from '../prompts/check.js';
 import { promptOptionsAsText, promptTemplateOf } from '../prompts/prompt.js';
 import { HarnessError, boundedResponse, harnessEvidence } from './harness-error.js';
@@ -908,6 +915,32 @@ function endedAfterReport(
         : `The session was over without an accepted report, and the program did not end well: ${cause}`,
     ],
   };
+}
+
+/**
+ * Keep the agent's last message as evidence. An attempt whose last report was refused keeps that
+ * report instead, because a later schema may accept it (`saved-report.ts`).
+ */
+function keepResponse(
+  attempt: AttemptRecord,
+  { rawText, responseTruncated }: ReturnType<typeof boundedResponse>,
+): void {
+  const { report } = attempt;
+  if (report && report.rejected > 0 && !report.accepted && !report.declined) return;
+  attempt.response = rawText;
+  attempt.responseTruncated = responseTruncated;
+}
+
+/**
+ * A saved answer as the schema parses it, or undefined when the schema refuses it or cannot check it.
+ */
+function acceptedAnswer<T>(schema: z.ZodType<T>, value: JsonValue): { output: T } | undefined {
+  try {
+    const parsed = schema.safeParse(value);
+    return parsed.success ? { output: parsed.data } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The refusal for a non-resume execution onto an ID that already has a run. */
@@ -2045,6 +2078,14 @@ export async function runWorkflow<
       return options.signal.reason instanceof RunInterruptedError ? 'interruption' : 'cancellation';
     }
 
+    /** Tell why a resume starts a session although an accepted report was saved. */
+    function noteUnusedReport(id: string, { attempt, accepted }: SavedReport, why: string): void {
+      if (accepted)
+        replayWarnings.push(
+          `Step ${id}: the accepted report of attempt ${String(attempt.attempt)} is not used, because ${why}.`,
+        );
+    }
+
     async function budgetAdmission(
       id: string,
       step: StepRecord,
@@ -2442,8 +2483,26 @@ export async function runWorkflow<
       await beforeLive(id, step);
       const agent = kind === 'agent';
       const session: SessionDefinition = { ...execution, fingerprint: stepFingerprint };
+      // A report of the last session finishes the step in the first turn of the loop, without an
+      // agent. A further turn starts a session.
+      let reported = prior && spec.reported?.(prior);
+      let reopened: WorktreeLease | undefined;
+      if (reported && isolation && !rehearsalWorktrees) {
+        const { attempt } = reported.report;
+        // Before anything else waits: another step on the same handle would reset the checkout.
+        reopened = await worktrees.reopen(id, isolation.value, isolation.cwd, attempt, signal);
+        if (!reopened) {
+          noteUnusedReport(id, reported.report, 'its checkout is gone or was used again');
+          reported = undefined;
+        }
+      }
+      // The attempt releases it too. This is for an end before that.
+      using cleanup = new DisposableStack();
+      cleanup.defer(() => reopened?.release());
       for (let attempt = 1; ; attempt++) {
         signal.throwIfAborted();
+        const finishing = reported;
+        reported = undefined;
         // Captured before budget admission: a saturated limiter's queue wait is part of the
         // attempt's and step's persisted timing, not just the work after admission clears.
         const attemptStartedAt = new Date().toISOString();
@@ -2452,7 +2511,7 @@ export async function runWorkflow<
         // Ends this attempt's share of the active attempts that a run-budget refusal waits for.
         let finished: (() => void) | undefined;
         try {
-          if (observedRequest) {
+          if (observedRequest && !finishing) {
             // Before admission: the step's own attempts decide this, and nothing can add to them.
             const spent = stepSessionRefusal(step.attemptHistory, session, stepLimit);
             if (spent) budget.refuseStep(id, spent, failedBefore && priorRootStep !== id);
@@ -2528,10 +2587,11 @@ export async function runWorkflow<
             }
           }
 
-          step.attempts++;
+          if (!finishing) step.attempts++;
           step.status = 'running';
           step.error = null;
           delete step.warnings;
+          if (finishing) step.warnings = [takeUpReport(step, finishing.report)];
           step.errorStack = null;
           step.phase = observedPhase?.title ?? null;
           step.request = observedRequest;
@@ -2540,11 +2600,11 @@ export async function runWorkflow<
           if (observedExec) step.exec = structuredClone(observedExec);
           else delete step.exec;
           delete step.execError;
-          step.startedAt = attemptStartedAt;
+          step.startedAt = finishing?.report.attempt.startedAt ?? attemptStartedAt;
           step.finishedAt = null;
           step.durationMs = null;
           delete step.cancelledBy;
-          const attemptRecord: AttemptRecord = {
+          const attemptRecord: AttemptRecord = finishing?.report.attempt ?? {
             ...structuredClone(execution),
             attempt: step.attempts,
             fingerprint: stepFingerprint,
@@ -2561,9 +2621,22 @@ export async function runWorkflow<
             // Until its harness is called. A crash before that leaves this reason in the record.
             ...(agent ? { endedBy: 'no-session' as const } : {}),
           };
-          if (step.harness === 'claude')
-            attemptRecord.requestedSessionId = deriveAgentSessionId(sessionSalt, id, step.attempts);
-          (step.attemptHistory ??= []).push(attemptRecord);
+          if (!finishing) {
+            if (step.harness === 'claude')
+              attemptRecord.requestedSessionId = deriveAgentSessionId(
+                sessionSalt,
+                id,
+                step.attempts,
+              );
+            (step.attemptHistory ??= []).push(attemptRecord);
+          }
+          // An agent that ended in an earlier execution keeps the times it had.
+          const end = (): void => {
+            step.finishedAt = attemptRecord.finishedAt ??= new Date().toISOString();
+            step.durationMs = attemptRecord.durationMs ??= finishing
+              ? null
+              : Math.max(0, Math.round(performance.now() - attemptStarted));
+          };
           await save(undefined, kind === 'sleep' || agent);
           let lease: WorktreeLease | undefined;
           // Whether the command ran, for a failure around it: worktree Git and setup fail a
@@ -2602,7 +2675,7 @@ export async function runWorkflow<
           try {
             try {
               signal.throwIfAborted();
-              emit('step.started', id, step);
+              if (!finishing) emit('step.started', id, step);
               const result = await inEffect.run(true, async () => {
                 let reporting = true;
                 const context: Omit<StepContext, 'exec'> = {
@@ -2637,8 +2710,8 @@ export async function runWorkflow<
                     attemptRecord,
                   );
                   lease = synthesized.lease;
-                  notifyWorktree(synthesized.event);
-                } else if (isolation)
+                  if (!finishing) notifyWorktree(synthesized.event);
+                } else if (isolation && !finishing)
                   lease = await worktrees.prepare(
                     id,
                     isolation.value,
@@ -2646,9 +2719,14 @@ export async function runWorkflow<
                     context,
                     step,
                     attemptRecord,
+                    isolation.reports,
                   );
+                else if (attemptRecord.worktree) {
+                  lease = reopened;
+                  step.worktree = attemptRecord.worktree;
+                }
                 signal.throwIfAborted();
-                if (agent && execution.policy.transcripts !== 'off') {
+                if (agent && !finishing && execution.policy.transcripts !== 'off') {
                   try {
                     if (!storage.transcript)
                       throw new Error(
@@ -2678,17 +2756,19 @@ export async function runWorkflow<
                 });
                 try {
                   around.ran = undefined;
-                  const value = await action(
-                    { ...context, cwd: actionCwd, exec: innerExec.exec },
-                    step,
-                    attemptRecord,
-                    (release) => {
-                      releases.push(release);
-                    },
-                    transcript,
-                    admitted?.permit,
-                    stop.keepRunning,
-                  );
+                  const value = finishing
+                    ? await finishing.result(step)
+                    : await action(
+                        { ...context, cwd: actionCwd, exec: innerExec.exec },
+                        step,
+                        attemptRecord,
+                        (release) => {
+                          releases.push(release);
+                        },
+                        transcript,
+                        admitted?.permit,
+                        stop.keepRunning,
+                      );
                   if (kind === 'exec') around.ran = true;
                   return value;
                 } finally {
@@ -2764,16 +2844,17 @@ export async function runWorkflow<
                   evidence.diagnostics,
                 );
                 attemptRecord.sessionId = preserveFirstSessionId(attemptRecord, evidence.sessionId);
-                attemptRecord.response = evidence.rawText;
-                attemptRecord.responseTruncated = evidence.responseTruncated;
+                keepResponse(attemptRecord, evidence);
                 recordTranscript();
               }
               const checkpointProblem = checkpointProblems.includes(cause as CheckpointError);
               // The run stopped while this attempt waited for an agent slot.
               const refusal = agent && cause === budget.error ? budget.error : undefined;
-              if (agent && failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
-              else if (agent && stop.signal.aborted && !checkpointProblem)
-                attemptRecord.endedBy ??= scopeEnd(stop.signal);
+              if (agent && !finishing) {
+                if (failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
+                else if (stop.signal.aborted && !checkpointProblem)
+                  attemptRecord.endedBy ??= scopeEnd(stop.signal);
+              }
               const spentWindow = agent
                 ? budget.spentWindow(readRateLimit(attemptRecord.diagnostics))
                 : undefined;
@@ -2839,11 +2920,7 @@ export async function runWorkflow<
               attemptRecord.errorKind = outcome.kind;
               attemptRecord.failureOrigin = classification.origin;
               attemptRecord.status = classification.status;
-              step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
-              step.durationMs = attemptRecord.durationMs = Math.max(
-                0,
-                Math.round(performance.now() - attemptStarted),
-              );
+              end();
               attemptRecord.error = step.error;
               if (cause instanceof ExecError) {
                 step.execError = structuredClone(cause.diagnostics);
@@ -2858,7 +2935,7 @@ export async function runWorkflow<
                 emit('agent.finished', id, step, {
                   harness: step.harness ?? kind,
                   outcome: classification.status,
-                  durationMs: attemptRecord.durationMs,
+                  durationMs: attemptRecord.durationMs ?? null,
                   sessionId: attemptRecord.sessionId ?? attemptRecord.requestedSessionId ?? null,
                   ...(attemptRecord.usage ? { usage: attemptRecord.usage } : {}),
                   diagnostics: attemptRecord.diagnostics ?? {},
@@ -2935,14 +3012,11 @@ export async function runWorkflow<
             if (agent) {
               delete attemptRecord.response;
               delete attemptRecord.responseTruncated;
-              delete attemptRecord.report?.accepted?.value;
+              // The step's output holds the answer now.
+              for (const { report } of step.attemptHistory ?? []) delete report?.accepted?.value;
             }
             lease?.completed();
-            step.finishedAt = attemptRecord.finishedAt = new Date().toISOString();
-            step.durationMs = attemptRecord.durationMs = Math.max(
-              0,
-              Math.round(performance.now() - attemptStarted),
-            );
+            end();
             await save(
               `Step ${id} completed but its checkpoint write failed; resume may repeat it unless a later save recovers the result`,
             );
@@ -2960,10 +3034,8 @@ export async function runWorkflow<
                 )
                   step.output['diagnostics'] = jsonValue(attemptRecord.diagnostics);
               } catch (error) {
-                // The attempt's action may have set warnings since the reset above; TS cannot see it.
-                const warnings = step.warnings as readonly string[] | undefined;
                 step.warnings = [
-                  ...(warnings ?? []),
+                  ...(step.warnings ?? []),
                   `Could not remove successful transcript: ${message(error)}`,
                 ];
               }
@@ -2974,7 +3046,7 @@ export async function runWorkflow<
               emit('agent.finished', id, step, {
                 harness: step.harness ?? kind,
                 outcome: 'completed',
-                durationMs: attemptRecord.durationMs,
+                durationMs: attemptRecord.durationMs ?? null,
                 sessionId: metadata.sessionId,
                 usage: metadata.usage,
                 diagnostics: metadata.diagnostics ?? {},
@@ -3534,6 +3606,49 @@ export async function runWorkflow<
                 (applied as Readonly<Record<string, unknown>>)[key] !== value,
             ),
           );
+          /** What the step warns about the tools that its program refused, if it said a number. */
+          const denialWarning = (
+            count: unknown,
+            diagnostics: AgentDiagnostics | undefined,
+          ): string | undefined => {
+            if (typeof count !== 'number' || count <= 0) return undefined;
+            const tools = diagnostics?.['deniedTools'];
+            const names = Array.isArray(tools)
+              ? tools.filter((tool) => typeof tool === 'string').join(', ')
+              : '';
+            return `Role ${profile.name}: ${String(count)} permission denials reported${names ? ` (${names})` : ''}.`;
+          };
+          /** The result of a step whose answer has just been accepted, or was in a saved report. */
+          const answered = async (step: StepRecord, attempt: AttemptRecord, output: T) => {
+            const diagnostics = (attempt.diagnostics ??= {});
+            // The answer is in the record; only a failed attempt keeps what the agent handed in.
+            // Files that cannot be removed go with the run, and are no reason to fail finished work.
+            if (attempt.report)
+              await storage
+                .artifacts(id, attempt.attempt)
+                .then((path) => rm(join(path, 'report'), { recursive: true, force: true }))
+                .catch(() => undefined);
+            // Only a completed attempt with a known count warns; adapters that report no
+            // count (registered, rehearsal, fixture) never do.
+            if (
+              profile.expectsToolUse === true &&
+              diagnostics['toolUses'] === 0 &&
+              exposesTools(harness, request.options)
+            )
+              step.warnings = [
+                ...(step.warnings ?? []),
+                `no-tool-use: Role ${profile.name} expects tool use, but the ${harness} attempt completed without a tool call.`,
+              ];
+            return {
+              output,
+              diagnostics,
+              sessionId: attempt.sessionId ?? null,
+              usage: (attempt.usage ??= normalizeUsage(null, request.options.model ?? null)),
+              ...(step.worktree
+                ? { worktree: { base: step.worktree.base, commit: null, ref: null, files: [] } }
+                : {}),
+            };
+          };
           request = { ...request, options: { ...applied, ...imposed } };
           // A registered schema has parsed these options already, and parsing its output would apply
           // its transforms again: check the authored input with the values policy changes instead.
@@ -3719,6 +3834,10 @@ export async function runWorkflow<
                       schema,
                       record: (attempt.report = { rejected: 0 }),
                       save: () => save(`Could not save a report of step ${id}`),
+                      onRefused: ({ rawText, responseTruncated }) => {
+                        attempt.response = rawText;
+                        attempt.responseTruncated = responseTruncated;
+                      },
                       onVerdict: (summary) => {
                         invocation.onProgress?.({ kind: 'status', summary });
                       },
@@ -3843,8 +3962,7 @@ export async function runWorkflow<
                       : normalizeUsage(evidence.usage, request.options.model ?? null);
                   attempt.diagnostics = mergeDiagnostics(attempt.diagnostics, evidence.diagnostics);
                   attempt.sessionId = preserveFirstSessionId(attempt, evidence.sessionId);
-                  attempt.response = evidence.rawText;
-                  attempt.responseTruncated = evidence.responseTruncated;
+                  keepResponse(attempt, evidence);
                 }
                 if (error instanceof HarnessError) {
                   const denials = error.permissionDenials ?? 0;
@@ -3864,9 +3982,7 @@ export async function runWorkflow<
               attempt.usage = normalizeUsage(response.usage, request.options.model ?? null);
               if (reviewing) attempt.usage = reviewUsage(attempt.usage);
               attempt.sessionId = preserveFirstSessionId(attempt, response.sessionId);
-              const evidence = boundedResponse(response.text);
-              attempt.response = evidence.rawText;
-              attempt.responseTruncated = evidence.responseTruncated;
+              keepResponse(attempt, boundedResponse(response.text));
               attempt.diagnostics = agentDiagnosticsSchema.parse({
                 ...mergeDiagnostics(attempt.diagnostics, {
                   ...(response.turns === undefined ? {} : { turns: response.turns }),
@@ -3879,12 +3995,8 @@ export async function runWorkflow<
                 ...(transcript ? { transcript: transcript.snapshot() } : {}),
               });
               if (response.warnings !== undefined) step.warnings = [...response.warnings];
-              if ((response.permissionDenials ?? 0) > 0) {
-                const tools = response.diagnostics?.['deniedTools'];
-                const deniedNames = Array.isArray(tools)
-                  ? tools.filter((tool) => typeof tool === 'string').join(', ')
-                  : '';
-                const warning = `Role ${profile.name}: ${String(response.permissionDenials)} permission denials reported${deniedNames ? ` (${deniedNames})` : ''}.`;
+              const warning = denialWarning(response.permissionDenials, attempt.diagnostics);
+              if (warning !== undefined) {
                 step.warnings = [...(step.warnings ?? []), warning];
                 if (onPermissionDenied === 'fail')
                   throw new HarnessError({
@@ -3919,37 +4031,31 @@ export async function runWorkflow<
               } catch (error) {
                 if (error instanceof z.ZodError)
                   attempt.validationIssues = jsonValue(error.issues) as JsonValue[];
-                // The answer that was refused, not the message after it.
-                const rejected = gate?.rejected();
-                if (rejected) {
-                  attempt.response = rejected.rawText;
-                  attempt.responseTruncated = rejected.responseTruncated;
-                }
                 throw error;
               }
-              // The answer is in the record; only a failed attempt keeps what the agent handed in.
-              // Files that cannot be removed go with the run, and are no reason to fail finished work.
-              if (gate)
-                await rm(gate.directory, { recursive: true, force: true }).catch(() => undefined);
-              // Only a completed attempt with a known count warns; adapters that report no
-              // count (registered, rehearsal, fixture) never do.
-              if (
-                profile.expectsToolUse === true &&
-                attempt.diagnostics['toolUses'] === 0 &&
-                exposesTools(harness, request.options)
-              )
-                step.warnings = [
-                  ...(step.warnings ?? []),
-                  `no-tool-use: Role ${profile.name} expects tool use, but the ${harness} attempt completed without a tool call.`,
-                ];
+              return answered(step, attempt, output);
+            },
+            reported: (prior) => {
+              const report = savedReport(prior);
+              if (!structured || !report) return undefined;
+              const { attempt, value } = report;
+              const answer = acceptedAnswer(schema, value);
+              const obstacle = !sameButForSchema(prior, attempt, { ...execution, identity })
+                ? 'its definition has changed'
+                : (reportObstacle(record, id, report) ??
+                  (answer ? undefined : 'the current schema refuses it'));
+              if (obstacle !== undefined) noteUnusedReport(id, report, obstacle);
+              if (obstacle !== undefined || !answer) return undefined;
               return {
-                output,
-                diagnostics: attempt.diagnostics,
-                sessionId: attempt.sessionId,
-                usage: attempt.usage,
-                ...(step.worktree
-                  ? { worktree: { base: step.worktree.base, commit: null, ref: null, files: [] } }
-                  : {}),
+                report,
+                result: (step) => {
+                  const warning = denialWarning(
+                    attempt.diagnostics?.['permissionDenials'],
+                    attempt.diagnostics,
+                  );
+                  if (warning !== undefined) step.warnings = [...(step.warnings ?? []), warning];
+                  return answered(step, attempt, answer.output);
+                },
               };
             },
             identity,
@@ -3961,7 +4067,13 @@ export async function runWorkflow<
             legacySchema: legacyAgentResultSchema(schema),
             ...(isolation === undefined
               ? {}
-              : { isolation: { value: isolation, cwd: request.cwd } }),
+              : {
+                  isolation: {
+                    value: isolation,
+                    cwd: request.cwd,
+                    reports: answerBy === 'report',
+                  },
+                }),
           });
           return select(result);
         });

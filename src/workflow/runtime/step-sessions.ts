@@ -12,11 +12,13 @@
  * - A step stops at the limit, or at its call's `retry.maxAttempts` when that is higher.
  * - It also stops after two equal failures in a row, unless the limit was raised above the default.
  *
- * ESLint keeps this module free of runtime imports other than the transient kinds.
+ * ESLint keeps this module free of runtime imports other than the transient kinds and the rules for
+ * saved reports.
  */
+import { usableReport } from './saved-report.js';
 import { isTransientErrorKind } from './step-error.js';
 import type { ErrorKind } from './model.js';
-import type { AttemptRecord, StepRecord } from './record.js';
+import type { AttemptRecord, RunRecord } from './record.js';
 import type { RootCause } from './fan-out.js';
 import type { RecoveryCause } from './recovery-hint.js';
 import type { RunBudgetPolicy, RunBudgetStop } from './run-budget.js';
@@ -293,8 +295,7 @@ function remedy(kind: ErrorKind | null, stepId: string): string {
 }
 
 /** What {@link failedStepAdvice} and {@link resumeAdvice} read of a run. */
-interface AdvisedRun {
-  readonly steps: Readonly<Record<string, StepRecord>>;
+interface AdvisedRun extends Pick<RunRecord, 'steps' | 'worktrees'> {
   readonly runBudget?: RunBudgetPolicy;
   readonly rootCause?: RootCause | null;
   readonly budgetStop?: RunBudgetStop;
@@ -315,6 +316,11 @@ export interface StepAdvice {
   readonly newCount: boolean;
   /** Set when a resume without a change is refused: the flag value that admits one. */
   readonly nextLimit?: number;
+  /**
+   * Set when the last session's last report was refused and is saved: if only the schema changes and
+   * accepts it, a resume finishes the step without a session (`saved-report.ts`).
+   */
+  readonly refusedReport?: true;
 }
 
 function adviceFor(stepId: string, errorKind: ErrorKind | null, nextLimit?: number): StepAdvice {
@@ -345,7 +351,10 @@ export function failedStepAdvice(
   const { budgetStop: stop, rootCause } = run;
   if (cause?.kind === 'budget')
     return stop?.metric === 'maxStepAgentAttempts'
-      ? adviceFor(stop.stepId, stop.errorKind ?? null, stop.nextLimit ?? stop.observed + 1)
+      ? {
+          ...adviceFor(stop.stepId, stop.errorKind ?? null, stop.nextLimit ?? stop.observed + 1),
+          ...refusedReport(run, stop.stepId),
+        }
       : undefined;
   return cause?.kind === 'effect' && rootCause?.stepId != null
     ? stepAdvice(run, rootCause.stepId)
@@ -367,20 +376,27 @@ export function resumeAdvice(run: AdvisedRun): StepAdvice | undefined {
   return highest;
 }
 
+/** The mark of an advice whose step has a refused report. */
+function refusedReport(run: AdvisedRun, stepId: string): Pick<StepAdvice, 'refusedReport'> {
+  return usableReport(run, stepId)?.accepted === false ? { refusedReport: true } : {};
+}
+
 /**
  * What to do about an unfinished agent step, from its saved attempts and the definition of the last
- * one. Undefined for any other step, and while a plain resume is good advice: the failure can pass,
- * and the step has sessions left.
+ * one. Undefined for any other step, and while a plain resume is good advice: a saved report finishes
+ * the step, or the failure can pass and the step has sessions left.
  */
 function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
   const step = Object.hasOwn(run.steps, stepId) ? run.steps[stepId] : undefined;
   const last = step?.attemptHistory?.at(-1);
   if (step === undefined || !last?.request) return undefined;
+  if (usableReport(run, stepId)?.accepted) return undefined;
   const limit = stepAgentAttemptLimit(run.runBudget);
   const refusal = stepSessionRefusal(step.attemptHistory, last, limit);
-  if (refusal !== undefined) return refusalAdvice(stepId, refusal);
+  if (refusal !== undefined)
+    return { ...refusalAdvice(stepId, refusal), ...refusedReport(run, stepId) };
   const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
   return step.status !== 'failed' || isTransientErrorKind(errorKind)
     ? undefined
-    : adviceFor(stepId, errorKind);
+    : { ...adviceFor(stepId, errorKind), ...refusedReport(run, stepId) };
 }

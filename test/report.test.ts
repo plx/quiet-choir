@@ -72,8 +72,9 @@ const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0.01 };
 function gate(schema: z.ZodType = Plan) {
   const record: AttemptReport = { rejected: 0 };
   const save = vi.fn(() => Promise.resolve());
-  const judge = new ReportGate({ directory: '/nowhere', schema, record, save });
-  return { judge, record, save };
+  const onRefused = vi.fn();
+  const judge = new ReportGate({ directory: '/nowhere', schema, record, save, onRefused });
+  return { judge, record, save, onRefused };
 }
 
 describe('the gate', () => {

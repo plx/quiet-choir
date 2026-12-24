@@ -27,6 +27,7 @@ import type {
 } from './model.js';
 import type { PhaseInfo, RequestSummary } from './observability-model.js';
 import type { AttemptRecord, StepRecord } from './record.js';
+import type { SavedReport } from './saved-report.js';
 import type { ResolvedWorktree } from './worktree-schema.js';
 
 /** What every kind takes. */
@@ -52,6 +53,13 @@ interface EffectBase<T> {
    * (a phase captured as null when the operation was called) is recorded as null.
    */
   readonly phase?: PhaseInfo | null;
+}
+
+/** A report of an earlier session that finishes the step as it is defined now (ADR 0071). */
+export interface ReportedOutcome<T> {
+  readonly report: SavedReport;
+  /** The step's result with it, in place of a run of `action`. */
+  readonly result: (step: StepRecord) => Promise<T>;
 }
 
 /** Every field that only some kinds take. A field added here is forbidden until an arm names it. */
@@ -82,7 +90,14 @@ interface KindFields<T, TMode extends ErrorMode> {
   /** The kinds that `onError: 'return'` throws instead of settling; policy, never identity. */
   readonly throwOn: readonly ErrorKindFilter[];
   /** The checkout the effect runs in; an agent's captured change joins its result. */
-  readonly isolation: { readonly value: ResolvedWorktree; readonly cwd: string };
+  readonly isolation: {
+    readonly value: ResolvedWorktree;
+    readonly cwd: string;
+    /** An agent answers with a report, so a later execution may have to capture the checkout. */
+    readonly reports?: boolean;
+  };
+  /** What the last session of the unfinished step handed in, when it still answers the call. */
+  readonly reported: (prior: StepRecord) => ReportedOutcome<T> | undefined;
   /** Why a file effect's path did not resolve, so that `identity` holds its lexical path. */
   readonly unresolvedPath: Error;
 }
@@ -110,7 +125,7 @@ export type EffectSpec<T, TMode extends ErrorMode> =
       TMode,
       'agent',
       'dependencies' | 'identity' | 'request' | 'legacyDependencies' | 'legacySchema',
-      'onError' | 'throwOn' | 'isolation'
+      'onError' | 'throwOn' | 'isolation' | 'reported'
     >
   | EffectArm<T, TMode, 'exec', 'identity' | 'exec', 'meta' | 'onError' | 'isolation'>
   | EffectArm<T, TMode, 'step', 'dependencies' | 'local', 'onError' | 'throwOn' | 'isolation'>

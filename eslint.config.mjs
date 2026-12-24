@@ -256,7 +256,7 @@ export default defineConfig(
     },
   },
   {
-    // Pure decision modules: no I/O, clock or store. Values come only from the two allowlisted
+    // Pure decision modules: no I/O, clock or store. Values come only from the allowlisted
     // siblings; everything else must be `import type`.
     files: [
       'src/workflow/runtime/access-class.ts',
@@ -265,6 +265,7 @@ export default defineConfig(
       'src/workflow/runtime/harness-config-decision.ts',
       'src/workflow/runtime/launch-leftover-decision.ts',
       'src/workflow/runtime/step-sessions.ts',
+      'src/workflow/runtime/saved-report.ts',
       'src/workflow/loader/start-readiness.ts',
       'src/workflow/loader/prune-selection.ts',
       'src/workflow/loader/root-selection.ts',
@@ -283,10 +284,11 @@ export default defineConfig(
                 '!./step-error.js',
                 '!./configuration-error.js',
                 '!./access-class.js',
+                '!./saved-report.js',
               ],
               allowTypeImports: true,
               message:
-                'Pure decision modules (access classes, replay decisions, recovery decisions, recovery hints, harness configuration decisions, removal decisions, leftover launch directories, step session limits, start readiness, prune selection, project-root selection) must stay free of I/O: import values only from ./step-error.js, ./configuration-error.js and ./access-class.js; everything else must be import type.',
+                'Pure decision modules (access classes, replay decisions, recovery decisions, recovery hints, harness configuration decisions, removal decisions, leftover launch directories, step session limits, saved reports, start readiness, prune selection, project-root selection) must stay free of I/O: import values only from ./step-error.js, ./configuration-error.js, ./access-class.js and ./saved-report.js; everything else must be import type.',
             },
           ],
         },

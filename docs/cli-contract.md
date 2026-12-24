@@ -12,8 +12,11 @@ a run with current ownership diagnostics, validate returns workflow metadata wit
 returns a compatible comparison in `check`. `inspect --json --summary` returns the compact
 dashboard, including the completed run's `output` (null otherwise), an `agents` roll-up and, when an
 attempt reported Claude subscription rate-limit windows, a per-harness `rateLimits` map, and, when
-the latest execution was refused by a run cap, its saved `budgetStop`. When a flag, `RunOptions` or
-the workflow sets how [new checkouts](worktrees.md#which-value-counts) are prepared, it also has
+the latest execution was refused by a run cap, its saved `budgetStop`. While the run is not running,
+`savedReports` lists the unfinished agent steps whose last session handed in a
+[report that a resume may use](harness-controls.md#what-a-resume-does-with-a-saved-report), as
+`{stepId, accepted}`; the key is absent when there is none. When a flag, `RunOptions` or the
+workflow sets how [new checkouts](worktrees.md#which-value-counts) are prepared, it also has
 `configuration`, a list with one entry per source that sets something:
 `{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`, where `effective: true` marks
 the value that counts. A step's `worktree` has `copied: {names, omitted?}` when ignored files were
@@ -647,11 +650,13 @@ this build cannot fully read adds the `record_schema` fields
 ([record schema revision](storage.md#record-schema-revision)), and a saved input the current schema
 cannot restore adds `reason: "input_not_restorable"` and `canResupplyInput`. `check-resume` takes no
 `--input`: it checks a resume that omits it, so its advice names `execute --resume … --input`. Its
-compatible success retains `check`. `execute --resume --accept-code-change` (and
-`resume --accept-code-change`) first replays the accepted body against a disposable copy of the
-record. When that replay reaches a completed or settled-failed step whose identity changed, the
-command refuses with `run.incompatible` (exit 3) before writing anything: `error.details.divergent`
-is `[{stepId, components}]` for the first such step, and `error.details.next` holds one argv array,
+compatible success retains `check`. The comparison has the `savedReports` of `inspect` too, when a
+resume can go on, and its message says what the resume does with them.
+`execute --resume --accept-code-change` (and `resume --accept-code-change`) first replays the
+accepted body against a disposable copy of the record. When that replay reaches a completed or
+settled-failed step whose identity changed, the command refuses with `run.incompatible` (exit 3)
+before writing anything: `error.details.divergent` is `[{stepId, components}]` for the first such
+step, and `error.details.next` holds one argv array,
 `LAUNCHER workflow execute FILE --fork-from RUN --reuse matching --invalidate STEP --run-id <NEW_RUN_ID> --state-dir DIR`,
 built behind the same launcher as `resumeCommand` with a placeholder for the new run ID. When the
 replay instead finishes without revisiting a completed step, settled map or completed or settled
@@ -945,7 +950,9 @@ Every failure document has a top-level `next` array, and `inspect --json --summa
 `list --full`) summaries carry one too; compact `list` rows do not. Each entry is
 `{why: string, argv: string[]}`: run `argv` directly, without a shell, after substituting its
 placeholders. Text inspect and human failure messages print each entry as
-`Next: <shell-quoted argv>  (why)`.
+`Next: <shell-quoted argv>  (why)`. The `why` of a resume entry also names the steps that a
+[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) finishes without a new
+session, or says what a changed schema does for a refused one.
 
 | Source                                                | Entries                                                                                                                   |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |

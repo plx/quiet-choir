@@ -152,7 +152,9 @@ limit, overload or refused login before any work, and a session that another ste
 deadline stops none: a running session finishes, and one that still waited does not start.
 `attemptHistory[].endedBy` says what stopped an attempt from outside. A workflow that catches a
 failure and goes on repeats the call at every resume and reaches the limit too; use
-`onError: 'return'`.
+`onError: 'return'`. A resume that finishes a step with a
+[saved report](agent-calls.md#what-a-resume-does-with-a-saved-report) starts no session and is never
+refused.
 
 ## Subscription rate-limit windows
 

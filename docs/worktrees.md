@@ -102,12 +102,15 @@ paths do not. Relative `cwd` retains its position within the source repository, 
 run starts in a monorepo subdirectory.
 
 Every attempt receives a fresh directory. Failed, timed-out, and cancelled attempts are retained
-according to policy, never reused for a later per-call attempt. Only a validated successful result
-is captured. The runtime stages tracked and untracked files, honors Git ignores, leaves out what
-[prepared the checkout](#what-capture-leaves-out) and the `worktrees.captureExclude` patterns (see
-[cache policy](#cache-policy-and-cleanup)), creates a snapshot commit with a fixed identity, and
-pins it under `refs/quiet-choir/<run>/<namespace>/…`. Hooks and commit signing are disabled for
-these internal Git operations. The agent need not run Git commits.
+according to policy, never reused for a later per-call attempt. A resume can still capture the
+checkout that the last session left when its
+[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) finishes the step. Only a
+validated successful result is captured. The runtime stages tracked and untracked files, honors Git
+ignores, leaves out what [prepared the checkout](#what-capture-leaves-out) and the
+`worktrees.captureExclude` patterns (see [cache policy](#cache-policy-and-cleanup)), creates a
+snapshot commit with a fixed identity, and pins it under `refs/quiet-choir/<run>/<namespace>/…`.
+Hooks and commit signing are disabled for these internal Git operations. The agent need not run Git
+commits.
 
 An isolated `object()` or `text()` result includes `worktree: { base, commit, ref, files }`. It is
 always there on a call that passes `worktree`: live, on replay and in the `ok` value of

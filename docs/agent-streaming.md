@@ -131,11 +131,15 @@ copied into diagnostics; raw transcripts can contain them.
 Failed attempts retain session, usage, error/stack/category, diagnostics, and available rejected
 response text (up to 256 KiB, with `responseTruncated`). Local Zod failures also retain
 `validationIssues`, and an attempt with `answerBy: 'report'` its `report`
-([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). Every
-retry appends a new attempt; later success preserves earlier evidence. `failedAttempts` remains a
-compatibility usage view. Missing/interrupted usage stays unknown. See
-[usage and budgets](usage-and-budgets.md) for normalized categories, run totals and admission gates;
-these are not a billing ledger.
+([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). When the
+last report of an attempt was refused, its `response` is that report, however the session ended, and
+not the message after it. Every retry appends a new attempt; later success preserves earlier
+evidence. A resume that
+[finishes a step with a saved report](harness-controls.md#what-a-resume-does-with-a-saved-report)
+appends none: it completes the attempt that handed the report in, keeps its times and usage, and
+moves its error to a step warning. `failedAttempts` remains a compatibility usage view.
+Missing/interrupted usage stays unknown. See [usage and budgets](usage-and-budgets.md) for
+normalized categories, run totals and admission gates; these are not a billing ledger.
 
 Claude `onPermissionDenied: 'fail'` rejects a successful envelope that reports denied tools and
 lists their names. The default `warn` records them and prints a CLI warning. A raw call's selection

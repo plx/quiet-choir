@@ -254,6 +254,10 @@ the flag too, also for a run that was interrupted and only suspended. If the cau
 workflow, such as an expired login, the run cannot see that you fixed it, so then only the flag
 admits another session.
 
+A resume that finishes a step with a
+[saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) starts no session, so it
+is never refused, whatever limit or cap was reached.
+
 A workflow that catches the failure and goes on makes the call again at every resume, so it reaches
 the limit too. `onError: 'return'` saves the failure instead.
 
