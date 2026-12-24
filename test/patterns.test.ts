@@ -259,7 +259,7 @@ it('per-item pipeline resumes the failed stage and reuses sibling stages', async
   expect(harness.count('fix/1/check')).toBe(1);
 });
 
-it('per-stage limits bound one stage, free a failed permit and resume with one call', async () => {
+it('per-stage limits bound one stage, free failed permits and rerun only the failed calls', async () => {
   const files = ['a', 'b', 'c', 'd', 'e', 'f'];
   // Replies wait until `needed` calls of the stage run together, so the peaks do not need a timer.
   const stage = (needed: number) => {
@@ -270,6 +270,8 @@ it('per-stage limits bound one stage, free a failed permit and resume with one c
     return { active: 0, peak: 0, needed, full, release };
   };
   const stages = { find: stage(files.length), verify: stage(2) };
+  // The first two verify calls hold both permits and fail, so a permit that is kept stops the rest.
+  let failures = 2;
   const harness = new Fake(async ({ call }) => {
     const current = stages[call.stepId.endsWith('/find') ? 'find' : 'verify'];
     current.active++;
@@ -277,7 +279,7 @@ it('per-stage limits bound one stage, free a failed permit and resume with one c
     if (current.active === current.needed) current.release();
     await current.full;
     current.active--;
-    if (call.stepId === 'file/0/verify' && call.attempt === 1) throw new Error('Verify failed');
+    if (current === stages.verify && failures-- > 0) throw new Error('Verify failed');
     return call.stepId;
   });
   const setup = { ...options(), agentLimit: files.length, harness };
@@ -289,7 +291,7 @@ it('per-stage limits bound one stage, free a failed permit and resume with one c
   const result = await runWorkflow(stageLimits, { ...setup, resume: true });
   assertCompleted(result);
   expect(result.output).toEqual(files.map((_, index) => `file/${String(index)}/verify`));
-  expect(harness.calls).toHaveLength(2 * files.length + 1);
+  expect(harness.calls).toHaveLength(2 * files.length + 2);
 });
 
 it('bounded review/revise returns exhaustion as data and replays without new reviews', async () => {
