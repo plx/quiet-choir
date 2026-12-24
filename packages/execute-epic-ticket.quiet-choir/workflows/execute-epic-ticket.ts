@@ -110,6 +110,9 @@ export default defineWorkflow({
   roster,
   prompts: [prompts],
   children: [mergeDownPr],
+  // The package makes and installs its own checkouts. One that the runtime makes for it is only read.
+  worktrees: { files: 'off' },
+  hooks: { 'worktree.created': null },
   async run(ctx, A) {
     const E = A.epic;
     const reach = (stage: Stage): boolean => STAGES.indexOf(A.until) >= STAGES.indexOf(stage);

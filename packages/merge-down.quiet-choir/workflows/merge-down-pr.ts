@@ -124,6 +124,9 @@ export default defineWorkflow({
   output: MergeDownResult,
   roster,
   prompts: [prompts],
+  // The package makes and installs its own checkouts. One that the runtime makes for it is only read.
+  worktrees: { files: 'off' },
+  hooks: { 'worktree.created': null },
   async run(ctx, A) {
     const LOCAL = A.codexMode === 'local';
     const publishing = A.until === 'merge';
