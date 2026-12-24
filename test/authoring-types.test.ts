@@ -24,6 +24,7 @@ import {
   type IsolatedAgentResult,
   type JsonValue,
   type MapStepError,
+  type OptionsOf,
   type Settled,
   type WorkflowContext,
   type WorkflowDeclaration,
@@ -1015,6 +1016,42 @@ const openStrict = defineWorkflow({
     await ctx.agent('open').value('v', { prompt, mode: 'a', tools: ['read'] });
     return null;
   },
+});
+
+// A written schema type decides which keys a call may name, whatever the schema declares at run time.
+const textOnly = { revision: 1, capabilities: { structuredOutput: 'none' } } as const;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the case under test.
+const untypedOptions: z.ZodType<any> = z.object({ prompt: z.string(), mode: z.string() });
+const untyped = defineHarness({ ...textOnly, name: 'untyped', options: untypedOptions });
+const hiddenOptions: z.ZodType<{ prompt: string; [key: string]: unknown }> = z.object({
+  prompt: z.string(),
+  mode: z.string(),
+});
+const hidden = defineHarness({ ...textOnly, name: 'hidden', options: hiddenOptions });
+const writtenTypes = defineWorkflow({
+  ...base,
+  name: 'written-types',
+  harnesses: [untyped, hidden],
+  async run(ctx) {
+    await ctx.agent('untyped').text('t', { prompt, mode: 'a', cwd: 'docs', timeoutMs: 1 });
+    await ctx.agent('untyped').value('v', { prompt, mode: 'a', cwd: 'docs', timeoutMs: 1 });
+    ctx.agent('untyped').bind({ mode: 'a' });
+    // @ts-expect-error -- options typed any still require the prompt.
+    await ctx.agent('untyped').text('t', { mode: 'a' });
+
+    await ctx.agent('hidden').text('t', { prompt, cwd: 'docs', timeoutMs: 1 });
+    // @ts-expect-error -- the written type hides mode behind its index signature.
+    await ctx.agent('hidden').text('t', { prompt, mode: 'a' });
+    return null;
+  },
+});
+
+it('keeps every option of a harness whose schema is typed any (#872)', () => {
+  expectTypeOf<OptionsOf<typeof untyped>>().toBeAny();
+  // Never called.
+  const roster = () =>
+    defineRoster({ S: { harness: 'untyped', mode: 'a', model: 'x' } }, { harnesses: [untyped] });
+  expect([writtenTypes.name, typeof roster]).toEqual(['written-types', 'function']);
 });
 
 it('types the declared options of a harness whose schema accepts any key (#872)', () => {

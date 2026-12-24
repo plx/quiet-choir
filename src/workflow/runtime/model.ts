@@ -554,8 +554,8 @@ export type CallExcess<P, K> = Readonly<Record<Exclude<keyof P, K>, never>> &
  * inferred from the call, which type the result ({@link AgentResultOf}). `O` is taken without its
  * own `onError`: TypeScript infers nothing from an argument whose type equals a member of this
  * intersection, so a variable typed as the client's options would lose its error mode. The key is
- * remapped away because `Omit` would also drop the declared keys, `prompt` included, of a registered
- * harness whose option schema accepts any key.
+ * remapped away because `Omit` would also drop the required `prompt` of a registered harness whose
+ * option schema is typed `any`.
  */
 export type AgentCallOptions<O, X, P> = (O extends unknown
   ? { readonly [K in keyof O as K extends 'onError' ? never : K]: O[K] }

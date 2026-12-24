@@ -221,18 +221,21 @@ export type WorkflowHarnesses<H extends readonly HarnessDeclaration[]> = BuiltIn
 };
 
 /**
- * Options inferred from a harness package's runtime schema: its declared keys. The index signature
- * of a schema that accepts any key, such as `z.looseObject`, is left out, because registration makes
- * every option schema strict and because `Omit` keeps nothing but the signature of a type that has
- * one, which would lose the declared keys and their types.
+ * Options inferred from the type of a harness package's runtime schema: the keys that it declares.
+ * The index signature of a schema that accepts any key, such as `z.looseObject`, is left out, because
+ * registration makes every option schema strict and because `Omit` keeps nothing but the signature of
+ * a type that has one, which would lose the declared keys and their types. Options typed `any`
+ * declare no key to check, so they stay `any`.
  */
 export type OptionsOf<D> = D extends {
   /** Runtime option schema. */ readonly options: z.ZodType<infer O extends AgentOptions>;
 }
   ? O extends unknown
-    ? string extends keyof O
-      ? { [K in keyof O as string extends K ? never : K]: O[K] }
-      : O
+    ? 0 extends 1 & O
+      ? O
+      : string extends keyof O
+        ? { [K in keyof O as string extends K ? never : K]: O[K] }
+        : O
     : never
   : never;
 

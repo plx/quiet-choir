@@ -290,11 +290,11 @@ Register a third harness with
 `defineHarness({ name, revision, options, capabilities, createAdapter })` and
 `defineWorkflow({ harnesses: [definition], ... })`. The strict Zod object schema owns its option
 names (a schema that accepts any key, such as `z.looseObject`, is made strict, so a key it does not
-declare fails typecheck and validation), and its object-level refinements check each complete call
-after entry and default merging (roster entries are checked field by field); `ctx.agent(name)`
-infers options and removes structured methods when `structuredOutput: 'none'`. Claude/Codex
-shorthands remain available. A model-service option may be called `provider`; the request's harness
-name identifies the adapter instead.
+declare fails validation, and a key its type does not declare fails typecheck), and its object-level
+refinements check each complete call after entry and default merging (roster entries are checked
+field by field); `ctx.agent(name)` infers options and removes structured methods when
+`structuredOutput: 'none'`. Claude/Codex shorthands remain available. A model-service option may be
+called `provider`; the request's harness name identifies the adapter instead.
 
 `HarnessAdapter.invoke(request, signal, invocation?)` performs one attempt. Runtime calls supply the
 optional ownership context. Lookup is `RunOptions.adapters[name]`, then the legacy catch-all
