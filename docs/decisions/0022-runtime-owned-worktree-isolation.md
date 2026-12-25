@@ -625,6 +625,8 @@ session from the unknown edits of another one. A session that goes on made these
 - **Git's `index.lock` is deleted** when a checkout is taken over. A Git that was killed with its
   agent leaves it, and the capture would fail after the session has been paid for. No recorded
   program of the step is alive then, and nothing else uses this index. A `.git` file that the
-  session replaced is put back first (#967), because the lock would otherwise be the user's.
+  session replaced is put back first (#967), because the lock would otherwise be the user's. The
+  reset of a handle deletes it too, in submodules as well, but only after Git has refused to reset.
+  Before, every later step on the handle failed until somebody deleted the file.
 
 Commands and local steps have no session, so each of their attempts still starts clean.

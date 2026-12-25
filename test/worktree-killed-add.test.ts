@@ -387,18 +387,20 @@ it('cleans a handle whose checkout was killed when a later execution created it 
 });
 
 it.for(['mine', 'initializing the disk', ''])(
-  'keeps a killed checkout that the user locked with reason %j',
+  'completes a killed checkout that the user locked with reason %j, and keeps it',
   async (reason) => {
     const path = await killedCheckout(handle);
     await command('worktree', 'unlock', path);
     await command('worktree', 'lock', ...(reason ? ['--reason', reason] : []), path);
-    const files = await readdir(path);
-    await expect(runs.run(handle, { ...options(), resume: true })).rejects.toThrow('index.lock');
+    // Git was killed while it wrote the index, so its own lock is there too. That one is deleted.
+    expect(await runs.run(handle, { ...options(), resume: true })).toMatchObject({
+      status: 'completed',
+    });
     expect(await clean()).toMatchObject({
       directories: [],
       warnings: [expect.stringContaining('cannot remove a locked working tree')],
     });
-    expect(await readdir(path)).toEqual(files);
+    expect(await exists(join(path, 'file.txt'))).toBe(true);
     expect(await lockReason(path)).toBe(reason);
     expect(await registered()).toEqual([path]);
   },

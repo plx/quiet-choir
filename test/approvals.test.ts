@@ -462,10 +462,11 @@ describe('the commands', () => {
     cli,
   }) => {
     vi.stubEnv('CLAUDECODE', '1');
-    const repos = await Promise.all(
-      ['app', 'app/vendor/gone', 'other'].map((name) => repository(name)),
-    );
-    const [repo = '', gone = '', other = ''] = repos;
+    // One after the other: `git add` in the outer one fails while the inner one has no commit yet.
+    const repo = await repository('app');
+    const gone = await repository('app/vendor/gone');
+    const other = await repository('other');
+    const repos = [repo, gone, other];
     for (const each of repos) await saveApproval(join(each, '.git'), 'npm ci');
     const left = async () =>
       (await readApprovals()).approvals.map(({ gitDirectory }) => gitDirectory);
