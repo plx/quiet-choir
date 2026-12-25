@@ -56,10 +56,11 @@ const result = await ctx.codex.object('review', {
 ```
 
 The adapter runs
-`codex exec --json --sandbox read-only --config approval_policy="never" --ephemeral --color never --ignore-user-config --ignore-rules --config features.plugins=false -- -`
-by default. It does not expose interactive approvals or an unrestricted sandbox. Declare an editing
-entry with `sandbox: 'workspace-write'` for authorized editing tasks (under `requireGrants`, launch
-with `--grant Entry`). Add `worktree: true` for a fresh checkout on every attempt, or pass a
+`codex exec --json --sandbox read-only --config approval_policy="never" --color never --ignore-user-config --ignore-rules --config features.plugins=false -- -`
+by default, with more settings when the conversation is kept (see below). It does not expose
+interactive approvals or an unrestricted sandbox. Declare an editing entry with
+`sandbox: 'workspace-write'` for authorized editing tasks (under `requireGrants`, launch with
+`--grant Entry`). Add `worktree: true` for a fresh checkout on every attempt, or pass a
 `ctx.worktree` handle as `worktree` for serialized write/test/fix effects. Shard structurally
 disjoint files; isolate overlapping targets, concurrent runners, and retries unsafe on partial
 edits. See [worktrees](worktrees.md) for snapshots and explicit integration.
@@ -81,10 +82,14 @@ providers need explicit `config` or an inherited role. Authentication still uses
 [harness isolation](harness-isolation.md); the workflow's own TypeScript remains outside this
 boundary.
 
-Calls use `--ephemeral`, except [reviews](code-review.md#codex), so the native thread ID is
-correlation metadata and no local session transcript is persisted by Codex. quiet-choir separately
-retains capped private attempt transcripts and saves `thread.started` IDs immediately; see
-[streaming and attempt evidence](agent-streaming.md).
+Codex keeps the conversation of a call until its step is over, so that the next attempt can
+[go on with it](agent-calls.md#go-on-with-the-last-session) (`codex exec … resume THREAD_ID`). Such
+a call gets databases of its own in a temporary folder, and runs without Codex's memories
+(`features.memories=false`), also with `isolation: 'inherit'`; the call's own `config` can switch
+them on. With `transcripts: 'off'`, `retry.session: 'fresh'` or `instructions: 'none'` the adapter
+passes `--ephemeral`, and nothing is kept. [Reviews](code-review.md#codex) do not go on with a
+session. quiet-choir separately retains capped private attempt transcripts and saves
+`thread.started` IDs immediately; see [streaming and attempt evidence](agent-streaming.md).
 
 ## Codex's own code review
 

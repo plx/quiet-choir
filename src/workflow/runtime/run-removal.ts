@@ -43,6 +43,7 @@ import {
   runGeneration,
   type RunRecord,
 } from './store.js';
+import { conversationPaths, deleteConversation } from './conversation-files.js';
 import { cleanOwnedWorktrees } from './worktree-clean.js';
 import { deleteOwnedCache, ownedCacheExists } from './worktree-recovery.js';
 
@@ -118,6 +119,11 @@ export interface RunRemovalResult {
   readonly refsRemoved: readonly string[];
   /** Pinned refs that survive because `refs` was not requested. */
   readonly keptRefs: readonly string[];
+  /**
+   * What agent programs had kept in folders of their own, so that a resume could go on with an
+   * unfinished session (ADR 0074); absent when the run left none.
+   */
+  readonly conversations?: readonly string[];
   /** On-disk bytes of the run's files in the runs container, excluding worktree caches. */
   readonly bytes: number;
   /** Abandoned `.<runId>.<pid>.<uuid>.removing` directories swept (or, for a dry run, sweepable). */
@@ -288,6 +294,7 @@ async function planRemoval(
   const ledger = record.worktrees;
   const repoExists = ledger ? await exists(ledger.repo) : false;
   const refs = ledger && repoExists ? Object.keys(ledger.refs) : [];
+  const conversations = await eachConversation(record, conversationPaths);
   return {
     runId,
     stateDir,
@@ -308,13 +315,38 @@ async function planRemoval(
       .map((cache) => ({ path: cache.path, method: repoExists ? 'git' : 'direct' })),
     refsRemoved: options.refs ? refs : [],
     keptRefs: options.refs ? [] : refs,
+    ...(conversations.paths.length ? { conversations: conversations.paths } : {}),
     bytes: await runBytes(stateDir, runId),
     tombstones: await deadTombstones(stateDir),
-    warnings:
-      ledger && !repoExists && Object.keys(ledger.refs).length
+    warnings: [
+      ...(ledger && !repoExists && Object.keys(ledger.refs).length
         ? [`Repository ${ledger.repo} is gone; the run's pinned refs went with it.`]
-        : [],
+        : []),
+      ...conversations.warnings,
+    ],
   };
+}
+
+/**
+ * Apply `visit` to every conversation that the run's agent programs may have left, and collect the
+ * paths. One that fails becomes a warning: the run is removed all the same.
+ */
+async function eachConversation(
+  record: RunRecord,
+  visit: typeof conversationPaths,
+): Promise<{ readonly paths: string[]; readonly warnings: string[] }> {
+  const paths: string[] = [];
+  const warnings: string[] = [];
+  for (const [stepId, step] of Object.entries(record.steps))
+    for (const attempt of step.attemptHistory ?? [])
+      try {
+        paths.push(...(await visit(attempt)));
+      } catch (error) {
+        warnings.push(
+          `The conversation of step ${stepId}, attempt ${String(attempt.attempt)}, stays in ${String(attempt.conversation?.directory)}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+  return { paths: [...new Set(paths)], warnings };
 }
 
 function pick(refusal: ReturnType<typeof removalRefusal>): {
@@ -588,6 +620,10 @@ async function removeOwned(
         );
     }
   }
+  signal?.throwIfAborted();
+  // Before the record goes, because only it says where they are.
+  const conversations = await eachConversation(record, deleteConversation);
+  warnings.push(...conversations.warnings);
   await deleteRunFiles(owned, stateDir, runId, live);
   return {
     kind: 'removed',
@@ -597,6 +633,7 @@ async function removeOwned(
       dryRun: false,
       force,
       refs: context.refs,
+      ...(conversations.paths.length ? { conversations: conversations.paths } : {}),
       verdict: 'remove',
       removed: true,
       launchOnly: false,
@@ -975,7 +1012,7 @@ function notDamagedError(error: unknown): unknown {
 
 /** The warning of every unreadable removal: the record that named caches and refs is unread. */
 function unreadableWarning(runId: string): string {
-  return `The record of ${runId} could not be read, so rm removed none of the worktree caches or pinned refs it may name. Find leftover caches with git worktree list in the run's repository (git worktree prune drops their entries once deleted) and pinned refs with git for-each-ref refs/quiet-choir/${runId}/.`;
+  return `The record of ${runId} could not be read, so rm removed none of the worktree caches or pinned refs it may name. Find leftover caches with git worktree list in the run's repository (git worktree prune drops their entries once deleted) and pinned refs with git for-each-ref refs/quiet-choir/${runId}/. An unfinished agent step can also have left its conversation with its program, below ~/.claude/projects or ~/.codex/sessions.`;
 }
 
 /** Whether any launch may still be in flight; null (the directory changed under the scan) counts. */

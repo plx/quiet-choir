@@ -286,8 +286,8 @@ For transient retries, use one step ID with `retry` rather than a loop of throwi
 calls. `retry.on` limits retries to listed error kinds; `'transient'` stands for `rate-limit`,
 `overloaded`, `network`, `timeout`, and `idle-timeout`, and can be combined with other kinds. Omit
 `on` to retry all effect failures except cancellation, configuration, checkpoint-write, and
-`invalid-request` failures. An agent call then also leaves out what a new session would most likely
-repeat: `schema`, `no-report`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and
+`invalid-request` failures. An agent call then also leaves out what a further attempt would most
+likely repeat: `schema`, `no-report`, `turn-limit`, `budget-limit`, `output-limit`, `permission` and
 `authentication`. List a kind to retry it, or use `[]` to retry none. Two equal failures in a row,
 or three sessions of one step, end the retries of an agent call
 ([limit the sessions of one step](usage-budgets.md#limit-the-sessions-of-one-step)). `transient` is
@@ -296,8 +296,9 @@ cannot do the task, is never retried. Harness process failures (`process`, inclu
 failure such as a missing or non-executable binary), `authentication`, and `permission` are ordinary
 effect failures: they are settled under `onError: 'return'`, and `retry.on` should exclude them,
 except `permission` for an isolated call that [only reads](worktrees.md#calls-that-only-read). It is
-execution policy and can be changed on resume. Each attempt retains its error and category. Every
-agent retry starts a fresh session; previous filesystem edits remain.
+execution policy and can be changed on resume. Each attempt retains its error and category. An agent
+retry [goes on with the last session](agent-calls.md#go-on-with-the-last-session) unless the policy
+has `session: 'fresh'`; previous filesystem edits remain.
 
 Kinds include `timeout`, `idle-timeout` (no output for `idleTimeoutMs`), `rate-limit`, `overloaded`,
 `network` (no connection, or a lost one), `invalid-request`, `schema`, `no-report`, `declined`,

@@ -1,6 +1,7 @@
 // A model that says what a script tells it, for real CLIs on loopback. No upstream transport exists
 // here. A step is `{ text }`, `{ tool, input }` or `{ tools: [{ tool, input }, ...] }`; `tool` names
-// a tool as Claude Code offers it, or its last part, and the server finds the offered one.
+// a tool as Claude Code offers it, or its last part, and the server finds the offered one. A request
+// whose step is `{ hang: true }` gets no answer.
 import { createServer } from 'node:http';
 
 const write = (response, value) =>
@@ -99,8 +100,11 @@ function openai(response, body, step, count) {
   });
 }
 
-/** `script(body, count)` returns the step of the count-th request, from 0. */
-export async function scriptedModel(script) {
+/**
+ * `script(body, count)` returns the step of the count-th request, from 0. `port` makes the URL that of
+ * an earlier model.
+ */
+export async function scriptedModel(script, port = 0) {
   const requests = [];
   const problems = [];
   const server = createServer(async (request, response) => {
@@ -118,6 +122,7 @@ export async function scriptedModel(script) {
       }
       const count = requests.push({ body, offered: offered(body) }) - 1;
       const step = script(body, count);
+      if (step.hang) return;
       response.writeHead(200, { 'content-type': 'text/event-stream', 'request-id': 'req_fixture' });
       (claude ? anthropic : openai)(response, body, step, count);
       response.end();
@@ -128,9 +133,10 @@ export async function scriptedModel(script) {
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
+    server.listen(port, '127.0.0.1', resolve);
   });
   return {
+    port: server.address().port,
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
     problems,

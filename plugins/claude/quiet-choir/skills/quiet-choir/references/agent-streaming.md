@@ -32,8 +32,11 @@ Each attempt saves its first native `sessionId` before consuming more stdout. Cl
 UUID: UUIDv5 uses the saved random UUID salt as namespace and `fullId/attemptNumber` as name. Forks
 use a fresh salt for new calls. Codex cannot request a thread ID and relies on `thread.started`.
 
-The IDs remain correlation keys. Claude `--no-session-persistence` and Codex `--ephemeral` stay
-enabled; quiet-choir does not restore a native conversation.
+The next attempt of an unfinished step
+[goes on with its last session](agent-calls.md#go-on-with-the-last-session). An attempt then has
+`continues: {attempt, message}`, or `newSession` with the reason why it did not. `conversation` says
+where the program keeps the conversation, until the files are deleted. Codex keeps the thread ID, so
+several attempts can have the same `sessionId`. Otherwise the IDs are correlation keys.
 
 ## Private files and caps
 

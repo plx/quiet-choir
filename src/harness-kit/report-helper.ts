@@ -88,7 +88,8 @@ export function reportHelper(
     });
     const answer = await verdict(number);
     if (answer === undefined) {
-      // The engine is gone, or very slow. The file stays, but no resume reads it yet (ADR 0071).
+      // The engine is gone, or very slow. The file stays as evidence. A resume goes on with this
+      // session and asks for the report again, because it could not say who made this one (ADR 0074).
       over = true;
       return text('Saved, but nobody has checked it yet. End your turn now.');
     }

@@ -10,9 +10,16 @@ import type {
   ProjectInstructions,
   ClaudeOptions,
   CodexOptions,
+  SessionFiles,
+  AgentUsage,
 } from '../../harness-kit.js';
 import { standaloneInvocation } from '../../harness-kit.js';
-import { NativeCliHarness, type CliHarnessOptions, type CliHarnessPlan } from '../native-cli.js';
+import {
+  NativeCliHarness,
+  type CliHarnessOptions,
+  type CliHarnessPlan,
+  type CliPlanContext,
+} from '../native-cli.js';
 
 /** Native process configuration for one built-in adapter; outside replay identity. */
 export interface BuiltinAdapterOptions extends Omit<
@@ -59,10 +66,7 @@ export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O>
     return this.#native.policyDefaults(this.name);
   }
   /** Describe argv and private configuration artifacts without executing a process. */
-  public plan(
-    request: HarnessRequestInput,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
-  ): CliHarnessPlan {
+  public plan(request: HarnessRequestInput, context?: CliPlanContext): CliHarnessPlan {
     this.#check(request);
     return this.#native.plan(request, context);
   }
@@ -88,7 +92,21 @@ export class BuiltinAdapter<O extends AgentOptions> implements HarnessAdapter<O>
     this.#check(request);
     return this.#native.projectInstructions(request, this.#invocation(request, signal, invocation));
   }
-  /** Perform one fresh headless call; standalone calls get {@link standaloneInvocation}. */
+  /** Where the program keeps the conversation of this call, or null when it cannot be continued. */
+  public sessionFiles(request: AgentRequest<O>): SessionFiles | null {
+    this.#check(request);
+    return this.#native.sessionFiles(request);
+  }
+  /** What the program used in the conversation at `path` since `since`; null when it does not say. */
+  public sessionUsage(
+    request: AgentRequest<O>,
+    path: string,
+    since: string,
+  ): Promise<AgentUsage | null> {
+    this.#check(request);
+    return this.#native.sessionUsage(request, path, since);
+  }
+  /** Perform one headless call; standalone calls get {@link standaloneInvocation}. */
   public invoke(
     request: AgentRequest<O>,
     signal: AbortSignal,

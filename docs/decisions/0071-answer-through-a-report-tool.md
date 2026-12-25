@@ -4,6 +4,8 @@
 - Issues: #24 (stays open until the tool is the default) and #757 (closed by this record)
 - Amended by #23 on 2026-12-24: a resume uses saved reports (see the
   [amendment](#amendment-a-resume-uses-saved-reports-23))
+- Amended by #23 on 2026-12-24: the next attempt goes on with the session
+  ([ADR 0074](0074-continue-the-last-session.md))
 - Amends: [0005](0005-step-identity-and-policy.md) (one more policy option),
   [0007](0007-durable-failure-outcomes.md) (two error kinds), [0016](0016-workflow-rehearsal.md)
   (fixtures of reports), [0024](0024-stream-attempt-evidence.md) (what an attempt keeps),
@@ -114,9 +116,10 @@ a new version of a program are:
   an attempt with an accepted answer are deleted.
 - Not decided here, and to come under #23 and #24: a resume does not use a saved report yet, so a
   crash between an accepted report and the end of the step still repeats the step (decided since, in
-  the amendment below), and no attempt continues an earlier session. The record already keeps what a
-  resume needs: `report.accepted.value` while the step is unfinished, the refused report as the
-  attempt's `response`, and the raw files.
+  the amendment below), and no attempt continues an earlier session (decided since, in
+  [ADR 0074](0074-continue-the-last-session.md)). The record already keeps what a resume needs:
+  `report.accepted.value` while the step is unfinished, the refused report as the attempt's
+  `response`, and the raw files.
 - Not decided here either: whether a result also gives the agent's last message, as #24 asks. After
   an accepted report that message is only in the transcript, because `AgentResult` has no field for
   it.
@@ -178,8 +181,9 @@ new field holds it. A report over 256 KiB is cut like any other response and can
 - A report that nobody judged. When the engine is gone, the server still saves a report. On Claude
   Code only the printed events say whether a subagent made it, and nobody read them. Codex names the
   calling agent in the call, but it stops when nobody reads its output, so it hardly ever gets to
-  report then. This is still to come under #23, by checking the file where the caller is known or by
-  continuing the session. Until then the server does not promise the agent a later check.
+  report then. The next attempt goes on with the session and asks for the report again
+  ([ADR 0074](0074-continue-the-last-session.md)), so the server does not promise the agent a later
+  check.
 - A report in a source run, by a fork. A fork copies finished steps. The checkout and the session
   belong to the source run, which can still be resumed.
 - A report of a failure that `onError: 'return'` saved. That is an outcome that the workflow has

@@ -1,4 +1,4 @@
-import { retryPolicySchema } from '../workflow/runtime/policy.js';
+import { agentRetryPolicySchema } from '../workflow/runtime/policy.js';
 import { throwOnSchema } from '../workflow/runtime/step-error.js';
 import { answerBySchema } from '../workflow/runtime/options.js';
 import { agentWorktreeSchema } from '../workflow/runtime/agent-isolation.js';
@@ -84,7 +84,7 @@ export function defineHarness<
     cwd: z.string().optional(),
     onError: z.enum(['throw', 'return']).optional(),
     throwOn: throwOnSchema.optional(),
-    retry: retryPolicySchema.optional(),
+    retry: agentRetryPolicySchema.optional(),
     answerBy: answerBySchema.optional(),
     timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
     idleTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),

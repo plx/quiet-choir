@@ -40,6 +40,15 @@ protocol error, timeout, cancellation, or rejected local output. Without a termi
 the entry remains unknown. After owner recovery, resume marks prior running agent entries
 `interrupted`; their actual end time is unknown. A later success preserves earlier evidence.
 
+An attempt that [goes on with an earlier session](harness-controls.md#go-on-with-the-last-session)
+records only what it used itself, so the totals stay right. Both programs print a running total of
+the conversation there. The adapter takes off what the conversation had before: Claude Code says it
+in `model_usage_since_last_result`, and versions without that field, up to about 2.1.290, save their
+last total in the conversation. `reported` keeps the printed total, with the part that was taken off
+as `earlier`. Codex counts in its conversation after each request, so the usage of a Codex attempt
+that was stopped is read from there. A killed Claude Code session saves no total: its cost stays
+unknown, and the next attempt's total leaves it out as well.
+
 The summary includes outcomes, known cost/input/output totals, category totals, unknown-usage,
 unknown-token (an attempt without an input or output count) and unknown-cost counts, per-category
 unknown counts, and harness/model groups. Each metric sums its known portion; all-unknown stays null
@@ -197,8 +206,10 @@ must settle on abort.
 ## Limit the sessions of one step
 
 An agent step gets at most 3 sessions with an unchanged definition, over the whole life of the run.
-A session is one attempt in which an agent ran. Retries, resumes, ticks and crashes count together.
-When a step has no session left, the run fails before the step starts another one:
+A session is one attempt in which an agent ran, also when it
+[goes on with the one before it](harness-controls.md#go-on-with-the-last-session). Retries, resumes,
+ticks and crashes count together. When a step has no session left, the run fails before the step
+starts another one:
 
 ```text
 Step plan has had 3 sessions ($22.50): schema, schema, schema. Not starting another. Change the prompt or schema of plan (a changed refinement alone starts no new count), or pass --max-step-agent-attempts 4.
@@ -246,8 +257,9 @@ Two `schema` failures are equal when the same rules are broken at the same place
 positions and numbers are. A `no-report` equals another `no-report`, and a `declined` another
 `declined`, because an agent words those differently each time. Other failures are equal when their
 kind and message are, without numbers, IDs and paths. Rate limits, overloads, lost connections,
-refused logins and stopped sessions are passed over. This rule is off while the limit is above 3 or
-`off`, because that asks for more sessions than a step normally gets.
+refused logins and stopped sessions are passed over. So is a time or turn limit in a session that
+went on with another, because it may have made progress. This rule is off while the limit is above 3
+or `off`, because that asks for more sessions than a step normally gets.
 
 Only sessions since the last accepted code change can be equal, because that change may have fixed
 the rule that failed. So after you correct a refinement, a resume with `--accept-code-change` starts
@@ -257,10 +269,11 @@ of edits and resumes ends there. An embedding application that passes neither `s
 limit, helps there.
 
 After a failure that does not pass by itself, `recoveryHint` and `next` say what to change or fix
-first ([next commands](cli-contract.md#next-commands)). When the step has no session left, they give
-the flag too, also for a run that was interrupted and only suspended. If the cause is outside the
-workflow, such as an expired login, the run cannot see that you fixed it, so then only the flag
-admits another session.
+first ([next commands](cli-contract.md#next-commands)). After a turn or dollar limit a plain resume
+is enough when it can go on with the session, because the limit starts again. When the step has no
+session left, they give the flag too, also for a run that was interrupted and only suspended. If the
+cause is outside the workflow, such as an expired login, the run cannot see that you fixed it, so
+then only the flag admits another session.
 
 A resume that finishes a step with a
 [saved report](harness-controls.md#what-a-resume-does-with-a-saved-report) starts no session, so it

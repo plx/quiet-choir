@@ -235,6 +235,9 @@ import {
   validateAgentOptions,
 } from './options.js';
 import { ReportGate } from './report-gate.js';
+import { forgetConversations, recoverUsage, startConversation } from './agent-conversation.js';
+import { keptSessions } from './continue-session.js';
+import { keepPrivate } from './conversation-files.js';
 import { resolveReview, reviewCall, reviewUsage, type ReviewedCommits } from './review.js';
 import type { Review, ReviewTarget, ReviewingAgentClient } from './review-model.js';
 import { reviewAnswerSchema, reviewIdentityVersion, reviewSchema } from './review-schema.js';
@@ -387,6 +390,8 @@ export type WorkflowEvent = {
   readonly decision?: DecisionStepSummary;
   /** Observed native session, or predicted Claude ID on early live notifications; absent on replay. */
   readonly sessionId?: string | null;
+  /** On agent.started, the attempt whose session this one goes on with; absent for a new session. */
+  readonly continues?: number;
   /** ISO notification time. */
   readonly at: string;
   /** Body execution number within the run. */
@@ -2230,6 +2235,14 @@ export async function runWorkflow<
       }
     };
 
+    /**
+     * Delete the conversations of an agent step that nothing continues any more, but for that of
+     * `except`. A rehearsal works on a copy of the record, and the files are those of the real run.
+     */
+    async function leaveConversations(step: StepRecord, except?: AttemptRecord): Promise<boolean> {
+      return options.rehearsal === undefined && (await forgetConversations(step, except));
+    }
+
     async function effect<T, TMode extends ErrorMode = 'throw'>(
       spec: EffectSpec<T, TMode>,
     ): Promise<EffectResult<T, TMode>> {
@@ -2462,6 +2475,8 @@ export async function runWorkflow<
         };
         delete copied.failureStamp;
         delete copied.failureHistory;
+        // The files, if any are left, belong to the source run.
+        for (const attempt of copied.attemptHistory ?? []) delete attempt.conversation;
         // The copy counts toward this run's bound on recorded output, not the source's.
         recordInnerCommands(record.steps, copied, copied.innerCommands);
         // The source's scopes name its own invocations; the copy records where this run used it.
@@ -2990,6 +3005,7 @@ export async function runWorkflow<
                 settle(step);
                 if (!(await trySave())) throw error;
                 outcomeSaved = true;
+                if (agent && (await leaveConversations(step))) await trySave();
                 emit('step.settled', id, step, errorDetail(step));
                 return replay(step);
               }
@@ -3082,6 +3098,7 @@ export async function runWorkflow<
               }
               await save();
             }
+            if (agent && (await leaveConversations(step))) await save(undefined, false);
             const metadata = agent ? (step.output as unknown as AgentResult<unknown>) : undefined;
             if (metadata)
               emit('agent.finished', id, step, {
@@ -3182,6 +3199,9 @@ export async function runWorkflow<
       });
     }
 
+    /** By step: programs of this execution that nobody has seen end, or not yet. */
+    const unreleased = new Map<string, number>();
+
     function processInvocation(
       id: string,
       context: Pick<StepContext, 'signal' | 'attempt'>,
@@ -3193,10 +3213,17 @@ export async function runWorkflow<
         attempt: context.attempt,
         trackProcess: async (child) => {
           try {
-            return await storage.trackProcess(
+            unreleased.set(id, (unreleased.get(id) ?? 0) + 1);
+            const lease = await storage.trackProcess(
               { runId: options.runId, stepId: id, attempt: context.attempt },
               child,
             );
+            return {
+              release: async () => {
+                await lease.release();
+                unreleased.set(id, (unreleased.get(id) ?? 1) - 1);
+              },
+            };
           } catch (cause) {
             const error = await checkpointError(
               'process',
@@ -3870,6 +3897,19 @@ export async function runWorkflow<
                 await untilAborted(projectDetection, context.signal);
                 context.signal.throwIfAborted();
               }
+              const stillRunning = (): boolean => (unreleased.get(id) ?? 0) > 0;
+              const continueFrom = await startConversation(step, attempt, {
+                harness: liveAdapter,
+                request: liveRequest,
+                resumable: registration.capabilities.sessionResume === true && !reviewing,
+                answer: structured ? answerBy : 'text',
+                schema,
+                stillRunning,
+                ...execution,
+                identity,
+                isolated: isolation !== undefined,
+              });
+              context.signal.throwIfAborted();
               // A report is judged, and its verdict saved, while the agent waits for the answer.
               const gate =
                 answerBy === 'report'
@@ -3892,6 +3932,8 @@ export async function runWorkflow<
                 ...(gate === undefined
                   ? {}
                   : { report: gate, signal: AbortSignal.any([context.signal, gate.overdue]) }),
+                ...(attempt.conversation === undefined ? {} : { keepSession: true as const }),
+                ...(continueFrom === undefined ? {} : { continueFrom }),
                 policy: execution.policy,
                 cliVersion,
                 sessionId: attempt.requestedSessionId ?? null,
@@ -3934,6 +3976,20 @@ export async function runWorkflow<
                 },
               };
               let response;
+              const ended = new AbortController();
+              let watching: Promise<string | undefined> | undefined;
+              /**
+               * What is left to do for the conversation once the program has ended. Only after the
+               * attempt has its usage, which a call that waits for the slot reads at once.
+               */
+              const settleConversation = async (): Promise<void> => {
+                await recoverUsage(attempt, { harness: liveAdapter, request: liveRequest });
+                const problem = await watching;
+                if (problem !== undefined)
+                  record.harnessWarnings = [
+                    ...new Set([...(record.harnessWarnings ?? []), problem]),
+                  ];
+              };
               try {
                 let permit = reservedPermit;
                 if (!permit) {
@@ -3952,6 +4008,8 @@ export async function runWorkflow<
                 try {
                   context.signal.throwIfAborted();
                   emitAdmission('agent.admitted', id, step, harness, permit.waitedMs);
+                  // Nothing goes on with the sessions before a new one.
+                  if (!continueFrom && !stillRunning()) await leaveConversations(step, attempt);
                   // Saved before the harness is called: a crash from here on leaves a session.
                   delete attempt.endedBy;
                   if (answersWithoutProgram(liveAdapter)) attempt.simulated = true;
@@ -3969,7 +4027,11 @@ export async function runWorkflow<
                     sessionId: attempt.requestedSessionId ?? null,
                     model: request.options.model ?? null,
                     cliVersion,
+                    ...(attempt.continues === undefined
+                      ? {}
+                      : { continues: attempt.continues.attempt }),
                   });
+                  if (attempt.conversation) watching = keepPrivate(attempt, ended.signal);
                   response = await liveAdapter
                     .invoke(liveRequest, invocation)
                     .catch((error: unknown) => {
@@ -3997,6 +4059,7 @@ export async function runWorkflow<
                 } finally {
                   gate?.close();
                   permit.release();
+                  ended.abort();
                 }
               } catch (error) {
                 const evidence = harnessEvidence(error);
@@ -4012,6 +4075,7 @@ export async function runWorkflow<
                 const { onError, throwOn } = agentOptions;
                 const saves = (kind: ErrorKind): boolean =>
                   scopes.saves(kind, { settled: onError === 'return', throwOn });
+                await settleConversation();
                 if (error instanceof HarnessError) {
                   const denials = error.permissionDenials ?? 0;
                   if (denials > 0)
@@ -4032,6 +4096,7 @@ export async function runWorkflow<
               if (reviewing) attempt.usage = reviewUsage(attempt.usage);
               attempt.sessionId = preserveFirstSessionId(attempt, response.sessionId);
               keepResponse(attempt, boundedResponse(response.text));
+              await settleConversation();
               attempt.diagnostics = agentDiagnosticsSchema.parse({
                 ...mergeDiagnostics(attempt.diagnostics, {
                   ...(response.turns === undefined ? {} : { turns: response.turns }),
@@ -5103,6 +5168,11 @@ export async function runWorkflow<
         retired.restore();
         throw error;
       }
+      // Those of steps that were left unfinished, or that a crash kept from being deleted.
+      let left = false;
+      for (const step of Object.values(record.steps))
+        left = (await leaveConversations(step)) || left;
+      if (left) await trySave();
       notify({ ...completed, message: 'Run completed.', attempt: 0, runId: record.id });
       for (const { id, step } of supersededSteps) emit('step.superseded', id, step);
       retired.announce();
@@ -5230,6 +5300,7 @@ export async function runWorkflow<
       saveRecovery(record, {
         cause,
         reports: savedReports(record),
+        sessions: keptSessions(record),
         ...(advice === undefined ? {} : { step: advice }),
         rehearsal: options.rehearsal !== undefined,
         recordedWork: hasRecordedWork(record),

@@ -1,9 +1,76 @@
 import type { AgentUsage, JsonValue } from '../harness-kit.js';
 import type { ModelUsage, TokenCounts } from '../harness-kit.js';
 import { knownSum, measurement, normalizeUsage, usageObject } from '../harness-kit.js';
+import type { EarlierTotals } from './session-files.js';
 
-/** Claude's top-level usage is not a session total; use modelUsage for token totals. @internal */
-export function claudeUsage(data: Record<string, unknown>, requested: string | null): AgentUsage {
+/** `total` without what `earlier` already counted. An unknown total stays unknown. */
+function share(total: unknown, earlier: unknown): JsonValue {
+  const all = measurement(total);
+  // Costs are sums of fractions, so the difference has a tail of rounding errors.
+  return all === null ? null : Number(Math.max(0, all - (measurement(earlier) ?? 0)).toFixed(10));
+}
+
+/** The counts of `total` without those of `earlier`, for the names that `total` has. */
+function shares(total: Record<string, unknown>, earlier: unknown): Record<string, JsonValue> {
+  const before = usageObject(earlier) ?? {};
+  return Object.fromEntries(
+    Object.entries(total).map(([name, count]) => [name, share(count, before[name])]),
+  );
+}
+
+/** Whether a program that continued a conversation used a model again. */
+const used = (counts: Record<string, JsonValue>): boolean =>
+  Object.values(counts).some((count) => typeof count === 'number' && count > 0);
+
+/**
+ * What a continued Claude Code conversation had cost before this session, from the session's first
+ * result: newer versions say there what the session itself used. Older ones do not, and then it is
+ * what the conversation had `saved`. @internal
+ */
+export function claudeEarlier(
+  result: Readonly<Record<string, unknown>>,
+  saved: EarlierTotals,
+): EarlierTotals {
+  const own = usageObject(result['model_usage_since_last_result']);
+  if (own === undefined) return saved;
+  const cost = Object.values(own)
+    .map((counts) => measurement(usageObject(counts)?.['costUSD']) ?? 0)
+    .reduce((total, value) => total + value, 0);
+  return {
+    counts: Object.fromEntries(
+      Object.entries(usageObject(result['modelUsage']) ?? {}).map(([name, counts]) => [
+        name,
+        shares(usageObject(counts) ?? {}, own[name]),
+      ]),
+    ),
+    costUsd: measurement(share(result['total_cost_usd'], cost)) ?? 0,
+  };
+}
+
+/**
+ * Claude's top-level usage is not a session total; use modelUsage for token totals. In a continued
+ * conversation both it and the cost are running totals, so `earlier` is taken off. @internal
+ */
+export function claudeUsage(
+  raw: Record<string, unknown>,
+  requested: string | null,
+  earlier?: EarlierTotals,
+): AgentUsage {
+  const data =
+    earlier === undefined
+      ? raw
+      : {
+          ...raw,
+          total_cost_usd: share(raw['total_cost_usd'], earlier.costUsd),
+          modelUsage: Object.fromEntries(
+            Object.entries(usageObject(raw['modelUsage']) ?? {})
+              .map(
+                ([name, counts]) =>
+                  [name, shares(usageObject(counts) ?? {}, earlier.counts[name])] as const,
+              )
+              .filter(([, counts]) => used(counts)),
+          ),
+        };
   const models = usageObject(data['modelUsage']);
   const entries = Object.entries(models ?? {});
   const byModel: Record<string, ModelUsage> = Object.fromEntries(
@@ -40,16 +107,25 @@ export function claudeUsage(data: Record<string, unknown>, requested: string | n
     byModel,
     model: { requested, effective: entries.length ? entries.map(([name]) => name) : null },
     reported: {
-      usage: (data['usage'] ?? null) as JsonValue,
-      modelUsage: (data['modelUsage'] ?? null) as JsonValue,
-      total_cost_usd: (data['total_cost_usd'] ?? null) as JsonValue,
+      usage: (raw['usage'] ?? null) as JsonValue,
+      modelUsage: (raw['modelUsage'] ?? null) as JsonValue,
+      total_cost_usd: (raw['total_cost_usd'] ?? null) as JsonValue,
+      ...(earlier === undefined ? {} : { earlier: earlier as unknown as JsonValue }),
     },
   });
 }
 
-/** Codex passes through Responses totals; preserve cache-write evidence without guessing a partition. @internal */
-export function codexUsage(raw: unknown, requested: string | null): AgentUsage {
-  const value = usageObject(raw);
+/**
+ * Codex passes through Responses totals; preserve cache-write evidence without guessing a partition.
+ * In a continued conversation they are running totals, so `earlier` is taken off. @internal
+ */
+export function codexUsage(
+  raw: unknown,
+  requested: string | null,
+  earlier?: EarlierTotals,
+): AgentUsage {
+  const totals = usageObject(raw);
+  const value = totals && earlier ? shares(totals, earlier.counts) : totals;
   const inputTokens = measurement(value?.['input_tokens']);
   const outputTokens = measurement(value?.['output_tokens']);
   return normalizeUsage({
@@ -64,6 +140,8 @@ export function codexUsage(raw: unknown, requested: string | null): AgentUsage {
       reasoning: measurement(value?.['reasoning_output_tokens']),
     },
     model: { requested, effective: null },
-    reported: (raw ?? null) as JsonValue,
+    reported: (totals && earlier
+      ? { ...totals, earlier: earlier.counts }
+      : (raw ?? null)) as JsonValue,
   });
 }

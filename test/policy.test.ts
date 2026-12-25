@@ -589,6 +589,37 @@ it.each([
   },
 );
 
+it('lets a call, a rule or the default say what becomes of the last session (#23)', async () => {
+  const retry = { maxAttempts: 2, session: 'fresh' } as const;
+  const resolve = (kind: string, rules: PolicyOverride[], callSite = {}) => {
+    const { policy, sources } = resolvePolicy('ask', kind, callSite, {}, rules, new Set());
+    return [policy.retry.session, sources['retry.session']];
+  };
+  expect(resolve('claude', [])).toEqual([undefined, undefined]);
+  expect(resolve('claude', [], { retry })).toEqual(['fresh', 'call-site']);
+  const back = { retry: { maxAttempts: 2, session: 'continue' } } as const;
+  expect(resolve('codex', [back], { retry })).toEqual(['continue', 'override:0']);
+  // A rule for everything may name it. Steps and commands have no session.
+  expect(resolve('step', [{ retry }])).toEqual([undefined, undefined]);
+  expect(resolve('exec', [{ retry }])).toEqual([undefined, undefined]);
+  expect(() => resolve('step', [], { retry })).toThrow('Retry policy requires');
+  expect(() => resolve('claude', [], { retry: { ...retry, session: 'new' } })).toThrow(
+    "'continue' or 'fresh' as session",
+  );
+  for (const kind of ['step', 'exec'])
+    expect(() => validatePolicy([{ kind, retry }], true)).toThrow(
+      `Does not apply to ${kind} steps`,
+    );
+  expect(() => validatePolicy([{ kind: 'claude', retry }], true)).not.toThrow();
+  const run = vi.fn(() => Promise.resolve('done'));
+  const local = workflow((ctx) =>
+    // @ts-expect-error -- a local step has no session
+    ctx.step('ask', { retry: { maxAttempts: 2, session: 'fresh' }, run }),
+  );
+  await expect(runWorkflow(local, options())).rejects.toThrow('Retry policy requires');
+  expect(run).not.toHaveBeenCalled();
+});
+
 it('uses saved policy for a still-unfinished call on bare resume, and reset restores call-site limits', async () => {
   const invoke = vi.fn<Harness['invoke']>().mockRejectedValue(new Error('offline'));
   const definition = workflow(

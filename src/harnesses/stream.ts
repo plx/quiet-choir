@@ -4,6 +4,7 @@ import { ConfigurationError, createInvocationStream, reportServerName } from '..
 import { ClaudeProtocol, CodexProtocol, type ProtocolOutcome } from './protocol.js';
 import { parseClaudeRateLimitEvent } from '../workflow/runtime/rate-limit.js';
 import { claudeReportTools } from './report-args.js';
+import type { EarlierTotals } from './session-files.js';
 import { codexItemHeader, irrelevantLine, JsonLines, retainedLimit } from './lines.js';
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -174,6 +175,7 @@ export class HarnessStream {
     requested: string | null = null,
     reporting = false,
     observe?: (line: Record<string, unknown>) => void,
+    earlier?: EarlierTotals,
   ) {
     this.#reporting = reporting;
     this.#observe = observe;
@@ -182,8 +184,8 @@ export class HarnessStream {
     this.#structured = structured;
     this.protocol =
       harness === 'claude'
-        ? new ClaudeProtocol(structured, requested)
-        : new CodexProtocol(requested, reporting);
+        ? new ClaudeProtocol(structured, requested, earlier)
+        : new CodexProtocol(requested, reporting, earlier);
     this.#lines = new JsonLines(
       limit,
       (line) => this.#consume(line),

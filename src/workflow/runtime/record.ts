@@ -51,6 +51,7 @@ import type {
   AgentUsage,
   ErrorKind,
   JsonValue,
+  SessionFiles,
   Settled,
   StepError,
 } from './model.js';
@@ -177,6 +178,20 @@ export interface AttemptRecord extends AttemptPolicy {
    * `--max-run-cost-usd` assumes no cost for it.
    */
   simulated?: true;
+  /**
+   * Where the program keeps the conversation of this session, saved before the program starts. It is
+   * there while a later attempt may go on with the session, and goes with the files.
+   */
+  conversation?: SessionFiles;
+  /** The session that this attempt went on with, and what the agent was told. */
+  continues?: {
+    /** The attempt whose session it was. */
+    readonly attempt: number;
+    /** The message that took the place of the prompt. */
+    readonly message: string;
+  };
+  /** Why this attempt started a new session although the step had one before. */
+  newSession?: string;
 }
 
 /** Earlier identity of an unfinished effect that was explicitly redefined. */
@@ -929,11 +944,20 @@ const stepSchema = z
             // Revision 33 (#23): what ended an agent attempt from outside its session.
             endedBy: attemptEndSchema.optional(),
             simulated: z.literal(true).optional(),
+            // Revision 39 (#23): the conversation on disk, and what became of the last session.
+            conversation: z
+              .object({ directory: z.string(), patterns: z.array(z.string()) })
+              .optional(),
+            continues: z
+              .object({ attempt: z.number().int().positive(), message: z.string() })
+              .optional(),
+            newSession: z.string().optional(),
             policy: executionPolicySchema.extend({
               retry: z.object({
                 maxAttempts: z.number().int().positive(),
                 delayMs: z.number().nonnegative(),
                 on: z.array(retryOnSchema).optional(),
+                session: z.enum(['continue', 'fresh']).optional(),
               }),
             }),
             sources: z.record(z.string(), z.string()),
@@ -1593,9 +1617,12 @@ export function withProjectInstructions(
  * `worktrees.caches`, and the optional `spent` of an attempt's accepted report in `steps`.
  * Revision 38 (#950) changed only nested shapes: the error kind `network`, whose schema `steps`,
  * `maps`, `children`, `events`, `rootCause` and `budgetStop` share.
+ * Revision 39 (#23) changed only nested shapes: the optional `conversation`, `continues` and
+ * `newSession` of an agent attempt in `steps`, and the optional `session` of a retry policy, in
+ * `policy` and in attempts.
  * @internal
  */
-export const SUPPORTED_SCHEMA_REVISION = 38;
+export const SUPPORTED_SCHEMA_REVISION = 39;
 
 /**
  * The identity a run's answer deliveries and `workflow rm` bind to: its random `generation`, or

@@ -44,8 +44,8 @@ function cut(line: string): string {
   return `${line.slice(0, maxLineLength - 1).replace(/[\uD800-\uDBFF]$/u, '')}…`;
 }
 
-/** The broken rules as the agent reads them: at most 20 lines of at most 300 characters. */
-function brokenRules(issues: Issues): string {
+/** The broken rules as the agent reads them: at most 20 lines of at most 300 characters. @internal */
+export function brokenRules(issues: Issues): string {
   const lines = issueLines(issues);
   return [
     ...lines.slice(0, maxLines).map((line) => `- ${cut(line)}`),

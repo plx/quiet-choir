@@ -12,7 +12,7 @@ import {
 import type { AnswerBy, ClaudeOptions, CodexOptions } from './model.js';
 import { z } from 'zod';
 
-import { retryPolicySchema } from './policy.js';
+import { agentRetryPolicySchema } from './policy.js';
 import { environmentEdits } from './agent-environment.js';
 import { resolveIsolation } from './agent-isolation.js';
 import { throwOnSchema } from './step-error.js';
@@ -32,7 +32,7 @@ const shared = {
   cwd: z.string().optional(),
   timeoutMs: positiveInteger.max(2_147_483_647, 'must not exceed 2147483647ms').optional(),
   idleTimeoutMs: positiveInteger.max(2_147_483_647, 'must not exceed 2147483647ms').optional(),
-  retry: retryPolicySchema.optional(),
+  retry: agentRetryPolicySchema.optional(),
   answerBy: answerBySchema.optional(),
 };
 

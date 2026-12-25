@@ -330,6 +330,23 @@ export async function fakeApi(scenario, options = {}) {
             error: { type: 'invalid_request_error', code, message, ...fields },
           });
         }
+        // The conversation is too long for the model, which the API says inside its stream.
+        if (scenario === 'codex-context-window') {
+          response.writeHead(200, { 'content-type': 'text/event-stream' });
+          event(response, { type: 'response.created', response: { id: 'resp_fixture' } });
+          event(response, {
+            type: 'response.failed',
+            response: {
+              id: 'resp_fixture',
+              status: 'failed',
+              error: {
+                code: 'context_length_exceeded',
+                message: 'Your input exceeds the context window of this model (fake)',
+              },
+            },
+          });
+          return response.end();
+        }
         // Doctor probe scenarios: the server rejects the invalid effort or the unknown model first.
         if (scenario === 'codex-doctor-effort-first')
           return json(response, 400, {

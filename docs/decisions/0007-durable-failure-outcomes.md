@@ -36,7 +36,9 @@ interrupted agent attempt with the report that it saved; a settled failure stays
 [ADR 0071](0071-answer-through-a-report-tool.md#amendment-a-resume-uses-saved-reports-23)). Amended
 by #950 on 2026-12-24 (a connection that failed or was lost is `network`, one of the transient
 kinds, and is not saved either). Amended by #962 on 2026-12-24 (Claude Code's own time limits are
-`timeout`, and its used-up usage limit is `rate-limit`).
+`timeout`, and its used-up usage limit is `rate-limit`). Amended by #23 on 2026-12-24 (a retry goes
+on with the last session instead of using a fresh one, and a Codex conversation that is too long for
+the model is `invalid-request`; see [ADR 0074](0074-continue-the-last-session.md)).
 
 ## Context
 

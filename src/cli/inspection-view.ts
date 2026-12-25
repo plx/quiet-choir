@@ -23,6 +23,7 @@ import type { WorktreeAdminLockView } from '../workflow/runtime/worktree-admin-l
 import { unlockAdvice } from '../workflow/runtime/recovery-decision.js';
 import { eventMessage } from '../workflow/loader/event-line.js';
 import { reachedDescription } from '../workflow/runtime/run-budget.js';
+import { describeKeptSessions } from '../workflow/runtime/continue-session.js';
 import { describeSavedReports } from '../workflow/runtime/saved-report.js';
 import { formatNextCommands } from './presentation.js';
 import { formatElapsed as duration, parseDuration } from './duration.js';
@@ -421,6 +422,7 @@ export function formatRunSummary(
     );
   else if (run.error) lines.push(`Error: ${run.error}`);
   if (run.savedReports) lines.push(`Reports:${describeSavedReports(run.savedReports)}`);
+  if (run.keptSessions) lines.push(`Sessions:${describeKeptSessions(run.keptSessions)}`);
   lines.push(...formatNextCommands(run.next));
   lines.push(`Usage: ${cost(run)}`);
   if (run.children.length) {

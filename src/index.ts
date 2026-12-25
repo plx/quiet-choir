@@ -90,6 +90,8 @@ export type {
   BuiltinHarnessRequestInput,
   HarnessCall,
   HarnessInvocation,
+  SessionFiles,
+  ContinuedSession,
   ReportPort,
   ReportVerdict,
   HarnessProcess,
@@ -120,6 +122,7 @@ export type {
   ReviewingAgentClient,
   SelectBranch,
   RetryPolicy,
+  AgentRetryPolicy,
   StepContext,
   StepDefinition,
   WorkflowContext,
@@ -168,7 +171,7 @@ export { CliHarness } from './harnesses/cli.js';
 export { checkCodexSchema } from './harnesses/codex-schema.js';
 export type { SchemaIssue } from './harnesses/codex-schema.js';
 export type { CliPlanArtifact, CliArgumentPlan } from './harnesses/invocation.js';
-export type { CliHarnessOptions, CliHarnessPlan } from './harnesses/cli.js';
+export type { CliHarnessOptions, CliHarnessPlan, CliPlanContext } from './harnesses/cli.js';
 
 export { claudeOptionsSchema, codexOptionsSchema } from './workflow/runtime/options.js';
 

@@ -49,8 +49,8 @@ strings, not file contents.
 
 An agent sees only the JSON Schema of a call. Zod refinements (`refine`, `superRefine`) are not in
 it, so with the default `answerBy: 'native'` a broken refinement is found after the session has
-ended, and a retry starts a new session that does not know what was wrong. Set `answerBy: 'report'`
-on a call whose schema has refinements, or whose session is long:
+ended, and correcting it takes another attempt, which `retry` and the operator pay for. Set
+`answerBy: 'report'` on a call whose schema has refinements, or whose session is long:
 
 <!-- skills-check: fragment; reason: Inside a workflow with ctx, a prompt, a schema and a Planner roster entry. -->
 
@@ -109,6 +109,32 @@ stays as it is.
 
 A fork never uses such a report, because it copies finished steps only. Resume the source run
 instead. `inspect`, `check-resume` and `next` name the steps that have one.
+
+### Go on with the last session
+
+An attempt after the first goes on with the last session of its step, for a `retry`, a resume and
+`workflow tick`, on Claude Code and Codex. The agent keeps what it read and did. Instead of the
+prompt it is told why the session ended, that files may have changed, to do only what is missing,
+and which rules its last answer broke. If only the schema changed, it gets the new one. So after a
+time limit, a crash or a spent `maxTurns`, resume the run: the work is not paid for again.
+
+Do not write a prompt for this case, and do not split a step only to save work. Set
+`retry: { maxAttempts: 2, session: 'fresh' }` when an attempt must not know the one before it.
+
+- An attempt starts from the prompt again, and its `newSession` in the record says why, when the
+  prompt or an option changed, the program or its version changed, the program has another home now
+  (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), the conversation was refused (`invalid-request`, such as one
+  that is too long), it is gone, or the program of the last attempt may still run. So do calls with
+  a `worktree`, reviews and Codex calls with `instructions: 'none'`, forks and dry runs.
+- An attempt that ended before it began, such as over an expired Codex login or a broken
+  `config.toml`, loses nothing. Have the user correct the cause, then resume.
+- The program keeps the conversation of an unfinished step in its own folder (`~/.claude/projects`,
+  `~/.codex/sessions`), readable by the user only. It holds the prompts, the replies and the output
+  of the tools. It is deleted when the step completes or its failure is saved, when a new session
+  starts, and with `workflow rm` or `prune`. Tell the user this when a run handles secrets;
+  `transcripts: 'off'` or `retry.session: 'fresh'` keeps nothing.
+- Each attempt records only what it used itself. `inspect` and `next` name the steps whose session a
+  resume goes on with (`keptSessions`).
 
 ## Roster
 
@@ -382,10 +408,11 @@ only. Source edits require [acceptance or a fork](durability.md#choose-a-recover
 retry is one attempt; an explicit `retry.on` filters error categories. Earlier attempts may already
 have mutated files. A saved `settled-failed` outcome replays without retrying.
 
-Each native effect creates a fresh session. Its `sessionId` is diagnostic, not a workflow resume
-token. Pass earlier answers explicitly in later prompts. `HarnessRequest.call` supplies `runId`,
-full `stepId`, cumulative `attempt`, and stable `idempotencyKey` (`runId/stepId`) outside identity.
-Native CLIs do not use that key to deduplicate edits.
+Each effect has a session of its own, which only a later attempt of the same step
+[goes on with](#go-on-with-the-last-session). Its `sessionId` is diagnostic. Pass earlier answers
+explicitly in the prompts of later steps. `HarnessRequest.call` supplies `runId`, full `stepId`,
+cumulative `attempt`, and stable `idempotencyKey` (`runId/stepId`) outside identity. Native CLIs do
+not use that key to deduplicate edits.
 
 Unknown usage and native IDs are `null`. Success stores usage with the full result; failed protocol
 attempts can save available usage/session metadata in `failedAttempts`. Attempt histories also

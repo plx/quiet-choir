@@ -1,9 +1,10 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { reviewVerdict, tomlLiteral, z } from '../harness-kit.js';
 import type { AgentUsage, ReviewAnswer, ReviewFinding, ReviewRequest } from '../harness-kit.js';
 import type { ProtocolOutcome } from './protocol.js';
 import { repositoryPath } from './repository-path.js';
+import { sessionLines, tokenTotals, type SessionLine } from './session-files.js';
 import { codexUsage } from './usage.js';
 
 /*
@@ -150,44 +151,15 @@ interface SessionEvidence {
   readonly tokens: unknown;
 }
 
-/** Past this size a session file is not read: its text would not fit into one string. */
-const maxSessionBytes = 256 * 1024 * 1024;
-
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 }
 
-/** One line of a session file. */
-interface SessionLine {
-  readonly type: unknown;
-  readonly payload: Record<string, unknown>;
-}
-
-/** The lines of a session file that mention one of `names`, in order. */
-async function sessionLines(path: string, names: readonly string[]): Promise<SessionLine[]> {
-  if ((await stat(path)).size > maxSessionBytes) return [];
-  const lines: SessionLine[] = [];
-  for (const text of (await readFile(path, 'utf8')).split('\n')) {
-    if (!names.some((name) => text.includes(`"${name}"`))) continue;
-    try {
-      const line = record(JSON.parse(text));
-      const payload = record(line?.['payload']);
-      if (payload) lines.push({ type: line?.['type'], payload });
-    } catch {
-      // A program that was stopped leaves half a line.
-    }
-  }
-  return lines;
-}
-
 /** The token totals in a reviewer's session file, or undefined when it counted nothing. */
-function tokenTotals(lines: readonly SessionLine[]): unknown {
-  const info = lines
-    .map(({ payload }) => record(payload['info']))
-    .findLast((value) => value !== undefined);
-  const totals = record(info?.['total_token_usage']);
+function reviewTokens(lines: readonly SessionLine[]): unknown {
+  const totals = tokenTotals(lines);
   return Object.values(totals ?? {}).some((count) => typeof count === 'number' && count > 0)
     ? totals
     : undefined;
@@ -222,7 +194,7 @@ async function readSessionEvidence(
         meta?.['parent_thread_id'] === threadId &&
         record(meta['source'])?.['subagent'] === 'review'
       )
-        reviewers.push(tokenTotals(lines));
+        reviewers.push(reviewTokens(lines));
     }
   } catch {
     // The caller has a fallback for whatever is missing.

@@ -143,6 +143,8 @@ async function fixture(
     readonly harnessConfig?: CliHarnessOptions;
     /** Start the agent run with `--harness fixture:f.json`, whose rule answers its call. */
     readonly fixtureHarness?: boolean;
+    /** The environment of the agent call, given the fixture's directory. */
+    readonly agentEnv?: (root: string) => Readonly<Record<string, string>>;
   } = {},
 ) {
   const runId = shared.runId ?? 'run';
@@ -205,7 +207,7 @@ setInterval(() => { if (fs.existsSync(${JSON.stringify(gate)})) process.exit(0);
     }
     ${
       kind === 'agent'
-        ? `await ctx.claude.text('call', { prompt: 'hi', env: { QUIET_CHOIR_FAKE_LOG: ${JSON.stringify(agentLog)} } });`
+        ? `await ctx.claude.text('call', { prompt: 'hi', env: ${JSON.stringify(shared.agentEnv?.(root) ?? { QUIET_CHOIR_FAKE_LOG: agentLog })} });`
         : ''
     }
     await ctx.step('action', { input: null, schema: z.null(), run: async () => {
@@ -2155,6 +2157,59 @@ describe('tick deadline interruption and claim margin', { timeout: 80_000 }, () 
       interruptedBy: { reason: 'Tick interrupted by SIGTERM.' },
       steps: { suite: { status: 'cancelled' } },
     });
+  });
+
+  it('goes on with the session of an agent that the tick before it had to stop', async () => {
+    const harness = {
+      kind: 'cli' as const,
+      config: { claudeBinary: join(project, 'test/bin/session-agent.mjs') },
+    };
+    const f = await fixture('agent', false, {
+      harnessConfig: harness.config,
+      agentEnv: (root) => ({
+        CLAUDE_CONFIG_DIR: join(root, 'home'),
+        QUIET_CHOIR_FAKE_SESSIONS: JSON.stringify({
+          program: 'claude',
+          log: join(root, 'agent.jsonl'),
+          sessions: [[{ text: 'Working.' }, { hang: true }], [{ text: 'All done.' }]],
+        }),
+      }),
+    });
+    const signal = new AbortController();
+    const ticking = new TickWorkflowExecutor({
+      logger,
+      typecheckCache,
+      signal: signal.signal,
+    }).execute({ ...f.tickPlan, harness });
+    const kept = join(f.root, 'home', 'projects');
+    await vi.waitFor(
+      async () => {
+        expect(await readdir(kept, { recursive: true })).toContainEqual(
+          expect.stringMatching(/\.jsonl$/u),
+        );
+      },
+      { timeout: 60_000 },
+    );
+    signal.abort(new RunInterruptedError('Tick interrupted by SIGTERM.'));
+    expect(await ticking).toMatchObject({ ok: false, code: 'workflow.interrupted' });
+
+    expect(await tick.execute({ ...f.tickPlan, harness })).toMatchObject({
+      ok: true,
+      resumed: [{ runId: 'run', outcome: 'completed' }],
+    });
+    const run = await readRun(f.plan);
+    expect(run.steps['call']?.attemptHistory).toMatchObject([
+      { status: 'cancelled', endedBy: 'interruption' },
+      { status: 'completed', continues: { attempt: 1 } },
+    ]);
+    const told = (await readFile(f.agentLog, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { told: string }).told);
+    expect(told).toEqual(['hi', expect.stringContaining('(reason: it was interrupted)')]);
+    expect(
+      (await readdir(kept, { recursive: true })).filter((name) => name.endsWith('jsonl')),
+    ).toEqual([]);
   });
 
   // Issue #206: the deadline fires after tick saved the stale-recovery count, before the runtime open.

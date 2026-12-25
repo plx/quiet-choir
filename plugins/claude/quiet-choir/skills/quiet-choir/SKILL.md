@@ -217,8 +217,9 @@ same run after delivery.
   `ctx.step`; do not nest durable calls inside its callback. Use stable, unique IDs and scopes.
 - Resume with the same run ID, launch directory, state directory, name, version, and input. Omit
   `--input` to reuse saved input; if the schema cannot restore it, supply the original again with
-  `execute --resume`. Source/schema edits need explicit acceptance or a fork; native session IDs
-  cannot resume the workflow.
+  `execute --resume`. Source/schema edits need explicit acceptance or a fork. An unfinished agent
+  step [goes on with its last session](references/agent-calls.md#go-on-with-the-last-session) by
+  itself; never resume a native session by hand.
 - Rehearse agent work with `--dry-run --json`. Commands are synthesized unless the fixture file has
   exec rules (`workflow fixtures RUN` exports them from a real run) or the command is declared
   `live: true`, which runs it for real: only for read-only commands, such as pinning HEAD.

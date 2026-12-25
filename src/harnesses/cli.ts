@@ -9,10 +9,12 @@ import type {
   HarnessResponse,
   ExecutionPolicy,
   ProjectInstructions,
+  SessionFiles,
+  AgentUsage,
 } from '../harness-kit.js';
 import { ClaudeAdapter, CodexAdapter } from './builtins/adapters.js';
-import type { CliHarnessOptions, CliHarnessPlan } from './native-cli.js';
-export type { CliHarnessOptions, CliHarnessPlan } from './native-cli.js';
+import type { CliHarnessOptions, CliHarnessPlan, CliPlanContext } from './native-cli.js';
+export type { CliHarnessOptions, CliHarnessPlan, CliPlanContext } from './native-cli.js';
 
 /** Compatibility dispatcher for the two built-in adapters. Unknown names always reject. */
 export class CliHarness implements Harness {
@@ -56,7 +58,7 @@ export class CliHarness implements Harness {
   /** Plan a native call without probing or launching it. */
   public plan(
     request: HarnessRequestInput<ClaudeOptions | CodexOptions>,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
+    context?: CliPlanContext,
   ): CliHarnessPlan {
     return this.#adapter(request.harness).plan(request, context);
   }
@@ -86,6 +88,18 @@ export class CliHarness implements Harness {
       invocation.signal,
       invocation,
     );
+  }
+  /** Where the selected program keeps the conversation of this call. */
+  public sessionFiles(request: HarnessRequest): SessionFiles | null {
+    return this.#adapter(request.harness).sessionFiles(request);
+  }
+  /** What the selected program used in the conversation at `path` since `since`. */
+  public sessionUsage(
+    request: HarnessRequest,
+    path: string,
+    since: string,
+  ): Promise<AgentUsage | null> {
+    return this.#adapter(request.harness).sessionUsage(request, path, since);
   }
   /** Invoke the selected native adapter with durable process ownership. */
   public invoke(

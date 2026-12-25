@@ -511,8 +511,11 @@ nothing and has no fixtures to refresh. `-- --claude`, `-- --codex` and
 `-- --cases=corrects,subagent` select cases; `CLAUDE_BINARY` and `CODEX_BINARY` name other
 installations, so that the oldest and the newest tested version can both be checked. Run it for each
 version before you widen the tested range: it covers what quiet-choir relies on and a program can
-change silently, such as Codex's checksum of a trusted hook. Ordinary tests use
-`test/bin/report-agent.mjs`, a fake of both programs that starts the real helper.
+change silently, such as Codex's checksum of a trusted hook, or where a program keeps a conversation
+and how it counts the tokens of a continued one. `QUIET_CHOIR_KEEP=1` keeps the runs, with every
+request that the model got, and prints where they are. Ordinary tests use two fakes of both
+programs: `test/bin/report-agent.mjs`, which starts the real helper, and
+`test/bin/session-agent.mjs`, which keeps its conversation on disk.
 
 `npm run test:contract -- --review` lets Codex and Claude Code review a small change against a
 scripted model, and captures what the adapters read into `test/fixtures/harness-review/` (see its
@@ -559,6 +562,12 @@ CI, and no agent may run it for you. It says what it can cost at most and waits 
 `-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
 the issue, with the reason of every call that was not accepted. After such a call it also keeps the
 run with its transcripts, and prints where it is.
+
+`npm run experiment:report -- --continue` is its second part (#23): each program gets one task of 15
+small steps, is killed after ten, and goes on with its session. It has a cost statement and a `yes`
+of its own, takes the same options, and prints a block too. It passes only when every program was
+killed and went on, repeated no step that it had finished, and gave the right answer; a run that
+stopped early is never a pass.
 
 `npm run experiment:review` (after `npm run build`) lets the Codex and the Claude Code installed on
 your machine review a small prepared change, with your logins (#670): each once with a planted bug,

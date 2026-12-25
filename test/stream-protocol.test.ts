@@ -555,6 +555,31 @@ describe('a failure that Claude names itself (#950, #962)', () => {
   });
 });
 
+// What codex-cli 0.180.0 and 0.157.1 print when they are to go on with a conversation (#23).
+it.each<[string, string, string]>([
+  [
+    'its file cannot be read',
+    'failed to read thread: thread-store internal error: failed to read session metadata /h/r.jsonl: rollout at /h/r.jsonl is empty (code -32603)',
+    'invalid-request',
+  ],
+  ['it is not there', 'no rollout found for thread id 01a2 (code -32600)', 'invalid-request'],
+  [
+    // The conversation is still good.
+    'the session does not start',
+    'error resuming thread: Fatal error: Failed to initialize session: required MCP servers failed to initialize: down: No such file or directory (os error 2) (code -32603)',
+    'protocol',
+  ],
+])('classifies a conversation that Codex cannot go on with: %s', (_name, text, kind) => {
+  const line = `thread/resume failed: ${text}`;
+  const stderr = `Warning: x\nError: thread/resume: ${line}\n`;
+  const outcome = new CodexProtocol().finish(stderr);
+  if (kind === 'protocol') expect(outcome.kind).toBe('unparseable');
+  else expect(outcome).toMatchObject({ kind: 'failure', failure: { reason: line, kind } });
+  const state = new CodexProtocol();
+  state.feed(started);
+  expect(state.finish(stderr).kind).toBe('unparseable');
+});
+
 it('reads a missing Codex login from stderr only when Codex sent no event', async () => {
   const { stderr } = await capture('codex-not-logged-in');
   expect(new CodexProtocol().finish(stderr)).toMatchObject({

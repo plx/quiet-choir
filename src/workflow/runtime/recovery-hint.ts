@@ -25,10 +25,11 @@
  * - An effect failure or a cancellation gets a plain resume. An agent step whose failure will not
  *   pass by itself, or which may start no further session (`step-sessions.ts`), gets what to change
  *   first, and the flag that starts a session without a change.
- * - Advice to resume that is not about one step names the steps with a saved report, as `next` does.
+ * - Advice to resume that is not about one step names the steps with a saved report or a session to go
+ *   on with, as `next` does.
  *
- * ESLint keeps this module free of runtime imports other than the pure access classes and the text
- * about a saved report.
+ * ESLint keeps this module free of runtime imports other than the pure access classes and the texts
+ * about saved reports and kept sessions.
  */
 import { runWideGrantsFor } from './access-class.js';
 import {
@@ -36,6 +37,7 @@ import {
   refusedReportAdvice,
   type SavedReportNotice,
 } from './saved-report.js';
+import { describeKeptSessions } from './continue-session.js';
 import type { StepAdvice } from './step-sessions.js';
 
 /**
@@ -134,6 +136,8 @@ export interface RecoveryHintInput {
   readonly step?: StepAdvice;
   /** The unfinished steps that a resume may finish with a saved report. */
   readonly reports?: readonly SavedReportNotice[];
+  /** The unfinished steps whose last session a resume goes on with. */
+  readonly sessions?: readonly string[];
 }
 
 /**
@@ -160,7 +164,7 @@ export function spellingAdvice(tools: readonly string[] | undefined): string {
 export function chooseRecoveryHint(input: RecoveryHintInput): string | undefined {
   const { cause, step } = input;
   const report = step?.refusedReport ? refusedReportAdvice : '';
-  const reports = describeSavedReports(input.reports ?? []);
+  const reports = `${describeSavedReports(input.reports ?? [])}${describeKeptSessions(input.sessions ?? [])}`;
   if (input.rehearsal || !(input.recordedWork || resumableWhenEmpty(cause))) return undefined;
   switch (cause.kind) {
     case 'grant': {

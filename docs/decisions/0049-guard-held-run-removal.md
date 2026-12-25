@@ -18,6 +18,9 @@
   `workflow inspect` lists the tombstones that rm would refuse in `ownership.displaced`, but not one
   whose owner still holds a lock at its path, because every release moves the primary lock aside
   while it holds the guard.
+- Amended by #23 on 2026-12-24 ([ADR 0074](0074-continue-the-last-session.md)): rm also deletes the
+  conversations that agent programs kept for unfinished steps, before it deletes the record, which
+  alone says where they are. One that cannot be deleted is a warning and does not stop the removal.
 
 ## Context
 

@@ -15,7 +15,7 @@ export const claudeDefinition: BuiltInHarnesses['claude'] = defineHarness({
   capabilities: {
     structuredOutput: 'native',
     sandbox: false,
-    sessionResume: false,
+    sessionResume: true,
     review: 'native',
   },
   policy: ['timeoutMs', 'idleTimeoutMs', 'maxTurns', 'maxBudgetUsd', 'retry'],
@@ -31,7 +31,7 @@ export const codexDefinition: BuiltInHarnesses['codex'] = defineHarness({
   capabilities: {
     structuredOutput: 'native',
     sandbox: true,
-    sessionResume: false,
+    sessionResume: true,
     review: 'native',
   },
   policy: ['timeoutMs', 'idleTimeoutMs', 'retry'],

@@ -4,10 +4,10 @@
 //   npm run build && npm run test:contract:report -- [--claude] [--codex] [--cases=a,b]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CliHarness, defineWorkflow, runWorkflow, z } from '../dist/index.js';
+import { CliHarness, defineWorkflow, RunInterruptedError, runWorkflow, z } from '../dist/index.js';
 import { scriptedModel } from './contracts/scripted-model.mjs';
 
 const args = process.argv.slice(2);
@@ -58,19 +58,51 @@ const calls = (program) => {
   };
 };
 const said = (request) => JSON.stringify(request.body.messages ?? request.body.input);
+const times = (text, part) => text.split(part).length - 1;
 const attempt = (run) => run.steps['call'].attemptHistory.at(-1);
 
-/** Run one call of the program, whose model follows `script`. */
-async function run(program, name, { script, schema = Plan, options = {}, prepare }) {
+/** The port of the model that each run had. */
+const ports = new Map();
+
+/** The files below `directory` that contain `text`. */
+async function mentions(directory, text) {
+  const found = [];
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    if (entry.isFile() && (await readFile(path)).includes(text)) found.push(path);
+  }
+  return found;
+}
+
+/**
+ * Run one call of the program, whose model follows `script`. With `interrupt`, the run stops at the
+ * first request that the model leaves unanswered. `resume` goes on with the run of the same name.
+ */
+async function run(
+  program,
+  name,
+  { script, schema = Plan, options = {}, prepare, interrupt = false, resume = false },
+) {
   const directory = join(root, `${program}-${name}`);
+  const stamp = Date.now();
   const home = join(directory, 'home');
   const cwd = join(directory, 'work');
   await mkdir(home, { recursive: true });
-  await mkdir(cwd);
+  await mkdir(cwd, { recursive: true });
   await prepare?.(cwd);
-  const model = await scriptedModel(
-    Array.isArray(script) ? (_, count) => script[Math.min(count, script.length - 1)] : script,
-  );
+  const next = Array.isArray(script)
+    ? (_, count) => script[Math.min(count, script.length - 1)]
+    : script;
+  const stop = new AbortController();
+  const model = await scriptedModel((body, count) => {
+    const step = next(body, count);
+    // The program has saved what came before this request by now.
+    if (step.hang && interrupt)
+      setTimeout(() => stop.abort(new RunInterruptedError('contract')), 500);
+    return step;
+  }, ports.get(directory));
+  // The URL is in the options of a Codex call, so a run that goes on needs the same one.
+  ports.set(directory, model.port);
   const { PATH } = process.env;
   for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, {
@@ -86,7 +118,7 @@ async function run(program, name, { script, schema = Plan, options = {}, prepare
     CODEX_HOME: join(home, 'codex'),
     QUIET_CHOIR_FAKE_API_KEY: 'sk-quiet-choir-fake',
   });
-  await mkdir(process.env['CODEX_HOME']);
+  await mkdir(process.env['CODEX_HOME'], { recursive: true });
   const provider = {
     model_provider: 'fixture',
     'model_providers.fixture.name': 'Local contract API',
@@ -105,8 +137,7 @@ async function run(program, name, { script, schema = Plan, options = {}, prepare
     run: (ctx) =>
       ctx[program].value('call', {
         prompt: 'Do the task.',
-        schema,
-        answerBy: 'report',
+        ...(schema === null ? {} : { schema, answerBy: 'report' }),
         onError: 'return',
         timeoutMs: 120_000,
         ...(program === 'claude'
@@ -122,14 +153,28 @@ async function run(program, name, { script, schema = Plan, options = {}, prepare
       stateDir: join(directory, 'state'),
       cwd,
       harness: new CliHarness({ claudeBinary: binaries.claude, codexBinary: binaries.codex }),
+      signal: stop.signal,
+      ...(resume ? { resume: true, acceptCodeChange: true } : {}),
+      ...(interrupt ? { workflowFingerprint: 'contract' } : {}),
     }).catch((error) => {
       if (!error.run) throw error;
       return { ...error.run, output: error };
     });
     assert.deepEqual(model.problems, [], `${program} ${name}: the scripted model failed`);
-    if (result.output?.ok) assert.deepEqual(result.steps['call'].warnings ?? [], []);
-    return { run: result, requests: model.requests, cwd, directory };
+    if (result.output?.ok) {
+      // With the user's own configuration, Codex can leave a sync of its plugins behind when it ends.
+      const reaped = 'Reaping leftover process group after leader exit.';
+      const expected = program === 'codex' && options?.isolation === 'inherit' ? reaped : undefined;
+      assert.deepEqual(
+        (result.steps['call'].warnings ?? []).filter((warning) => warning !== expected),
+        [],
+      );
+      assert.deepEqual(await mentions(home, 'Do the task.'), [], 'the conversation is still there');
+    }
+    return { run: result, requests: model.requests, cwd, directory, home };
   } finally {
+    if (keep)
+      await writeFile(join(directory, `requests-${stamp}.json`), JSON.stringify(model.requests));
     await model.close();
   }
 }
@@ -381,6 +426,183 @@ const cases = {
       },
     });
     assert.deepEqual(result.output, { ok: true, value: good });
+  },
+  /**
+   * An interrupted session goes on: the program sends the old conversation again and adds our
+   * message, each attempt counts only its own tokens, and while the step is unfinished one file that
+   * only the user can read holds the conversation.
+   */
+  async continues(program, { report, shell }) {
+    const options =
+      program === 'claude'
+        ? { tools: ['Bash'], allowedTools: ['Bash(*)'] }
+        : { sandbox: 'workspace-write' };
+    const stopped = await run(program, 'continues', {
+      script: [shell('echo x >> work.txt'), report(items('T9')), { hang: true }],
+      options,
+      interrupt: true,
+    });
+    assert.equal(stopped.run.status, 'suspended');
+    const kept = await mentions(stopped.home, 'Do the task.');
+    assert.equal(kept.length, 1, kept.join(', '));
+    assert.equal((await stat(kept[0])).mode & 0o777, 0o600);
+    const again = await run(program, 'continues', {
+      script: [{ hang: true }],
+      options,
+      interrupt: true,
+      resume: true,
+    });
+    assert.equal(again.run.status, 'suspended');
+    const {
+      run: result,
+      requests,
+      cwd,
+    } = await run(program, 'continues', {
+      script: [report(good), { text: 'Bye.' }],
+      options,
+      resume: true,
+    });
+    assert.deepEqual(result.output, { ok: true, value: good });
+    assert.equal(await readFile(join(cwd, 'work.txt'), 'utf8'), 'x\n');
+    const sent = said(requests[0]);
+    assert.equal(times(sent, 'Do the task.'), 1, 'the prompt is there once');
+    assert.match(sent, /echo x >> work\.txt/u);
+    assert.equal(times(sent, 'reason: it was interrupted'), 2, 'our message, once per attempt');
+    assert.match(sent, /breaks these rules:\\n- items\.0\.id: T9 should be numbered T1/u);
+    const [first, second, third] = result.steps['call'].attemptHistory;
+    assert.deepEqual([second.continues?.attempt, third.continues?.attempt], [1, 2]);
+    // The scripted model counts 110 tokens for each answer. Claude Code tells nothing when it is killed.
+    const tokens = ({ usage }) =>
+      usage?.inputTokens == null ? null : usage.inputTokens + usage.outputTokens;
+    assert.deepEqual(
+      [first, second, third].map(tokens),
+      program === 'claude' ? [null, null, 110] : [220, null, 220],
+    );
+    if (program === 'claude') assert.notEqual(third.sessionId, first.sessionId);
+    else assert.equal(third.sessionId, first.sessionId);
+  },
+  /**
+   * A session that does not start leaves the conversation as good as it was. Codex says
+   * `thread/resume failed` here too, so the adapter has to tell this from an unreadable conversation.
+   */
+  async 'continues-after-no-start'(program, { report, shell }) {
+    // Claude Code writes its copy of the conversation before anything of this kind can happen.
+    if (program === 'claude') return 'skip';
+    const options = { sandbox: 'workspace-write', isolation: 'inherit', onError: 'throw' };
+    const { home } = await run(program, 'continues-after-no-start', {
+      script: [shell('echo x >> work.txt'), { hang: true }],
+      options,
+      interrupt: true,
+    });
+    const configuration = join(home, 'codex', 'config.toml');
+    const down = '[mcp_servers.down]\ncommand = "/nonexistent/x"\nrequired = true\n';
+    await writeFile(configuration, down);
+    const stopped = await run(program, 'continues-after-no-start', {
+      script: [{ hang: true }],
+      options,
+      resume: true,
+    });
+    assert.equal(stopped.requests.length, 0);
+    assert.match(attempt(stopped.run).error, /required MCP servers failed to initialize/u);
+    assert.equal(attempt(stopped.run).errorKind, 'protocol');
+    assert.equal(attempt(stopped.run).continues.attempt, 1);
+    await rm(configuration);
+    const { run: result, requests } = await run(program, 'continues-after-no-start', {
+      script: [report(good), { text: 'Bye.' }],
+      options,
+      resume: true,
+    });
+    assert.deepEqual(result.output, good);
+    assert.equal(attempt(result).continues.attempt, 1);
+    assert.match(said(requests[0]), /echo x >> work\.txt/u);
+  },
+  /** A conversation that the program cannot read is not tried twice. */
+  async 'unreadable-conversation'(program, { report }) {
+    const { home } = await run(program, 'unreadable-conversation', {
+      script: [{ hang: true }],
+      options: { onError: 'throw' },
+      interrupt: true,
+    });
+    for (const path of await mentions(home, 'Do the task.')) await writeFile(path, '');
+    const refused = await run(program, 'unreadable-conversation', {
+      script: [{ hang: true }],
+      options: { onError: 'throw' },
+      resume: true,
+    });
+    assert.equal(refused.requests.length, 0);
+    assert.equal(attempt(refused.run).continues.attempt, 1);
+    if (program === 'codex') assert.equal(attempt(refused.run).errorKind, 'invalid-request');
+    const { run: result } = await run(program, 'unreadable-conversation', {
+      script: [report(good), { text: 'Bye.' }],
+      options: { onError: 'throw' },
+      resume: true,
+    });
+    assert.deepEqual(result.output, good);
+    assert.match(attempt(result).newSession, /^the conversation of attempt 2 /u);
+  },
+  /** The same after a session that ended by itself, whose total the program saves and adds to. */
+  async 'continues-after-refusals'(program, { report }) {
+    const refused = await run(program, 'continues-after-refusals', {
+      script: (_, count) => (count < 3 ? report(items('T9')) : { text: 'Bye.' }),
+      options: { onError: 'throw' },
+    });
+    assert.equal(refused.run.status, 'failed');
+    const Other = z.object({ names: z.array(z.string()).describe('MARKED') });
+    const { run: result, requests } = await run(program, 'continues-after-refusals', {
+      schema: Other,
+      script: [report({ names: ['a'] }), { text: 'Bye.' }],
+      options: { onError: 'throw' },
+      resume: true,
+    });
+    assert.deepEqual(result.output, { names: ['a'] });
+    assert.match(said(requests[0]), /must now match this JSON Schema.*MARKED/su);
+    const [first, second] = result.steps['call'].attemptHistory;
+    assert.equal(second.continues.attempt, 1);
+    assert.equal(first.usage.outputTokens, 40);
+    assert.equal(second.usage.outputTokens, program === 'claude' ? 10 : 20);
+    if (program === 'claude') {
+      assert.equal(first.usage.reported.modelUsage !== null, true);
+      const perToken = first.usage.costUsd / first.usage.outputTokens;
+      assert(Math.abs(second.usage.costUsd / second.usage.outputTokens - perToken) < 1e-9);
+    }
+  },
+  /** A retry of a call without a schema, after its time limit. */
+  async 'continues-text'(program, { shell }) {
+    const { run: result, requests } = await run(program, 'continues-text', {
+      schema: null,
+      script: (body, count) =>
+        count === 0
+          ? shell('echo x >> work.txt')
+          : count === 1
+            ? { hang: true }
+            : { text: 'All done.' },
+      options: {
+        timeoutMs: 10_000,
+        retry: { maxAttempts: 2, delayMs: 0 },
+        ...(program === 'claude'
+          ? { tools: ['Bash'], allowedTools: ['Bash(*)'] }
+          : { sandbox: 'workspace-write' }),
+      },
+    });
+    assert.deepEqual(result.output, { ok: true, value: 'All done.' });
+    assert.equal(requests.length, 3);
+    assert.match(said(requests[2]), /reason: time limit\).*give your final answer/su);
+    assert.equal(attempt(result).continues.attempt, 1);
+  },
+  /** Without a kept conversation nothing of it stays, and the next attempt starts again. */
+  async 'keeps-nothing'(program, { report }) {
+    const {
+      run: result,
+      requests,
+      home,
+    } = await run(program, 'keeps-nothing', {
+      script: [{ hang: true }, report(good), { text: 'Bye.' }],
+      options: { timeoutMs: 12_000, retry: { maxAttempts: 2, delayMs: 0, session: 'fresh' } },
+    });
+    assert.deepEqual(result.output, { ok: true, value: good });
+    assert.doesNotMatch(said(requests[1]), /quiet-choir stopped this session/u);
+    assert.equal(attempt(result).newSession, "retry.session is 'fresh'");
+    assert.deepEqual(await mentions(home, 'Do the task.'), []);
   },
   /** An agent that cannot get the tool is stopped at once, and the call is not saved as a failure. */
   async 'no-tool'(program) {

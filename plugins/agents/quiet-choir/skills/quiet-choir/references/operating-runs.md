@@ -367,11 +367,12 @@ node "$QC_CHECKOUT/bin/run.js" workflow rm first --state-dir "$QC_RUNS" --json
 ```
 
 rm imports no workflow code and never registers a project. It deletes the run directory
-(transcripts, artifacts, `launch/`, inbox), the legacy flat files and backups, and the run's
-worktree caches; pinned refs only with `--refs` (otherwise listed as `keptRefs`). It refuses with
-exit 3 and changes nothing: `run.locked` while any lock owner or recoverer is alive, unverifiable or
-remote, even with `--force` (clear an abandoned lock with `workflow unlock` first), or while a live
-process owns a lock that was moved aside to a
+(transcripts, artifacts, `launch/`, inbox), the legacy flat files and backups, the run's worktree
+caches, and the [conversations](agent-calls.md#go-on-with-the-last-session) that agent programs kept
+in their own folders for unfinished steps (`conversations`); pinned refs only with `--refs`
+(otherwise listed as `keptRefs`). It refuses with exit 3 and changes nothing: `run.locked` while any
+lock owner or recoverer is alive, unverifiable or remote, even with `--force` (clear an abandoned
+lock with `workflow unlock` first), or while a live process owns a lock that was moved aside to a
 [tombstone](durability.md#storage-ownership-and-cancellation); `run.orphans` for a dead owner's live
 child; and, without `--force`, `run.active` for a `running` or `suspended` run or one with a
 `waiting` step, which a pending answer, wait or resume may still need. A cache Git cannot remove

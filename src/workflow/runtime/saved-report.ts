@@ -36,10 +36,16 @@ export interface SavedReport {
 /** The last report of an unfinished step, or undefined when its last session left none. @internal */
 export function savedReport(step: StepRecord): SavedReport | undefined {
   const attempt = step.attemptHistory?.findLast(({ endedBy }) => endedBy !== 'no-session');
-  const report = attempt?.report;
-  if (!attempt || !report || report.declined) return undefined;
   // Also a step that a completed run no longer reached: it is over.
-  if (['completed', 'settled-failed', 'superseded'].includes(step.status)) return undefined;
+  if (!attempt || ['completed', 'settled-failed', 'superseded'].includes(step.status))
+    return undefined;
+  return lastReport(attempt);
+}
+
+/** The last report of one session that can still count, or undefined. @internal */
+export function lastReport(attempt: AttemptRecord): SavedReport | undefined {
+  const { report } = attempt;
+  if (!report || report.declined) return undefined;
   if (report.accepted) {
     const { value, spent } = report.accepted;
     return value === undefined || spent ? undefined : { attempt, value, accepted: true };
@@ -87,6 +93,13 @@ export function reportObstacle(
     : undefined;
 }
 
+/** The identity that the step had when `attempt` ran, if the record still has it. @internal */
+export function identityOf(step: StepRecord, attempt: AttemptRecord): StepIdentity | undefined {
+  return [step, ...(step.redefinitions ?? [])].find(
+    ({ fingerprint }) => fingerprint === attempt.fingerprint,
+  )?.identity;
+}
+
 /**
  * Whether `attempt` ran under the definition that the step has now, apart from the schema: the same
  * identity components, requested model and effort. @internal
@@ -96,9 +109,7 @@ export function sameButForSchema(
   attempt: AttemptRecord,
   now: Pick<AttemptPolicy, 'requestedModel' | 'effort'> & { readonly identity: StepIdentity },
 ): boolean {
-  const ran = [step, ...(step.redefinitions ?? [])].find(
-    ({ fingerprint }) => fingerprint === attempt.fingerprint,
-  )?.identity;
+  const ran = identityOf(step, attempt);
   return (
     ran !== undefined &&
     attempt.requestedModel === now.requestedModel &&

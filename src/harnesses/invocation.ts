@@ -1,7 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { BuiltinHarnessRequestInput as HarnessRequestInput } from '../harness-kit.js';
+import type {
+  BuiltinHarnessRequestInput as HarnessRequestInput,
+  HarnessInvocation,
+} from '../harness-kit.js';
 import { validateAgentOptions } from '../harness-kit.js';
 import { ConfigurationError } from '../harness-kit.js';
 import { checkAllowedTools } from '../harness-kit.js';
@@ -14,6 +17,7 @@ import { prepareCodexHome, type PrivateCodexHome } from './codex-home.js';
 import { claudeReportOptions, codexReportArgs } from './report-args.js';
 import { claudeReviewOptions } from './claude-review.js';
 import { codexReviewCommand, codexReviewConfig } from './codex-review.js';
+import { prepareCodexDatabases } from './session-files.js';
 
 /** Run pre-launch validation, rejecting as configuration rather than a settled effect failure. */
 function validate<T>(check: () => T): T {
@@ -60,18 +64,29 @@ export interface CliArgumentPlan {
    * instructions, of the user's AGENTS files. Absent means the child uses the inherited CODEX_HOME.
    */
   readonly codexHome?: 'private';
+  /**
+   * The argument that names the private folder of Codex's databases, for a call whose conversation
+   * stays on disk: their rows repeat it.
+   */
+  readonly codexDatabases?: number;
 }
+
+const databasesPlaceholder = '<quiet-choir>/databases';
 
 /**
  * Build and validate argv without filesystem access or processes. With `reportDirectory` the call
  * hands in its answer through the report tool of the attempt that owns the directory, so the request
- * is a text call (`outputSchema: null`). @internal
+ * is a text call (`outputSchema: null`). `session` says whether the conversation stays on disk, and
+ * which one the call goes on with. @internal
  */
 export function planInvocation(
   request: HarnessRequestInput,
   sessionId?: string | null,
   reportDirectory?: string,
+  session: Pick<HarnessInvocation, 'keepSession' | 'continueFrom'> = {},
 ): CliArgumentPlan {
+  const { keepSession, continueFrom } = session;
+  let codexDatabases: number | undefined;
   const isolation = validate(() => {
     validateAgentOptions(request.harness, request.options);
     return resolveIsolation(request.options).isolation;
@@ -114,8 +129,10 @@ export function planInvocation(
       String(options.maxTurns ?? 10),
       '--max-budget-usd',
       String(options.maxBudgetUsd ?? 0.5),
-      '--no-session-persistence',
+      ...(keepSession ? [] : ['--no-session-persistence']),
     );
+    // A copy under the new ID, because Claude Code lets two processes write to one conversation.
+    if (continueFrom) args.push('--resume', continueFrom.sessionId, '--fork-session');
     if (sessionId != null) {
       if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu.test(sessionId))
         throw new ConfigurationError('Claude sessionId must be a UUID.');
@@ -170,7 +187,7 @@ export function planInvocation(
       '--config',
       'approval_policy="never"',
       // The verdict and the token count of a review are only in the session file (codex-review.ts).
-      ...(request.review ? [] : ['--ephemeral']),
+      ...(request.review || keepSession ? [] : ['--ephemeral']),
       '--color',
       'never',
     );
@@ -179,6 +196,12 @@ export function planInvocation(
     // and wins, so `features.plugins` can turn it back on.
     if (isolation === 'restricted')
       args.push('--ignore-user-config', '--ignore-rules', '--config', 'features.plugins=false');
+    // With a conversation on disk Codex would also start to write its own memories, which costs model
+    // calls that nobody asked for. Its databases repeat the conversation, so they get their own folder.
+    if (keepSession) {
+      args.push('--config', 'features.memories=false', '--config');
+      codexDatabases = args.push(`sqlite_home=${tomlLiteral(databasesPlaceholder)}`) - 1;
+    }
     // The private CODEX_HOME removes user instructions; the first key removes project AGENTS.md
     // files, and the second the skill listing, which also covers the roots outside CODEX_HOME.
     if (options.instructions === 'none')
@@ -216,7 +239,8 @@ export function planInvocation(
       throw new Error(
         'Planning image calls requires imageAttachments captured from the source files.',
       );
-    const images = request.imageAttachments ?? [];
+    // A continued conversation has them already.
+    const images = continueFrom ? [] : (request.imageAttachments ?? []);
     for (const [index, image] of images.entries()) {
       const bytes = Buffer.from(image.base64, 'base64');
       const suffix =
@@ -238,10 +262,17 @@ export function planInvocation(
   if (request.options.model !== undefined) args.push('--model', request.options.model);
   args.push(...(request.options.extraArgs ?? []));
   if (request.harness === 'codex')
-    args.push(...(request.review ? codexReviewCommand(request.review) : ['--', '-']));
+    args.push(
+      ...(request.review
+        ? codexReviewCommand(request.review)
+        : continueFrom
+          ? ['resume', continueFrom.sessionId, '-']
+          : ['--', '-']),
+    );
   return {
     argv: args,
     artifacts,
+    ...(codexDatabases === undefined ? {} : { codexDatabases }),
     ...(request.harness === 'codex' && (request.options.instructions === 'none' || request.review)
       ? { codexHome: 'private' as const }
       : {}),
@@ -267,10 +298,12 @@ export async function invocationRequest(
   };
 }
 
-/** Where a private-home plan copies credentials from. @internal */
+/** Where a private-home plan copies credentials from, and private databases their index. @internal */
 export interface InvocationContext {
   /** The real CODEX_HOME the child would otherwise use, resolved from its environment. */
   readonly codexHome?: string;
+  /** The folder of the user's own Codex databases; CODEX_HOME by default. */
+  readonly codexDatabases?: string;
 }
 
 /** Materialize only the planner's owned files and retain cleanup on every exit. @internal */
@@ -299,6 +332,13 @@ export async function materializeInvocation(
       });
     }
     const args = [...plan.argv];
+    if (plan.codexDatabases !== undefined) {
+      directory = await mkdtemp(join(tmpdir(), 'quiet-choir-invoke-'));
+      const path = join(directory, 'databases');
+      const source = context.codexDatabases ?? context.codexHome;
+      await prepareCodexDatabases(path, source);
+      args[plan.codexDatabases] = `sqlite_home=${tomlLiteral(path)}`;
+    }
     for (const artifact of plan.artifacts) {
       directory ??= await mkdtemp(join(tmpdir(), 'quiet-choir-invoke-'));
       const path = join(directory, artifact.name);

@@ -1,7 +1,8 @@
 import type { ProtocolFailure } from '../harness-kit.js';
 import type { AgentUsage, ErrorKind, HarnessResponse } from '../harness-kit.js';
 import { structuredRetriesSubtype } from '../workflow/runtime/harness-error.js';
-import { claudeUsage, codexUsage } from './usage.js';
+import type { EarlierTotals } from './session-files.js';
+import { claudeEarlier, claudeUsage, codexUsage } from './usage.js';
 
 /** Protocol classification, evaluated independently of the process exit code. */
 export type ProtocolOutcome =
@@ -116,8 +117,14 @@ const codexUsageLimit = /^You’ve hit your usage limit\b/u;
 // another account. A renewal that failed at the server says `Failed to refresh token: <status>`.
 const codexSignIn =
   /^(?:Your access token could not be refreshed(?:\.| because )|Your authentication session could not be refreshed automatically\.)/u;
+// The conversation, or the prompt alone, is too long for the model. To send it again does not help.
+const codexNoRoom = /^Codex ran out of room in the model['’]s context window\./u;
 // Codex 0.180.0 without a login prints only this stderr line; older versions send the call.
 const codexNotLoggedIn = /^Error: (Not logged in\. .*)$/mu;
+// Codex cannot open the conversation that it is to continue, and prints only this stderr line. When it
+// can, but its session does not start, the text goes on with `error resuming thread` instead.
+const codexNoConversation =
+  /^Error: thread\/resume: (thread\/resume failed: (?:failed to read thread|no rollout found)\b.*)$/mu;
 const codexRateLimitReconnect = /^Reconnecting\.\.\. \d+\/\d+ \(rate limit exceeded/iu;
 const codexStatus = /^(?:unexpected status|exceeded retry limit, last status:) (\d{3}) /u;
 // These two carry no status. In the source of those versions, only HTTP 500 gives the first one, and
@@ -170,7 +177,8 @@ function codexError(value: unknown): ApiError {
 function codexKind(error: ApiError | undefined, notices: readonly string[]): ErrorKind | undefined {
   if (error === undefined)
     return codexRateLimitReconnect.test(notices.at(-1) ?? '') ? 'rate-limit' : undefined;
-  if (error.type === 'invalid_request_error') return 'invalid-request';
+  if (error.type === 'invalid_request_error' || codexNoRoom.test(error.reason))
+    return 'invalid-request';
   if (codexOverloaded.has(error.reason)) return 'overloaded';
   if (codexNetwork.has(error.reason)) return 'network';
   if (codexSignIn.test(error.reason)) return 'authentication';
@@ -300,10 +308,17 @@ export class ClaudeProtocol {
   #text: string | null = null;
   // Has its own bound, so it is not part of retainedBytes: evidence must not fail a valid call.
   readonly #refused = new RefusedAnswer();
+  /** What a continued conversation had cost before this session; undefined for a new one. */
+  #earlier: EarlierTotals | undefined;
 
-  public constructor(structured: boolean, requested: string | null = null) {
+  public constructor(
+    structured: boolean,
+    requested: string | null = null,
+    earlier?: EarlierTotals,
+  ) {
     this.#structured = structured;
     this.#requested = requested;
+    this.#earlier = earlier;
   }
   public get sessionId(): string | null {
     return this.#sessionId;
@@ -330,7 +345,8 @@ export class ClaudeProtocol {
     this.#sessionId ??= string(data['session_id']);
     if (this.#structured) this.#refused.feed(data);
     if (data['type'] !== 'result') return;
-    this.#usage = claudeUsage(data, this.#requested);
+    if (this.#earlier && this.#usage === null) this.#earlier = claudeEarlier(data, this.#earlier);
+    this.#usage = claudeUsage(data, this.#requested, this.#earlier);
     this.#outcome = classifyClaudeResult(data, this.#structured, this.#usage);
     this.#text = this.#outcome.kind === 'success' ? null : string(data['result']);
     if (
@@ -362,10 +378,19 @@ export class ClaudeProtocol {
 export class CodexProtocol {
   readonly #requested: string | null;
   readonly #textOptional: boolean;
-  /** `textOptional`: the answer comes another way, so a turn without a last message is a success. */
-  public constructor(requested: string | null = null, textOptional = false) {
+  readonly #earlier: EarlierTotals | undefined;
+  /**
+   * `textOptional`: the answer comes another way, so a turn without a last message is a success.
+   * `earlier`: what a continued conversation had used before this session.
+   */
+  public constructor(
+    requested: string | null = null,
+    textOptional = false,
+    earlier?: EarlierTotals,
+  ) {
     this.#requested = requested;
     this.#textOptional = textOptional;
+    this.#earlier = earlier;
   }
   #text: string | undefined;
   #sessionId: string | null = null;
@@ -422,11 +447,12 @@ export class CodexProtocol {
       }
       case 'turn.completed':
         this.#completed = true;
-        this.#tokens = codexUsage(data['usage'], this.#requested);
+        this.#tokens = codexUsage(data['usage'], this.#requested, this.#earlier);
         break;
       case 'turn.failed':
         this.#failed = codexError(data['error'] ?? 'agent failure');
-        if (data['usage'] !== undefined) this.#tokens = codexUsage(data['usage'], this.#requested);
+        if (data['usage'] !== undefined)
+          this.#tokens = codexUsage(data['usage'], this.#requested, this.#earlier);
         break;
       case 'error': {
         const error = codexError(data['message'] ?? data['error'] ?? 'agent failure');
@@ -440,25 +466,32 @@ export class CodexProtocol {
   }
 
   /**
-   * The terminal outcome. Codex reports its failures on stdout, except a missing login: that is a
-   * line of `stderr`, and it counts only when Codex sent no event.
+   * The terminal outcome. Codex reports its failures on stdout, except a missing login and a
+   * conversation that it cannot open: those are a line of `stderr`, and count only when Codex sent no
+   * event.
    */
   public finish(stderr = ''): ProtocolOutcome {
     return classify(() => {
-      const notLoggedIn = this.#sawEvent ? undefined : codexNotLoggedIn.exec(stderr)?.[1];
-      if (notLoggedIn !== undefined)
-        return {
-          kind: 'failure',
-          failure: {
-            reason: notLoggedIn,
-            subtype: null,
-            terminalReason: null,
-            apiStatus: null,
-            sessionId: null,
-            usage: null,
-            kind: 'authentication',
-          },
-        };
+      const early = [
+        [codexNotLoggedIn, 'authentication'],
+        [codexNoConversation, 'invalid-request'],
+      ] as const;
+      for (const [line, kind] of this.#sawEvent ? [] : early) {
+        const reason = line.exec(stderr)?.[1];
+        if (reason !== undefined)
+          return {
+            kind: 'failure',
+            failure: {
+              reason,
+              subtype: null,
+              terminalReason: null,
+              apiStatus: null,
+              sessionId: null,
+              usage: null,
+              kind,
+            },
+          };
+      }
       if (this.#failed !== undefined || (!this.#completed && this.#notices.length > 0)) {
         const error = this.#failed ?? this.#lastError;
         const kind =

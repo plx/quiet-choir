@@ -294,3 +294,14 @@ It completes the old attempt and adds none, so no admission, limit or cap applie
 last in `attemptHistory`, because readers take the last one for the one that says how the step
 ended. An attempt that fails for good spends its accepted report (`spendReport`). See
 [ADR 0071](../../../docs/decisions/0071-answer-through-a-report-tool.md).
+
+An attempt after the first goes on with the last session of its step. `continue-session.ts` is the
+single place that says which session, when not and why, and what the agent is told, for a retry, a
+resume and tick alike. Two programs must never write to one conversation: keep the check for a
+program that nobody has seen end (`unreleased` in `runner.ts`) and the orphan refusal of a resume.
+The attempt records `conversation` before its program starts, so that a crash or `workflow rm` can
+find the files; only `conversation-files.ts` touches them, and only files that name the session.
+Keep them while the step is unfinished, delete them after the save that ends it, and never touch
+them from a rehearsal, whose record is a copy. After the program has ended, set the attempt's usage
+before the first `await`, because a call that waits for the slot reads it at once. See
+[ADR 0074](../../../docs/decisions/0074-continue-the-last-session.md).

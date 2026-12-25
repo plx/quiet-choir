@@ -15,9 +15,13 @@ attempt reported Claude subscription rate-limit windows, a per-harness `rateLimi
 the latest execution was refused by a run cap, its saved `budgetStop`. While the run is not running,
 `savedReports` lists the unfinished agent steps whose last session handed in a
 [report that a resume may use](harness-controls.md#what-a-resume-does-with-a-saved-report), as
-`{stepId, accepted}`; the key is absent when there is none. When a flag, `RunOptions` or the
-workflow sets how [new checkouts](worktrees.md#which-value-counts) are prepared, it also has
-`configuration`, a list with one entry per source that sets something:
+`{stepId, accepted}`; the key is absent when there is none. `keptSessions` lists the IDs of the
+unfinished agent steps whose
+[last session a resume goes on with](harness-controls.md#go-on-with-the-last-session), as far as the
+record tells, and whose conversation is therefore on disk; it is absent in the same cases. A step
+whose last session was refused is not in the list, although its files stay until the next attempt.
+When a flag, `RunOptions` or the workflow sets how [new checkouts](worktrees.md#which-value-counts)
+are prepared, it also has `configuration`, a list with one entry per source that sets something:
 `{setting, source, path?, value, timeoutMs?, effective, approvedAt?}`, where `effective: true` marks
 the value that counts. A step's `worktree` has `copied: {names, omitted?}` when ignored files were
 copied into its checkout. `workflow list --json` returns `{kind, ok, stateDir, runs, warnings}` with
@@ -318,13 +322,15 @@ the ledger (`error.details.removedCaches` names them), no ref is deleted, the me
 and the record stays for a retry with `workflow clean ID`. Success returns
 `{kind:"workflow.rm.result", ok:true, runId, stateDir, dryRun, force, refs, verdict, removed, launchOnly, unreadable, interrupted, paths, caches, refsRemoved, keptRefs, bytes, tombstones, warnings}`:
 `paths` are the run's paths in the runs container, `caches` are `{path, method:"git"|"direct"}`,
-`keptRefs` lists the pins that survive without `--refs`, `bytes` is the list `bytes` measured before
-removal, and `tombstones` names the abandoned removals this rm swept. `--dry-run` takes no lock,
-sweeps nothing and writes nothing; it exits 0 whenever the run exists, with `removed: false` and
-`verdict` either `"remove"` or the `{code, message}` refusal a removal would meet now (taking
-`--force` into account), and lists what would be removed, with `refsRemoved` naming the refs that
-`--refs` would delete and `tombstones` the ones a removal would sweep. See
-[storage](storage.md#removing-runs).
+`keptRefs` lists the pins that survive without `--refs`, `conversations`, only when there are any,
+the paths of the
+[conversations that agent programs had kept](harness-controls.md#what-stays-on-disk-and-for-how-long)
+for unfinished steps, which rm deletes too, `bytes` is the list `bytes` measured before removal, and
+`tombstones` names the abandoned removals this rm swept. `--dry-run` takes no lock, sweeps nothing
+and writes nothing; it exits 0 whenever the run exists, with `removed: false` and `verdict` either
+`"remove"` or the `{code, message}` refusal a removal would meet now (taking `--force` into
+account), and lists what would be removed, with `refsRemoved` naming the refs that `--refs` would
+delete and `tombstones` the ones a removal would sweep. See [storage](storage.md#removing-runs).
 
 A [leftover launch directory](storage.md#removing-runs), the record-less `<runId>/launch/` of a
 start that failed before its record
@@ -438,8 +444,8 @@ other failure is a warning, as is a refusal that names a live owner's lock at a 
 run too. Success (exit 0, also with skipped runs) returns
 `{kind:"workflow.prune.result", ok:true, dryRun, stateDirs, filters:{olderThanMs, statuses, missingCwd, leftoverLaunches, all, refs}, removed, skipped, bytes, leftoverLaunches, tombstones, unfinishedRemovals, roots, warnings}`:
 `removed[]` entries are
-`{runId, stateDir, status, updatedAt, cwd, bytes, paths, caches, refsRemoved, keptRefs, warnings}`
-as rm reported them, `skipped[]` entries are
+`{runId, stateDir, status, updatedAt, cwd, bytes, paths, caches, refsRemoved, keptRefs, warnings}`,
+with `conversations` when there were any, as rm reported them, `skipped[]` entries are
 `{runId, stateDir, status, updatedAt, cwd, bytes, reason, code, message, details}` where `code` is
 the CLI code rm refused (or would refuse) with, `workflow.storage`, or null for `queued-answer`,
 `bytes` is the sum of `removed[].bytes`, `tombstones` are absolute paths, `unfinishedRemovals` are
@@ -953,7 +959,8 @@ placeholders. Text inspect and human failure messages print each entry as
 `Next: <shell-quoted argv>  (why)`. The `why` of a plain resume also names the steps with a
 [saved report](harness-controls.md#what-a-resume-does-with-a-saved-report): an accepted one finishes
 its step without a new session, and a refused one does if the schema changes and accepts it. An
-entry about one agent step says the latter for that step. `recoveryHint` says the same.
+entry about one agent step says the latter for that step. It names the steps whose last session the
+resume goes on with, too. `recoveryHint` says the same.
 
 | Source                                                | Entries                                                                                                                   |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |

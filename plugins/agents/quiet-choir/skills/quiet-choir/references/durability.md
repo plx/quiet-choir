@@ -389,8 +389,10 @@ cancellation or `timeoutMs` may already have edited files. Persistent storage fa
 prevent any outcome from committing, as described below. Use the local step callback's or
 `HarnessRequest.call`'s stable `idempotencyKey` with systems that support deduplication. Native
 attempts receive it as the `QUIET_CHOIR_IDEMPOTENCY_KEY` environment variable, which does not make
-the CLI deduplicate work. Workspace edits and harness conversation state are not transactional. Do
-not assume that retrying an error is harmless or that a new run deduplicates an old run's work.
+the CLI deduplicate work. Workspace edits are not transactional. An unfinished agent step
+[goes on with its last session](agent-calls.md#go-on-with-the-last-session), which can have lost the
+last moments before it was killed. Do not assume that retrying an error is harmless or that a new
+run deduplicates an old run's work.
 
 Local and agent steps retry only when explicitly given a `retry` policy; the default is one attempt.
 An explicit resume retries unfinished work. `ctx.sleep` saves a wall-clock deadline and waits only
@@ -492,9 +494,11 @@ node "$QC_CHECKOUT/bin/run.js" workflow execute review.workflow.ts \
 ```
 
 Here `QC_CHECKOUT` is the absolute checkout path and `qc_state_dir` is the original absolute state
-path. A completed `plan` replays, `review` starts a new attempt, and later effects proceed. For a
-Claude turn limit, add `"maxTurns":40`; change `maxBudgetUsd` deliberately because it authorizes
-more spend. A larger limit does not undo earlier edits or resume the native agent conversation.
+path. A completed `plan` replays, `review` starts a new attempt that
+[goes on with its last session](agent-calls.md#go-on-with-the-last-session), and later effects
+proceed. A Claude turn or dollar limit starts again with each attempt, so a plain resume is often
+enough; to give more, add `"maxTurns":40`, and change `maxBudgetUsd` deliberately because it
+authorizes more spend. A larger limit does not undo earlier edits.
 
 Embedded callers use `policy: [{ match: 'review', timeoutMs: 600_000 }]` in `runWorkflow`, or change
 call-site limit/retry values while retaining the same caller-supplied code fingerprint. A CLI source

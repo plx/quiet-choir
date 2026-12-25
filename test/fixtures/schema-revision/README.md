@@ -865,6 +865,14 @@ only `run.json` is checked in. Stack paths are scrubbed to `/fixture/...` and th
 with Prettier; nothing else was edited. Its read-view digest was computed on the same unmodified
 base from this file.
 
+`fresh-sessions-checkpoint.json` was generated the same way at the base `d5b3819` of its change,
+before an attempt could go on with an earlier session (#23) in revision 39. Its run ID is
+`fresh-sessions`. It ran the definition that the tests of older sessions in
+`test/record-schema-revision.test.ts` still run. It carries `schemaRevision: 37` and no attempt has
+`conversation`, `continues` or `newSession`. Stack paths and the state directory are scrubbed to
+`/fixture/...` and the file was formatted with Prettier; nothing else was edited. Its read-view
+digest was computed on the same unmodified base from this file.
+
 `record-keys.json` lists the top-level run-record keys of each schema revision. Adding or changing a
 persisted run-level field adds a revision there and bumps `SUPPORTED_SCHEMA_REVISION`; a revision
 that only changes a nested shape repeats the previous key list. See `docs/storage.md`.

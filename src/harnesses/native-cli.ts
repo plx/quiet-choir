@@ -15,6 +15,7 @@ import type {
   JsonValue,
   ProjectInstructions,
   ReportServer,
+  SessionFiles,
 } from '../harness-kit.js';
 import type { ExecutionPolicy } from '../harness-kit.js';
 import { attachHarnessEvidence, boundedResponse, HarnessError } from '../harness-kit.js';
@@ -33,6 +34,12 @@ import {
 } from './claude-review.js';
 import { codexReviewOutcome } from './codex-review.js';
 import type { ProtocolOutcome } from './protocol.js';
+import {
+  claudeSessionFiles,
+  codexSessionFiles,
+  codexUsageSince,
+  earlierTotals,
+} from './session-files.js';
 import { HarnessStream } from './stream.js';
 import {
   gradeHarnessVersion,
@@ -141,6 +148,12 @@ export interface CliHarnessPlan extends CliArgumentPlan {
   readonly killGraceMs: number;
 }
 
+/** What planning a call needs of its invocation. */
+export type CliPlanContext = Pick<
+  HarnessInvocation,
+  'sessionId' | 'policy' | 'report' | 'keepSession' | 'continueFrom'
+>;
+
 /** What Codex prints when a server that it must have did not start. */
 const missingServer = 'required MCP servers failed to initialize';
 
@@ -231,10 +244,7 @@ export class NativeCliHarness implements Harness {
   }
 
   /** Validate and describe the exact invocation without filesystem writes or child processes. */
-  public plan(
-    request: NativeRequest,
-    context?: Pick<HarnessInvocation, 'sessionId' | 'policy' | 'report'>,
-  ): CliHarnessPlan {
+  public plan(request: NativeRequest, context?: CliPlanContext): CliHarnessPlan {
     assertBuiltinRequest(request);
     // Validation before launch rejects as configuration, never as a settled effect failure;
     // planInvocation applies the same rule to option and output-schema validation.
@@ -245,13 +255,14 @@ export class NativeCliHarness implements Harness {
         context?.report ? { ...request, outputSchema: null } : request,
         context?.sessionId,
         context?.report?.directory,
+        context,
       ),
       binary:
         request.harness === 'claude'
           ? (this.options.claudeBinary ?? 'claude')
           : (this.options.codexBinary ?? 'codex'),
       cwd: request.cwd,
-      stdin: standardInput(request),
+      stdin: context?.continueFrom?.message ?? standardInput(request),
       timeoutMs: request.options.timeoutMs ?? defaultTimeoutMs,
       idleTimeoutMs: request.options.idleTimeoutMs ?? null,
       maxOutputBytes:
@@ -387,7 +398,36 @@ export class NativeCliHarness implements Harness {
     return { sources, ...(warnings.length ? { warnings: [...warnings] } : {}) };
   }
 
-  /** Execute a fresh headless session, rejecting cancellation, limits, and protocol failures. */
+  /**
+   * Where the program keeps the conversation of a call, or null for one that cannot be continued: a
+   * review, and a Codex call whose home folder is temporary.
+   */
+  public sessionFiles(request: NativeRequest): SessionFiles | null {
+    assertBuiltinRequest(request);
+    const { env } = childEnvironment(request.options.env, this.options.scrubEnv);
+    if (request.review) return null;
+    if (request.harness === 'claude')
+      return claudeSessionFiles(resolve(request.cwd, claudeConfigDirOf(env)));
+    return request.options.instructions === 'none'
+      ? null
+      : codexSessionFiles(resolve(request.cwd, codexHomeOf(env)));
+  }
+
+  /**
+   * What a call used, from its conversation, for one that was stopped before it printed a count.
+   * Codex counts there after every request. Claude Code does so only when a session ends by itself.
+   */
+  public sessionUsage(
+    request: NativeRequest,
+    path: string,
+    since: string,
+  ): Promise<AgentUsage | null> {
+    return request.harness === 'codex'
+      ? codexUsageSince(path, since, request.options.model ?? null)
+      : Promise.resolve(null);
+  }
+
+  /** Execute one headless session, rejecting cancellation, limits, and protocol failures. */
   public async invoke(
     request: NativeRequest,
     context: HarnessInvocation,
@@ -412,6 +452,8 @@ export class NativeCliHarness implements Harness {
       checkClaudeReviewer(context.cliVersion);
       claudeReview = new ClaudeReview(input.review, input.options);
     }
+    const earlier =
+      context.continueFrom && (await earlierTotals(request.harness, context.continueFrom.path));
     const stream = new HarnessStream(
       request.harness,
       request.outputSchema !== null && report === undefined && !input.review,
@@ -423,6 +465,7 @@ export class NativeCliHarness implements Harness {
         ((event) => {
           claudeReview.feed(event);
         }),
+      earlier,
     );
     const { scrubEnv } = this.options;
     const overriding =
@@ -435,11 +478,15 @@ export class NativeCliHarness implements Harness {
       request.options.env,
       scrubEnv === false ? false : [...(scrubEnv ?? []), ...overriding],
     ).env;
+    const databases = environment['CODEX_SQLITE_HOME'];
     // A private home copies auth.json from the home this child would otherwise use.
     const invocation = await materializeInvocation(
       plan,
       report === undefined ? input : { ...input, outputSchema: null },
-      { codexHome: resolve(plan.cwd, codexHomeOf(environment)) },
+      {
+        codexHome: resolve(plan.cwd, codexHomeOf(environment)),
+        ...(databases ? { codexDatabases: resolve(plan.cwd, databases) } : {}),
+      },
     );
     // What the stream says a failed call used. Codex prints zero tokens for every review, which is no
     // count.

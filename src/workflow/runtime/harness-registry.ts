@@ -217,6 +217,8 @@ export class HarnessRegistry {
     const request = (value: HarnessRequest): never => value as never;
     const metadata = adapter.metadata?.bind(adapter);
     const projectInstructions = adapter.projectInstructions?.bind(adapter);
+    const sessionFiles = adapter.sessionFiles?.bind(adapter);
+    const sessionUsage = adapter.sessionUsage?.bind(adapter);
     const wrapped: Harness = {
       ...(adapter.kind === undefined ? {} : { kind: adapter.kind }),
       ...(adapter.policyDefaults === undefined
@@ -234,6 +236,12 @@ export class HarnessRegistry {
             projectInstructions: (value, invocation) =>
               projectInstructions(request(value), invocation.signal, invocation),
           }),
+      ...(sessionFiles === undefined
+        ? {}
+        : { sessionFiles: (value) => sessionFiles(request(value)) }),
+      ...(sessionUsage === undefined
+        ? {}
+        : { sessionUsage: (value, path, since) => sessionUsage(request(value), path, since) }),
       invoke: (value, invocation) => adapter.invoke(request(value), invocation.signal, invocation),
     };
     this.#cache.set(definition, wrapped);

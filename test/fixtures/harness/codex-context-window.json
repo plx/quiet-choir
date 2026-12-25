@@ -1,0 +1,15 @@
+{
+  "provider": "codex",
+  "version": "0.180.0",
+  "code": 1,
+  "signal": null,
+  "structured": false,
+  "stdout": "{\"type\":\"thread.started\",\"thread_id\":\"00000000-0000-4000-8000-000000000000\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"error\",\"message\":\"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.\"}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.\"}}\n",
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/fixture/codex-context-window/configuration\" under the system temporary directory \"/fixture/codex-context-window\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n",
+  "expected": {
+    "reason": "Codex ran out of room in the model's context window.",
+    "terminalReason": null,
+    "apiStatus": null,
+    "kind": "invalid-request"
+  }
+}

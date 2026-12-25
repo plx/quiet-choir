@@ -15,11 +15,13 @@
  * - It also stops after two equal failures in a row, unless the limit was raised above the default.
  *   A session from before the last accepted code change does not count here, because the rule that it
  *   broke may have changed without changing the definition, as a refinement does. It does count toward
- *   the limit, which still ends a loop of edits and resumes.
+ *   the limit, which still ends a loop of edits and resumes. A time or turn limit in a session that
+ *   went on with another is no such failure either: it may have made progress.
  *
  * ESLint keeps this module free of runtime imports other than the transient kinds and the rules for
- * saved reports.
+ * saved reports and continued sessions.
  */
+import { isNotNowKind } from './continue-session.js';
 import { usableReport } from './saved-report.js';
 import { isTransientErrorKind } from './step-error.js';
 import type { ErrorKind } from './model.js';
@@ -74,14 +76,6 @@ export interface StepSessionRefusal {
   readonly sessions: StepSessions;
 }
 
-/** Failures that say "not now" about the provider, the network or the login, and nothing about the step. */
-const notNowKinds: readonly (ErrorKind | undefined)[] = [
-  'rate-limit',
-  'overloaded',
-  'network',
-  'authentication',
-];
-
 /** The policy fields whose limit ended a session of each kind. */
 const limitFields: Readonly<Partial<Record<ErrorKind, readonly string[]>>> = {
   timeout: ['timeoutMs'],
@@ -121,9 +115,7 @@ function counts(attempt: AttemptRecord): boolean {
   if (attempt.endedBy !== undefined) return attempt.endedBy === 'interruption';
   // Saved before the reason was: a cancelled session may be another step's fault, so it is free.
   if (attempt.status === 'cancelled' || attempt.errorKind === 'configuration') return false;
-  return (
-    !(attempt.status === 'failed' && notNowKinds.includes(attempt.errorKind)) || worked(attempt)
-  );
+  return !(attempt.status === 'failed' && isNotNowKind(attempt.errorKind)) || worked(attempt);
 }
 
 /** Whether a word has a digit, then a letter, then a digit, as UUIDs and hashes have. */
@@ -157,13 +149,15 @@ function brokenRule(issue: unknown): string {
 
 /**
  * What a failed session has in common with another that failed in the same way, or null when it
- * cannot repeat: the provider refused it or was out of reach, the attempt was cancelled, or it has no
- * recorded failure.
+ * cannot repeat: the provider refused it or was out of reach, the attempt was cancelled, it met a
+ * limit in a continued session, or it has no recorded failure.
  */
 function failureFingerprint(attempt: AttemptRecord): string | null {
   const { errorKind: kind, validationIssues: issues } = attempt;
   if (attempt.status !== 'failed' || kind === undefined || kind === 'cancelled') return null;
-  if (notNowKinds.includes(kind)) return null;
+  if (isNotNowKind(kind)) return null;
+  // The session went further than the one before it, even if it met the same limit.
+  if (attempt.continues && (kind === 'timeout' || kind === 'turn-limit')) return null;
   // An agent words its reason or its last message differently each time.
   if (kind === 'declined' || kind === 'no-report') return kind;
   return kind === 'schema' && issues?.length
@@ -447,7 +441,8 @@ function refusedReport(run: AdvisedRun, stepId: string): Pick<StepAdvice, 'refus
 /**
  * What to do about an unfinished agent step, from its saved attempts and the definition of the last
  * one. Undefined for any other step, and while a plain resume is good advice: a saved report finishes
- * the step, or the failure can pass and the step has sessions left.
+ * the step, or it has sessions left and the failure can pass, the session goes on with a new limit, or
+ * only a continued conversation was refused, so that the next session starts from the prompt.
  */
 function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
   const step = Object.hasOwn(run.steps, stepId) ? run.steps[stepId] : undefined;
@@ -459,7 +454,11 @@ function stepAdvice(run: AdvisedRun, stepId: string): StepAdvice | undefined {
   if (refusal !== undefined)
     return { ...refusalAdvice(run, stepId, refusal), ...refusedReport(run, stepId) };
   const errorKind = last.endedBy === undefined ? (last.errorKind ?? null) : null;
-  return step.status !== 'failed' || isTransientErrorKind(errorKind)
+  const goesOn =
+    (last.conversation !== undefined &&
+      (errorKind === 'turn-limit' || errorKind === 'budget-limit')) ||
+    (last.continues !== undefined && errorKind === 'invalid-request');
+  return step.status !== 'failed' || goesOn || isTransientErrorKind(errorKind)
     ? undefined
     : { ...adviceFor(run, stepId, errorKind), ...refusedReport(run, stepId) };
 }

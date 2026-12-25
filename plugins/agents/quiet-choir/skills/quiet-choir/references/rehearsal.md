@@ -765,7 +765,8 @@ its indexed artifact references, then cleans them up.
 
 Native CLI attempts receive `QUIET_CHOIR_RUN_ID`, `QUIET_CHOIR_STEP_ID`, `QUIET_CHOIR_ATTEMPT`, and
 `QUIET_CHOIR_IDEMPOTENCY_KEY` environment variables. These are routing/diagnostic metadata, not
-native deduplication or conversation resumption.
+native deduplication. A dry run or a fixture never goes on with a session: each rehearsed attempt
+gets the original prompt.
 
 Repository-only executable tools `test/bin/fake-claude.mjs` and `test/bin/fake-codex.mjs` replay
 version-tagged real envelopes from `test/fixtures/harness/` with their captured exit codes. Use

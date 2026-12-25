@@ -219,18 +219,21 @@ run's compact event lines from its record, without importing the workflow, and e
 codes when the run ends (see [event follower](docs/cli-contract.md#event-follower)).
 
 `object()` and `text()` results contain `output`, native `sessionId`, and reported token/cost
-`usage`. Native session IDs are for correlation only: `CliHarness` uses Claude
-`--no-session-persistence` and Codex `--ephemeral`, so these calls have no persisted local session
-transcript. Each effect starts fresh. `object` and schema-bearing `value` send JSON Schema to the
-harness and validate the returned JSON locally. Codex defaults to `structuredOutput: 'compat'`:
-optional properties become nullable on the wire, non-object roots are wrapped, records use key/value
-entries (enum-keyed records require all keys), discriminated unions use `anyOf`, and loose objects
-are closed. The adapter reverses these encodings before the original Zod validation; nullable
-optionals retain null, while other optional nulls become absent properties. Unknown keys are not
-requested for loose objects. Tuples, `z.unknown()`/`z.any()` values (properties, array items and
-record values), and unions mixing a string-keyed record with an array, are rejected locally; use
-named object properties or discriminated objects, give the value a concrete type, or request a
-`z.string()` and parse it locally.
+`usage`. Each effect has a session of its own. When an attempt fails or is interrupted, the next one
+goes on with that session instead of paying for the work again. For this the program keeps the
+conversation on disk, readable only by you, until the step is over;
+`retry: { maxAttempts: 1, session: 'fresh' }` or `transcripts: 'off'` prevents it (see
+[go on with the last session](docs/harness-controls.md#go-on-with-the-last-session)). `object` and
+schema-bearing `value` send JSON Schema to the harness and validate the returned JSON locally. Codex
+defaults to `structuredOutput: 'compat'`: optional properties become nullable on the wire,
+non-object roots are wrapped, records use key/value entries (enum-keyed records require all keys),
+discriminated unions use `anyOf`, and loose objects are closed. The adapter reverses these encodings
+before the original Zod validation; nullable optionals retain null, while other optional nulls
+become absent properties. Unknown keys are not requested for loose objects. Tuples,
+`z.unknown()`/`z.any()` values (properties, array items and record values), and unions mixing a
+string-keyed record with an array, are rejected locally; use named object properties or
+discriminated objects, give the value a concrete type, or request a `z.string()` and parse it
+locally.
 
 Choose `structuredOutput: 'strict'` to send a native Codex schema: use an object root, make every
 property required (use `.nullable()` for missing values), and avoid records, loose objects,
@@ -614,8 +617,9 @@ import. `workflow resume RUN` uses its stored entrypoint. Embedded callers narro
   hard kill. A resolved, validated effect is saved as `completed` even if its signal has just been
   aborted; resume replays it. A rejected effect in an aborted scope is `cancelled` and can repeat on
   resume. Agent calls stopped by cancellation or deadlines may already have edited files. Only
-  `ctx.step` callbacks get `idempotencyKey` for deduplication with compatible external systems.
-  Native harness conversation state and workspace mutations are not transactional.
+  `ctx.step` callbacks get `idempotencyKey` for deduplication with compatible external systems. What
+  an agent did in the workspace is not rolled back, and a continued session can have lost the last
+  moments before it was killed.
 - Map and body failures drain started work without signalling cancellation by default. Explicit map
   `abort` affects only that subtree; `ctx.signal` reads the current scope. Run cancellation
   cooperatively aborts every scope and drains before releasing ownership. Local callbacks must
