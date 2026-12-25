@@ -339,6 +339,19 @@ describe('work inside a submodule (#961)', () => {
     ).stdout;
   const fails = { onError: 'return' } as const;
 
+  it('is undone also when a killed Git left the lock of its index', async () => {
+    const lock = (inside: string) =>
+      `touch "$(git -C ${inside} rev-parse --path-format=absolute --git-path index.lock)"`;
+    const { output } = await run(async (ctx) => {
+      const tree = await ctx.worktree('tree');
+      await ctx.exec('init', { shell: populate }, { worktree: tree });
+      const killed = `echo half >> s.txt; echo half >> sub/s.txt; ${lock('.')}; ${lock('sub')}; exit 1`;
+      await ctx.exec('killed', { shell: killed }, { worktree: tree, ...fails });
+      return look(ctx, 'next', tree);
+    });
+    expect(output).toBe('');
+  });
+
   it('is undone after a failed step, at any depth', async () => {
     const { output, warnings } = await run(async (ctx) => {
       const tree = await ctx.worktree('tree');

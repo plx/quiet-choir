@@ -24,6 +24,8 @@
   - A saved report counts also when its session had gone on with another one in the same checkout.
   - The new page [how agent work recovers](docs/agent-recovery.md) has the words, a table of
     failures with what recovers from each, and what Claude Code and Codex can do.
+- Reset a `ctx.worktree` handle also when Git was killed there and left the lock of its index. Every
+  later step on the handle failed with `index.lock: File exists` until someone deleted the file.
 - Keep a checkout's own `.git` file (#967; amends ADR 0022). When a hook, a command or an agent
   copied a whole linked worktree into the checkout, its `.git` file came along, and the runtime's
   next Git command there detached the user's branch and replaced their index. The runtime now puts

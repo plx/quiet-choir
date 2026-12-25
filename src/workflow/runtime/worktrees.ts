@@ -935,7 +935,8 @@ export class RunWorktrees {
   }
 
   /**
-   * A hard reset that leaves the checkouts of submodules alone. With the user's setting
+   * A hard reset that leaves the checkouts of submodules alone. The lock of a killed Git goes first,
+   * when there is one. With the user's setting
    * `submodule.recurse`, Git would go into them, also through a link to the user's own. Newer versions
    * of Git refuse to reset while a link stands in the place of a directory above a submodule; then the
    * link goes first.
@@ -950,13 +951,29 @@ export class RunWorktrees {
     try {
       await reset();
     } catch (error) {
-      if (
-        !gitRefused(error) ||
-        !(await this.removeLinks(path, await this.changedSubmodules(path, commit, invocation)))
-      )
-        throw error;
+      if (!gitRefused(error)) throw error;
+      const unlocked = await this.removeIndexLock(path, invocation);
+      const submodules = await this.changedSubmodules(path, commit, invocation);
+      if (!(await this.removeLinks(path, submodules)) && !unlocked) throw error;
       await reset();
     }
+  }
+
+  /**
+   * Delete the lock that Git leaves on the index of the checkout at `path` when it is killed with the
+   * program that ran it, and that stops every later command there. Call it only while this run alone
+   * uses the checkout, and after {@link keepGitFile}, so that the lock is never the user's. Returns
+   * whether there was one.
+   */
+  private async removeIndexLock(path: string, invocation: HarnessInvocation): Promise<boolean> {
+    const lock = await this.driver().text(
+      path,
+      ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'],
+      invocation,
+    );
+    if (!(await lstatIfPresent(lock))) return false;
+    await rm(lock, { force: true });
+    return true;
   }
 
   /** The submodules that `commit` records and the checkout at `path` has not at that commit. */
@@ -1904,10 +1921,8 @@ export class RunWorktrees {
       // The session can have moved the directory of its own call. The capture does not need it.
       if (attempt !== from && !(await startsInside(path, cwd)))
         return 'its working directory is gone';
-      // Git leaves its lock when it is killed with the program that ran it. Nothing else uses this
-      // index, and `standing` has made sure that it is not the user's.
-      const lock = ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'];
-      await rm(await this.driver().text(path, lock, invocation), { force: true });
+      // `standing` has made sure that the lock is not the user's.
+      await this.removeIndexLock(path, invocation);
       const start = saved?.latest ?? base;
       const prepared = new Set(cache.preparedPaths);
       const expected = cache.readTree;
