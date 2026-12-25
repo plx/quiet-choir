@@ -24,7 +24,7 @@ import type {
 } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
-import { keptCheckout, lostCheckout } from './saved-report.js';
+import { changedReadCheckout, keptCheckout, lostCheckout } from './saved-report.js';
 import { errorKind, worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
@@ -430,6 +430,16 @@ interface LeasedCheckout {
   readonly inSubmodules: ReadonlyMap<string, string>;
   readonly invocation: HarnessInvocation;
   readonly release: () => void;
+}
+
+/** Whether a program can start in `directory`, and is then inside the checkout at `path`. */
+async function startsInside(path: string, directory: string): Promise<boolean> {
+  try {
+    const real = await realpath(directory);
+    return within(path, real) && (await lstat(real)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Drop what only a further use of this checkout needed. */
@@ -1890,10 +1900,24 @@ export class RunWorktrees {
         return 'its checkout lacks what prepares a new one now';
       const saved = 'id' in parsed ? this.handle(parsed, ledger) : undefined;
       const { base, path, handleId } = from.worktree;
+      const cwd = await this.directory(ledger, path, logicalCwd);
+      // The session can have moved the directory of its own call. The capture does not need it.
+      if (attempt !== from && !(await startsInside(path, cwd)))
+        return 'its working directory is gone';
       // Git leaves its lock when it is killed with the program that ran it. Nothing else uses this
       // index, and `standing` has made sure that it is not the user's.
       const lock = ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'];
       await rm(await this.driver().text(path, lock, invocation), { force: true });
+      const start = saved?.latest ?? base;
+      const prepared = new Set(cache.preparedPaths);
+      const expected = cache.readTree;
+      // The capture would refuse the result, after the session has been paid for.
+      if (
+        attempt !== from &&
+        expected !== undefined &&
+        !(await this.isUnchanged(ledger, path, start, prepared, expected, invocation))
+      )
+        return changedReadCheckout;
       const state = { base, path, handleId, commit: null, ref: null, files: [] };
       attempt.worktree = state;
       cache.outcome = 'running';
@@ -1903,12 +1927,12 @@ export class RunWorktrees {
         ledger,
         cache,
         state,
-        cwd: await this.directory(ledger, path, logicalCwd),
-        start: saved?.latest ?? base,
+        cwd,
+        start,
         saved,
         captures: true,
-        prepared: new Set(cache.preparedPaths),
-        expected: cache.readTree,
+        prepared,
+        expected,
         inSubmodules: new Map(),
         invocation,
         release,
@@ -1916,6 +1940,40 @@ export class RunWorktrees {
       return lease;
     } finally {
       if (!lease) release();
+    }
+  }
+
+  /** What the staged files of a read-only call differ in from `expected`, the tree before the call. */
+  private async readChanges(
+    path: string,
+    expected: string,
+    invocation: HarnessInvocation,
+  ): Promise<WorktreeChange['files']> {
+    // Against the index, not HEAD, so a commit that the agent made counts as well.
+    const { stdout } = await this.driver().run(
+      path,
+      ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
+      invocation,
+    );
+    return changedFiles(stdout);
+  }
+
+  /** Whether the checkout of a read-only call is still as it was before the call. */
+  private async isUnchanged(
+    ledger: WorktreeLedger,
+    path: string,
+    start: string,
+    prepared: ReadonlySet<string>,
+    expected: string,
+    invocation: HarnessInvocation,
+  ): Promise<boolean> {
+    try {
+      await this.stage(ledger, path, start, prepared, invocation);
+      return (await this.readChanges(path, expected, invocation)).length === 0;
+    } catch (error) {
+      // Such as over a new repository without a commit.
+      if (gitRefused(error)) return false;
+      throw error;
     }
   }
 
@@ -1927,11 +1985,14 @@ export class RunWorktrees {
   ): Promise<boolean> {
     const stat = await lstatIfPresent(path);
     if (!stat?.isDirectory() || (await isUnlinked(path))) return false;
-    await this.keepGitFile(ledger, path, 'An earlier session', invocation);
-    return this.belongs(ledger, path, invocation).catch((error: unknown) => {
-      if (gitRefused(error)) return false;
+    try {
+      await this.keepGitFile(ledger, path, 'An earlier session', invocation);
+      return await this.belongs(ledger, path, invocation);
+    } catch (error) {
+      // Also when Git's own record of the checkout is gone, so that its `.git` file cannot be put back.
+      if (gitRefused(error) || error instanceof ConfigurationError) return false;
       throw error;
-    });
+    }
   }
 
   /** The lease on a prepared checkout. */
@@ -1977,13 +2038,7 @@ export class RunWorktrees {
         await this.keepGitFile(ledger, path, `Step ${id}`, capture);
         const left = await this.stage(ledger, path, start, prepared, capture);
         if (expected !== undefined) {
-          // Against the index, not HEAD, so a commit that the agent made counts as well.
-          const changed = await git.run(
-            path,
-            ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
-            capture,
-          );
-          const files = changedFiles(changed.stdout);
+          const files = await this.readChanges(path, expected, capture);
           if (files.length) throw readViolation(id, files);
           return state;
         }

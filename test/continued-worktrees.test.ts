@@ -11,8 +11,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, vi } from 'vitest';
 
 import {
+  CliHarness,
   defineWorkflow,
   readRun,
+  z,
   type AttemptRecord,
   type Harness,
   type JsonValue,
@@ -33,6 +35,8 @@ import {
 import { it, type RunScope } from './setup/state-dir.js';
 
 const report = (id: string): JsonValue => ({ report: { id } });
+/** The same answer as the last message, for a call without the report tool. */
+const text = (id: string): JsonValue => ({ text: JSON.stringify({ id }) });
 const sh = (command: string): JsonValue => ({ sh: command });
 const hang: JsonValue = { hang: true };
 const again = { maxAttempts: 2, delayMs: 0, on: ['schema'] } as const;
@@ -62,6 +66,12 @@ async function starts(root: string): Promise<{ told: string; cwd: string; files:
     .split('\n')
     .map((line) => JSON.parse(line) as { told: string; cwd: string; files: string[] })
     .map((start) => ({ ...start, files: start.files.filter((name) => name !== '.git') }));
+}
+
+/** The checkouts of the run that are on disk now. */
+async function checkouts(root: string): Promise<string[]> {
+  const entries = await readdir(join(root, 'worktrees'), { recursive: true, withFileTypes: true });
+  return entries.filter(({ name }) => name === '.git').map(({ parentPath }) => parentPath);
 }
 
 /** Run in an engine of its own until session `number` hangs, and kill the engine. */
@@ -108,25 +118,28 @@ const slow = { timeout: 20_000 };
 
 describe('an attempt after the first', slow, () => {
   it.for([
-    ['claude', 'fresh'],
-    ['codex', 'fresh'],
-    ['claude', 'handle'],
+    ['claude', 'fresh', 'report'],
+    ['codex', 'fresh', 'report'],
+    ['claude', 'handle', 'report'],
+    ['codex', 'fresh', 'native'],
   ] as const)(
-    'of %s goes on in its %s checkout, and the snapshot has what both sessions changed',
-    async ([program, worktree], { cwd: root, runs }) => {
+    'of %s goes on in its %s checkout with a %s answer, and the snapshot has what both sessions changed',
+    async ([program, worktree, answer], { cwd: root, runs }) => {
       const source = await repo(root);
+      const give = answer === 'native' ? text : report;
       const scenario: Scenario = {
         program,
         root,
         worktree,
+        answer,
         hook: true,
         sessions: [
           [
             sh('echo one > one.txt; echo changed > tracked.txt; git add .'),
             sh('git -c user.name=a -c user.email=a@a commit -qam agent; echo x > left.txt'),
-            report('T9'),
+            give('T9'),
           ],
-          [sh('rm left.txt; echo two > two.txt'), report('T1')],
+          [sh('rm left.txt; echo two > two.txt'), give('T1')],
         ],
         retry: again,
       };
@@ -250,6 +263,44 @@ describe('an attempt after the first', slow, () => {
   });
 });
 
+describe('files that Git cannot capture', slow, () => {
+  it.for([
+    ['claude', 'report', 'Your last report cannot be used'],
+    ['codex', 'native', 'This session ended before its answer was accepted'],
+  ] as const)(
+    'are named to the agent of %s after its %s answer, so that it can correct them',
+    async ([program, answer, start], { cwd: root, runs }) => {
+      await repo(root);
+      const give = answer === 'native' ? text : report;
+      const scenario: Scenario = {
+        program,
+        root,
+        worktree: 'fresh',
+        answer,
+        sessions: [
+          [sh('echo x > one.txt; mkdir nested; git -C nested init -q; touch nested/x'), give('T1')],
+          [sh('rm -rf nested/.git'), give('T1')],
+        ],
+        retry: { maxAttempts: 2, delayMs: 0 },
+      };
+      const run = await runs.run(continuedWorkflow(scenario), continuedOptions(scenario));
+      expect(run.output).toEqual({
+        output: { id: 'T1' },
+        files: ['added nested/x', 'added one.txt'],
+      });
+      const [first, second] = attempts(run);
+      expect(first).toMatchObject({ errorKind: 'process', diagnostics: { captureFailed: true } });
+      expect(second?.continues?.attempt).toBe(1);
+      expect(second?.diagnostics).not.toHaveProperty('captureFailed');
+      const told = (await starts(root))[1]?.told;
+      expect(told).toContain(
+        `${start} (reason: the files of its checkout could not be captured).\n`,
+      );
+      expect(told).toMatch(/correct that first:\nGit add failed: .*'nested\/'/su);
+    },
+  );
+});
+
 describe('a new session', slow, () => {
   it.for<[string, 'fresh' | 'handle', Partial<Scenario>, string]>(
     (['fresh', 'handle'] as const).flatMap((worktree) => [
@@ -339,6 +390,82 @@ describe('a new session', slow, () => {
     expect(second?.conversation?.directory).toBe(join(cwds[1] ?? '', '.home'));
   });
 
+  it.for([
+    ['mv foo bar', ['renamed pkg/bar/x']],
+    ['rm -r foo; touch foo', ['deleted pkg/foo/x', 'added pkg/foo']],
+    ['rm -r foo; ln -s / foo', ['deleted pkg/foo/x', 'added pkg/foo']],
+  ] as const)(
+    'starts when the last one took its own working directory away: %s',
+    async ([command, changed], { cwd: root, runs }) => {
+      const source = await repo(root);
+      await mkdir(join(source, 'pkg/foo'), { recursive: true });
+      await writeFile(join(source, 'pkg/foo/x'), 'a file of its own\n');
+      git(source, 'add', '.');
+      git(source, 'commit', '-q', '-m', 'pkg');
+      const scenario: Scenario = {
+        program: 'claude',
+        root,
+        worktree: 'fresh',
+        cwd: 'pkg/foo',
+        sessions: [
+          [sh(`cd ..; ${command}`), report('T9')],
+          [sh('echo x > two.txt'), report('T1')],
+          [sh(`cd ..; ${command}`), report('T9')],
+        ],
+        retry: again,
+      };
+      const run = await runs.run(continuedWorkflow(scenario), continuedOptions(scenario));
+      expect(attempts(run)[1]?.newSession).toBe('its working directory is gone');
+      expect((await starts(root)).map(({ files }) => files)).toEqual([['x'], ['x']]);
+      expect(run.output).toEqual({ output: { id: 'T1' }, files: ['added pkg/foo/two.txt'] });
+      // Only a program needs the directory. A saved report finishes the step without one.
+      const other = {
+        ...scenario,
+        sessions: scenario.sessions.slice(2),
+        retry: { maxAttempts: 1 },
+      };
+      const options = { ...continuedOptions(other), runId: 'reported' };
+      await expect(runs.run(continuedWorkflow(other), options)).rejects.toThrow('not T1');
+      const Loose = z.object({ id: z.string() });
+      const finished = await runs.run(continuedWorkflow(other, Loose), {
+        ...options,
+        resume: true,
+      });
+      expect(finished.output).toMatchObject({ output: { id: 'T9' } });
+      expect((finished.output as { files: string[] }).files.sort()).toEqual([...changed].sort());
+      expect(await starts(root)).toHaveLength(3);
+    },
+  );
+
+  it('starts when the last one destroyed what Git knows about its checkout', async ({
+    cwd: root,
+    runs,
+  }) => {
+    const source = await repo(root);
+    const own = join(root, 'own');
+    git(source, 'worktree', 'add', '-q', '--detach', own);
+    const scenario: Scenario = {
+      program: 'claude',
+      root,
+      worktree: 'fresh',
+      sessions: [
+        [sh(`rm -r "$(git rev-parse --git-dir)"; cp '${own}/.git' .git`), report('T1')],
+        [report('T1')],
+      ],
+    };
+    await expect(runs.run(continuedWorkflow(scenario), continuedOptions(scenario))).rejects.toThrow(
+      'the checkout has no registration of its own',
+    );
+    const run = await resumed(scenario, runs);
+    const [first, second] = attempts(run);
+    // The error is one of the configuration, but there was a session, and it has been paid for.
+    expect(first?.errorKind).toBe('configuration');
+    expect(first?.sessionId).toEqual(expect.any(String));
+    expect(first).not.toHaveProperty('endedBy');
+    expect(second?.newSession).toBe('its checkout is gone or was used again');
+    expect(run.output).toEqual({ output: { id: 'T1' }, files: [] });
+  });
+
   it('starts when another step has used the handle since', async ({ cwd: root, runs }) => {
     await repo(root);
     const scenario: Scenario = {
@@ -399,7 +526,86 @@ describe('a new session', slow, () => {
 });
 
 describe('a call that may only read', slow, () => {
-  it('goes on in its checkout, which must be as it was before the first session', async ({
+  it.for(['report', 'native'] as const)(
+    'goes on only in a checkout that is as it was before the first session, with a %s answer',
+    async (answer, { cwd: root, runs }) => {
+      await repo(root);
+      const give = answer === 'native' ? text : report;
+      const scenario: Scenario = {
+        program: 'codex',
+        root,
+        worktree: 'read',
+        answer,
+        sessions: [
+          [sh('echo x > stray.txt'), give('T9')],
+          [give('T9')],
+          [sh('echo x > stray.txt'), give('T1')],
+          // `git add` refuses it, so nobody can say what changed.
+          [sh('mkdir nested; git -C nested init -q; touch nested/x'), give('T9')],
+          [give('T1')],
+        ],
+      };
+      const execute = (resume: boolean) =>
+        runs.run(continuedWorkflow(scenario), {
+          ...continuedOptions(scenario),
+          maxStepAgentAttempts: null,
+          resume,
+        });
+      const kept = async () => (await inspectRun({ stateDir: state(root), runId })).summary;
+      const changed = 'its read-only checkout was changed';
+      await expect(execute(false)).rejects.toThrow('not T1');
+      // The result of a session that goes on there would be refused, so none does.
+      await expect(execute(true)).rejects.toThrow('not T1');
+      expect(await kept()).toMatchObject({ keptSessions: ['call'] });
+      await expect(execute(true)).rejects.toThrow(
+        'declared read access but changed its checkout: added stray.txt',
+      );
+      // The record knows it already.
+      expect(await kept()).not.toHaveProperty('keptSessions');
+      await expect(execute(true)).rejects.toThrow('not T1');
+      const run = await execute(true);
+      expect(attempts(run).map(({ newSession }) => newSession)).toEqual([
+        undefined,
+        changed,
+        undefined,
+        changed,
+        changed,
+      ]);
+      expect(attempts(run)[2]?.continues?.attempt).toBe(2);
+      expect(run.output).toEqual({ output: { id: 'T1' }, files: [] });
+    },
+  );
+});
+
+describe("a checkout that keep: 'none' does not keep", slow, () => {
+  it('goes at once when no session began there', async ({ cwd: root, runs }) => {
+    await repo(root);
+    const scenario: Scenario = {
+      program: 'claude',
+      root,
+      worktree: 'fresh',
+      keep: 'none',
+      sessions: [],
+      retry: { maxAttempts: 3, delayMs: 0 },
+    };
+    const present: number[] = [];
+    await expect(
+      runs.run(continuedWorkflow(scenario), {
+        ...continuedOptions(scenario),
+        harness: new CliHarness({ claudeBinary: join(root, 'nothing') }),
+        onEvent: async ({ type }) => {
+          if (type === 'agent.started') present.push((await checkouts(root)).length);
+        },
+      }),
+    ).rejects.toThrow('Cannot start');
+    expect(present).toEqual([1, 1, 1]);
+    const failed = await readRun({ stateDir: state(root), runId });
+    expect(attempts(failed).map(({ endedBy }) => endedBy)).toEqual(
+      Array.from({ length: 3 }, () => 'no-session'),
+    );
+  });
+
+  it('stays when a program could not start where an earlier session had worked', async ({
     cwd: root,
     runs,
   }) => {
@@ -407,30 +613,67 @@ describe('a call that may only read', slow, () => {
     const scenario: Scenario = {
       program: 'claude',
       root,
-      worktree: 'read',
-      sessions: [
-        [sh('echo x > stray.txt'), report('T9')],
-        [report('T1')],
-        [report('T9')],
-        [report('T1')],
-      ],
+      worktree: 'fresh',
+      keep: 'none',
+      sessions: [[sh('echo x > one.txt'), report('T9')], [], [report('T1')]],
+      retry: { maxAttempts: 3, delayMs: 0, on: ['schema', 'process'] },
     };
-    const options = { ...continuedOptions(scenario), maxStepAgentAttempts: null };
-    await expect(runs.run(continuedWorkflow(scenario), options)).rejects.toThrow('not T1');
-    await expect(resumed(scenario, runs)).rejects.toThrow(
-      'declared read access but changed its checkout: added stray.txt',
-    );
-    const { run: failed, summary } = await inspectRun({ stateDir: state(root), runId });
-    expect(attempts(failed)[1]).toMatchObject({
-      errorKind: 'permission',
-      continues: { attempt: 1 },
+    const options = continuedOptions(scenario);
+    const cli = options.harness;
+    if (!cli) throw new Error('no harness');
+    const invoke = cli.invoke.bind(cli);
+    const missing = Object.assign(new Error('spawn x ENOENT'), {
+      code: 'ENOENT',
+      syscall: 'spawn x',
     });
-    // The stray file is still there, so nothing can go on in that checkout.
-    expect(summary).not.toHaveProperty('keptSessions');
-    await expect(resumed(scenario, runs)).rejects.toThrow('not T1');
-    const run = await resumed(scenario, runs);
-    expect(attempts(run)[2]?.newSession).toBe('its read-only checkout may have changed');
-    expect(attempts(run)[3]?.continues?.attempt).toBe(3);
-    expect(run.output).toEqual({ output: { id: 'T1' }, files: [] });
+    vi.spyOn(cli, 'invoke').mockImplementation((request, invocation) =>
+      invocation.attempt === 2 ? Promise.reject(missing) : invoke(request, invocation),
+    );
+    const run = await runs.run(continuedWorkflow(scenario), options);
+    expect(attempts(run)[1]?.endedBy).toBe('no-session');
+    expect(attempts(run)[2]?.continues?.attempt).toBe(1);
+    expect(run.output).toEqual({ output: { id: 'T1' }, files: ['added one.txt'] });
   });
+
+  it.for([true, false])(
+    'takes the conversation about it along, unless a program may still write to it: %s',
+    async (alive, { cwd: root, runs }) => {
+      await repo(root);
+      const path = join(root, 'the-session.jsonl');
+      const harness: Harness = {
+        kind: 'custom',
+        sessionFiles: () => ({ directory: root, patterns: ['{session}.jsonl'] }),
+        invoke: async (_request, invocation) => {
+          // This process stands for a program that is still alive when its call has ended.
+          if (alive)
+            await invocation.trackProcess({
+              pid: process.ppid,
+              pgid: null,
+              binary: 'claude',
+              cwd: root,
+              startedAt: new Date().toISOString(),
+              osStartTime: null,
+            });
+          await invocation.onSession?.('the-session');
+          await writeFile(path, 'x');
+          throw new Error('lost');
+        },
+      };
+      const scenario: Scenario = {
+        program: 'claude',
+        root,
+        worktree: 'fresh',
+        keep: 'none',
+        sessions: [],
+        answer: 'native',
+      };
+      await expect(
+        runs.run(continuedWorkflow(scenario), { ...continuedOptions(scenario), harness }),
+      ).rejects.toThrow('lost');
+      const failed = await readRun({ stateDir: state(root), runId });
+      expect(existsSync(attempts(failed)[0]?.worktree?.path ?? '')).toBe(false);
+      expect(existsSync(path)).toBe(alive);
+      expect(attempts(failed)[0]?.conversation !== undefined).toBe(alive);
+    },
+  );
 });

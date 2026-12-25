@@ -128,9 +128,9 @@ Do not write a prompt for this case, and do not split a step only to save work. 
   forks and dry runs.
 - A call with a `worktree` goes on in the same checkout, with the files as the session left them,
   and one snapshot has the changes of all its sessions. If the checkout is gone, another step has
-  used the handle since, or a resume brings a new hook, it starts again in a clean one
-  ([worktrees](worktrees.md#when-a-session-goes-on-in-its-checkout)). So do not run `workflow clean`
-  before such a resume.
+  used the handle since, a resume brings a new hook, or the session moved its own `cwd`, it starts
+  again in a clean one ([worktrees](worktrees.md#when-a-session-goes-on-in-its-checkout)). So do not
+  run `workflow clean` before such a resume.
 - An attempt that ended before it began, such as over an expired Codex login or a broken
   `config.toml`, loses nothing. Have the user correct the cause, then resume.
 - The program keeps the conversation of an unfinished step in its own folder (`~/.claude/projects`,

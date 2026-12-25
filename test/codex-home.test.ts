@@ -214,6 +214,22 @@ describe('private home', () => {
     }
   });
 
+  it('works without the real home when Codex could not write there, and says so', async ({
+    realHome,
+    locks,
+  }) => {
+    await seedRealHome(realHome, auth('2026-09-01T00:00:00Z'));
+    // Also what a read-only home does, but this test may run as a user who can write anywhere.
+    await writeFile(join(realHome, 'sessions'), '');
+    const home = await prepareCodexHome(realHome, { lockDirectory: locks, keepSessions: true });
+    expect(await readdir(home.path)).toEqual(['auth.json']);
+    const warnings = await home.settle();
+    expect(warnings).toEqual([
+      `Codex cannot keep the conversation of this call in ${join(realHome, 'sessions')} (EEXIST), so a later attempt would start a new session.`,
+    ]);
+    await home.dispose();
+  });
+
   it('plans a private home for a review and copies the AGENTS files unless instructions are none', async ({
     realHome,
   }) => {

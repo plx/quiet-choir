@@ -191,14 +191,16 @@ copied: no `AGENTS.md`, skills, plugins, memories or `config.toml`. The director
 success, failure and cancellation. When the conversation of the call is kept, so that a later
 attempt can [go on with it](harness-controls.md#go-on-with-the-last-session), the private home also
 has a link named `sessions` to that folder of the real home. Codex then writes the conversation
-there. The real home is the one the child would otherwise use, so `env.set.CODEX_HOME` still selects
-where authentication comes from. When Codex refreshes its token during the call, the refreshed
-`auth.json` is written back to the real home atomically (temporary file in the same directory,
-fsync, rename, original mode) under a lock file in `os.tmpdir()`, and only while the real file still
-equals the copy. If another process changed it meanwhile, the file with the later `last_refresh`
-wins and the call records a warning that names the path, never the contents. A missing `auth.json`
-(API-key or `env_key` providers) gives an empty private home and nothing is written back; a torn
-copy left by a killed child is never written back.
+there. If it could not write there, as in a home that is mounted read-only, the call runs without
+the link and with a warning, and a later attempt starts a new session. The real home is the one the
+child would otherwise use, so `env.set.CODEX_HOME` still selects where authentication comes from.
+When Codex refreshes its token during the call, the refreshed `auth.json` is written back to the
+real home atomically (temporary file in the same directory, fsync, rename, original mode) under a
+lock file in `os.tmpdir()`, and only while the real file still equals the copy. If another process
+changed it meanwhile, the file with the later `last_refresh` wins and the call records a warning
+that names the path, never the contents. A missing `auth.json` (API-key or `env_key` providers)
+gives an empty private home and nothing is written back; a torn copy left by a killed child is never
+written back.
 
 A [Codex review](code-review.md#how-codex-runs-it) runs in such a private home as well, also with
 `instructions: 'native'`. Its home then holds copies of the user's `AGENTS.md` and

@@ -307,6 +307,8 @@ Keep them while the step is unfinished, delete them after the save that ends it,
 them from a rehearsal, whose record is a copy. A call with a checkout asks twice, because its
 directory depends on the answer: before the checkout, from the record, and then as every call does.
 When the second answer is no, the attempt leaves the old checkout and gets a clean one
-(`EarlierCheckout.renew`). After the program has ended, set the attempt's usage before the first
-`await`, because a call that waits for the slot reads it at once. See
+(`EarlierCheckout.renew`). `RunWorktrees.reopen` must refuse a checkout in which no program can
+start, because an attempt without a session does not count, and every resume would then repeat it.
+After the program has ended, set the attempt's usage before the first `await`, because a call that
+waits for the slot reads it at once. See
 [ADR 0074](../../../docs/decisions/0074-continue-the-last-session.md).

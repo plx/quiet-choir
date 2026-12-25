@@ -34,6 +34,8 @@ export interface Scenario {
   readonly instructions?: 'none';
   /** The call's checkout, of the repository in `root`; the output then says what it changed. */
   readonly worktree?: 'fresh' | 'read' | 'handle';
+  /** The directory of the call, from that of the run. */
+  readonly cwd?: string;
   /** Whether a hook prepares new checkouts, beside `setup`. */
   readonly hook?: true;
   readonly keep?: 'all' | 'failed' | 'none';
@@ -63,6 +65,7 @@ export function continuedWorkflow(
 ): WorkflowDefinition<null, JsonValue> {
   const { program, sessions, root, version, answer = 'report' } = scenario;
   const { retry, onError, inheritHome, instructions, worktree, prompt = 'Do the task.' } = scenario;
+  const { cwd } = scenario;
   return defineWorkflow({
     name: runId,
     version: '1',
@@ -85,6 +88,7 @@ export function continuedWorkflow(
         ...(answer === 'text' ? {} : { schema, answerBy: answer }),
         ...(retry === undefined ? {} : { retry }),
         ...(onError === undefined ? {} : { onError }),
+        ...(cwd === undefined ? {} : { cwd }),
       };
       // Whether there is a schema depends on the scenario, so the type cannot tell the two calls apart.
       const typed = options as typeof options & { schema: z.ZodType };

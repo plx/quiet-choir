@@ -148,7 +148,14 @@ why. That happens when:
   never saw the unfinished work, and that work is lost;
 - something prepares new checkouts now that this one did not get, such as a `--hook` that comes with
   the resume;
-- the call has `access: 'read'` and may have changed its checkout.
+- the session moved or deleted the working directory of its own call, such as a package that it
+  renamed. No program could start there;
+- the call has `access: 'read'` and its checkout is no longer as it was before the first session,
+  whatever that session failed over. The result of a session that goes on there would be refused.
+
+When the answer of a session was good but its files could not be captured, the session goes on too,
+and the agent gets that error. For example, Git refuses a new repository without a commit inside the
+checkout, and the agent can remove it.
 
 Commands and local steps always start in a clean checkout.
 

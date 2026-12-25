@@ -46,8 +46,10 @@ spending by itself.
 **The agent gets a fixed message instead of the prompt.** It says why the session ended, that files
 may have changed, and to do only what is missing. It names the real reason, because Codex writes
 into a conversation that was cut off that the user interrupted it on purpose. It lists the rules
-that the last answer breaks under the current schema, which is the feedback that #757 asked for. The
-message is saved with the attempt (`continues`). An author's prompt is never edited.
+that the last answer breaks under the current schema, which is the feedback that #757 asked for.
+When the answer was good and only the files of its checkout could not be captured, the message has
+that error, so that the agent can correct them. The message is saved with the attempt (`continues`).
+An author's prompt is never edited.
 
 **Only when it can help.** The table is what the runtime asks about the last session;
 [how agent work recovers](../agent-recovery.md) has the same from the outside, by kind of failure.
@@ -67,7 +69,7 @@ Otherwise the attempt starts from the prompt, and its record says why (`newSessi
 | ran in another version of the program                      | `diagnostics.binary` and `cliVersion`     | starts again                                                        |
 | left its conversation in another folder of the program     | the folders of both attempts              | starts again: the program looks only in the folder that it has now  |
 | left no conversation, or it is gone                        | `conversation`, and the disk              | starts again                                                        |
-| worked in a checkout that is gone or was used again        | the cache entry, and the disk             | starts again in a clean one (0022)                                  |
+| worked in a checkout where nothing can go on (0022)        | the cache entry, and the disk             | starts again in a clean one                                         |
 | may still have a running program                           | the process record is not released        | starts again                                                        |
 
 An attempt that left nothing of its own stands for the session that it was to continue, when that
@@ -160,6 +162,10 @@ are: where an attempt says it is, how long it stays, and who deletes it.
   temporary home. `npm run test:contract:report` checks it.
 - Codex keeps the lock that refuses a second writer in its home, and each call has a home of its
   own. So here only our own rule keeps two programs apart.
+- The link needs a home that Codex can write to, and a private home did not. When `sessions` cannot
+  be made or written, such as in a home that a container mounts read-only, the call runs without the
+  link, with a warning, and a later attempt starts a new session. Any other Codex call fails in such
+  a home, because Codex itself writes there.
 - A folder in the run's directory was the alternative. Every attempt of a step would need the same
   one, the adapter does not know the run's directory, and `sessionFiles` would need a second answer
   for the same program.

@@ -212,14 +212,16 @@ describe('a session in a checkout', () => {
     expect(asked({ attempt: 2 })).toBe(lost);
   });
 
-  it('starts again after a read-only call that may have changed it', () => {
+  it('starts again after a read-only call that changed it', () => {
     const readTree = 'a'.repeat(40);
     expect(asked({ readTree })).toBeUndefined();
-    expect(asked({ readTree }, { errorKind: 'permission' })).toBe(
-      'its read-only checkout may have changed',
+    const diagnostics = { binary: 'claude', cliVersion: '2.1.300', captureFailed: true };
+    expect(asked({ readTree }, { errorKind: 'permission', diagnostics })).toBe(
+      'its read-only checkout was changed',
     );
-    // A tool that was refused is no reason, in a checkout that the call may change.
-    expect(asked({}, { errorKind: 'permission' })).toBeUndefined();
+    // The checkout itself is asked about any other failure, such as over a tool that was refused.
+    expect(asked({ readTree }, { errorKind: 'permission' })).toBeUndefined();
+    expect(asked({ readTree }, { errorKind: 'process', diagnostics })).toBeUndefined();
   });
 });
 
@@ -308,6 +310,28 @@ describe('what the agent is told', () => {
     expect(continueMessage({ session: attempt(1), answer: 'text' })).toBe(
       `quiet-choir stopped this session before its final answer (reason: time limit).\n${todo('give your final answer')}`,
     );
+  });
+
+  it('has the error of a capture that failed after the answer', () => {
+    const session = attempt(1, {
+      errorKind: 'process',
+      error: 'Git add failed: x\n',
+      diagnostics: { captureFailed: true },
+    });
+    const reason = '(reason: the files of its checkout could not be captured).';
+    const rest = (then: string) =>
+      `${todo(then)}\nThe capture failed with this error. If its cause is in the files, correct that first:\nGit add failed: x`;
+    const accepted = { at: '2026-12-24T00:00:00.000Z', value: 1, spent: true } as const;
+    expect(
+      continueMessage({
+        session: { ...session, report: { rejected: 0, accepted } },
+        answer: 'report',
+      }),
+    ).toBe(`Your last report cannot be used ${reason}\n${rest('call report')}`);
+    for (const answer of ['native', 'text'] as const)
+      expect(continueMessage({ session, answer })).toBe(
+        `This session ended before its answer was accepted ${reason}\n${rest('give your final answer')}`,
+      );
   });
 
   it('has the broken rules, and the schema when it is another one', () => {

@@ -604,13 +604,24 @@ session from the unknown edits of another one. A session that goes on made these
   the checkout, and the tree that a read-only call must leave, are saved with the cache entry for
   every call whose session can go on. The entry of a completed call drops them.
 - **A read-only call that changed its checkout starts again,** because what it did wrong is still
-  there. The record shows this as kind `permission` in a checkout that has a `readTree`. A Claude
-  Code call that failed over a refused tool looks the same, and starts again too.
+  there, and the capture would refuse the result of a session that goes on. So `reopen` compares the
+  checkout with the saved `readTree`, whatever the session failed over. When the capture itself had
+  found the change, the record says so (kind `permission` with `captureFailed`), and `inspect` does
+  not promise that the session goes on.
+- **The directory of the call must still be there.** A session can move it, such as a package that
+  it renames. The program of the next attempt could not start there, and that would count as no
+  session at all, so every resume would try the same again. Going on in the root of the checkout was
+  the alternative, but the call asks for that directory.
+- **The agent hears why its files could not be captured.** The cause is often in the files, such as
+  a new repository without a commit, and stays there when the session goes on. The attempt has the
+  diagnostic `captureFailed`, and the message to the agent has the error. A clean checkout was the
+  alternative; it would lose work that is done, over something that the agent can correct.
 - **A checkout is not prepared later.** A hook runs before the first effect, and what it changes in
   tracked files is put back with a reset, which would delete the agent's work. So when a resume
   brings a hook, or files to copy, the attempt starts again in a checkout that has them.
 - **`keep: 'none'` still removes a failed attempt's checkout,** but only once no retry goes on
-  there, and at the latest when the execution ends. A resume then starts a new session.
+  there, and at the latest when the execution ends. A resume then starts a new session. A checkout
+  in which no session began goes at once.
 - **Git's `index.lock` is deleted** when a checkout is taken over. A Git that was killed with its
   agent leaves it, and the capture would fail after the session has been paid for. No recorded
   program of the step is alive then, and nothing else uses this index. A `.git` file that the

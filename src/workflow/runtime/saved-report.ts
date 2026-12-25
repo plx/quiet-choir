@@ -89,6 +89,8 @@ export function keptCheckout(
 
 /** Why nothing can go on in the checkout of an attempt. @internal */
 export const lostCheckout = 'its checkout is gone or was used again';
+/** The same, for a call that may only read. @internal */
+export const changedReadCheckout = 'its read-only checkout was changed';
 
 /** Why the record alone says that `report` cannot finish its step, or undefined. @internal */
 export function reportObstacle(

@@ -126,10 +126,12 @@ initial capabilities, model/version, warnings, stderr tail, skipped-line count, 
 and `toolUses`, the tool calls counted from every parsed line and from the headers of skipped
 oversized Codex tool items (see
 [tool-use diagnostics](harness-controls.md#idle-deadline-and-tool-use-diagnostics)). A Codex attempt
-also has `finishedItems`, the items that Codex reported as finished. A skipped oversized Claude
-assistant line makes a zero count unknown (`null`), so it never warns. A Claude attempt that
-streamed a `rate_limit_event` also has `rateLimit`, the latest valid event's status, type, reset
-time and window utilizations (see
+also has `finishedItems`, the items that Codex reported as finished. `captureFailed: true` says that
+the answer of a failed attempt was good and the files of its
+[checkout](worktrees.md#when-a-session-goes-on-in-its-checkout) could not be captured. A skipped
+oversized Claude assistant line makes a zero count unknown (`null`), so it never warns. A Claude
+attempt that streamed a `rate_limit_event` also has `rateLimit`, the latest valid event's status,
+type, reset time and window utilizations (see
 [subscription rate-limit windows](usage-and-budgets.md#subscription-rate-limit-windows)); Codex
 attempts have none. Missing native fields remain absent or null; a version or model found by
 discovery is kept when the stream reports none. The completed `agent.finished` event also carries

@@ -374,10 +374,12 @@ Your last report breaks these rules:
 - items.0.id: T9 should be numbered T1
 ```
 
-The reason is the real one. The rules are those that the last answer breaks under the schema as it
-is now, also when an earlier schema had accepted it, and the lines are left out when there are none.
-When the schema changed, the message also has the new JSON Schema. A call without a schema is asked
-for its final answer instead of a report.
+The reason is the real one. If the answer was good and only its files
+[could not be captured](worktrees.md#when-a-session-goes-on-in-its-checkout), the message has that
+error. The rules are those that the last answer breaks under the schema as it is now, also when an
+earlier schema had accepted it, and the lines are left out when there are none. When the schema
+changed, the message also has the new JSON Schema. A call without a schema is asked for its final
+answer instead of a report.
 
 An attempt can end before it has added anything to the conversation: the Codex login had expired,
 the program did not accept its own configuration, or you interrupted it at once. The attempt after
@@ -408,8 +410,9 @@ session started although there was an earlier one, `attemptHistory[].newSession`
 - the program of the last attempt may still be running. Two programs never write to one
   conversation. A resume refuses while the old program lives, and Claude Code continues a copy with
   an ID of its own;
-- the call has a `worktree`, and its checkout is gone, was used again or needs another preparation:
-  see [when a session goes on in its checkout](worktrees.md#when-a-session-goes-on-in-its-checkout);
+- the call has a `worktree`, and nothing can go on in its checkout, because it is gone, was used
+  again or needs another preparation, for example: see
+  [when a session goes on in its checkout](worktrees.md#when-a-session-goes-on-in-its-checkout);
 - the call is a [review](code-review.md), or its harness cannot continue sessions.
 
 A dry run never continues a session, and a fork starts unfinished steps again.

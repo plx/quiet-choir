@@ -498,7 +498,7 @@ this is what each kind of failure needs:
 | `timeout`, `idle-timeout`, `turn-limit`, `budget-limit`, `output-limit` | Resume: the session goes on, and each limit starts again. Ask before you raise a dollar limit                                             |
 | `rate-limit`, `overloaded`                                              | Wait, then resume. A run that knows the time is `suspended`, and `workflow tick` resumes it                                               |
 | `authentication`                                                        | Have the user sign in, then resume                                                                                                        |
-| `network`, `process`, `protocol`, `unknown`                             | Read the error, then resume                                                                                                               |
+| `network`, `process`, `protocol`, `unknown`                             | Read the error, then resume. If files could not be captured, the agent gets that error and can correct them                               |
 | `invalid-request`                                                       | Change the model, an option or the prompt. If only the continued conversation was refused, resume: a new session starts                   |
 | `permission`                                                            | Change the tools of the role. A call with `access: 'read'` that changed its checkout starts again in a clean one                          |
 | `configuration`, a failed hook                                          | Correct the cause, then resume. No session was used                                                                                       |

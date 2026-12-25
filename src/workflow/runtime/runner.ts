@@ -242,7 +242,13 @@ import {
   startConversation,
   type ConversationCall,
 } from './agent-conversation.js';
-import { goesOn, keptSessions, lastSession, whyNotKept } from './continue-session.js';
+import {
+  captureFailed,
+  goesOn,
+  keptSessions,
+  lastSession,
+  whyNotKept,
+} from './continue-session.js';
 import { keepPrivate } from './conversation-files.js';
 import { resolveReview, reviewCall, reviewUsage, type ReviewedCommits } from './review.js';
 import type { Review, ReviewTarget, ReviewingAgentClient } from './review-model.js';
@@ -2707,9 +2713,11 @@ export async function runWorkflow<
           const around: { ran: boolean | undefined } = { ran: kind === 'exec' ? false : undefined };
           // Whether the attempt's outcome is saved, so its checkout is no longer needed.
           let outcomeSaved = false;
+          let capturing = false;
           let earlierCheckout: EarlierCheckout | undefined;
-          // Whether the next attempt decides what becomes of this checkout.
-          const leftForRetry = { checkout: false };
+          // Whether the checkout is that of an earlier session, and whether the next attempt decides
+          // what becomes of it.
+          const checkout = { takenOver: false, leftForRetry: false };
           let transcript: AgentTranscriptWriter | undefined;
           // Close once: a stalled close already waited its full deadline on the success path.
           let transcriptClosed = false;
@@ -2779,6 +2787,7 @@ export async function runWorkflow<
                   const prepare = async (): Promise<void> => {
                     lease?.failed();
                     lease?.release();
+                    checkout.takenOver = false;
                     if (earlier) await worktrees.retire(earlier.last);
                     lease = await worktrees.prepare(
                       id,
@@ -2803,6 +2812,7 @@ export async function runWorkflow<
                     if (typeof taken === 'string') refused = taken;
                     else {
                       lease = taken;
+                      checkout.takenOver = true;
                       if (attemptRecord.worktree) step.worktree = attemptRecord.worktree;
                     }
                   }
@@ -2900,9 +2910,11 @@ export async function runWorkflow<
               let completed = jsonValue(output, `Step "${id}" output`);
               if (lease) {
                 const activeLease = lease;
+                capturing = true;
                 const { base, commit, ref, files } = await inEffect.run(true, () =>
                   activeLease.capture(),
                 );
+                capturing = false;
                 const change = { base, commit, ref, files };
                 if (agent)
                   completed = jsonValue(
@@ -2958,7 +2970,7 @@ export async function runWorkflow<
               // The run stopped while this attempt waited for an agent slot.
               const refusal = agent && cause === budget.error ? budget.error : undefined;
               if (agent && !finishing) {
-                if (failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
+                if (!capturing && failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
                 else if (stop.signal.aborted && !checkpointProblem)
                   attemptRecord.endedBy ??= scopeEnd(stop.signal);
               }
@@ -3030,6 +3042,11 @@ export async function runWorkflow<
               attemptRecord.status = classification.status;
               end();
               attemptRecord.error = step.error;
+              if (agent && capturing && !classification.scoped && !checkpointProblem)
+                attemptRecord.diagnostics = {
+                  ...attemptRecord.diagnostics,
+                  [captureFailed]: true,
+                };
               if (cause instanceof ExecError) {
                 step.execError = structuredClone(cause.diagnostics);
                 attemptRecord.execError = structuredClone(cause.diagnostics);
@@ -3093,10 +3110,13 @@ export async function runWorkflow<
                 continue;
               }
               const retryAt = clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1));
-              // The next attempt may go on here. Otherwise it gets its own checkout, and this one need
-              // not outlast the delay.
-              leftForRetry.checkout = attemptRecord.conversation !== undefined;
-              if (lease && outcomeSaved && !leftForRetry.checkout) await lease.retire();
+              // The next attempt may go on here with this session, or with the one before it. Otherwise
+              // it gets its own checkout, and this one need not outlast the delay.
+              checkout.leftForRetry =
+                checkout.takenOver ||
+                (attemptRecord.conversation !== undefined &&
+                  attemptRecord.endedBy !== 'no-session');
+              if (lease && outcomeSaved && !checkout.leftForRetry) await lease.retire();
               try {
                 await waitUntil(retryAt, signal, clock);
               } catch (cause) {
@@ -3223,7 +3243,7 @@ export async function runWorkflow<
             stop.dispose();
             lease?.release();
             for (const release of releases.reverse()) release();
-            if (lease && outcomeSaved && !leftForRetry.checkout) await lease.retire();
+            if (lease && outcomeSaved && !checkout.leftForRetry) await lease.retire();
           }
         } finally {
           admitted?.permit.release();

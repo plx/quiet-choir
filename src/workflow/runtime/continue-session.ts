@@ -20,7 +20,13 @@
  * the caller to find out. ESLint keeps this module free of runtime imports other than the rules for
  * saved reports.
  */
-import { keptCheckout, lostCheckout, sameButForSchema, usableReport } from './saved-report.js';
+import {
+  changedReadCheckout,
+  keptCheckout,
+  lostCheckout,
+  sameButForSchema,
+  usableReport,
+} from './saved-report.js';
 import type { AttemptPolicy, ErrorKind, JsonValue } from './model.js';
 import type { AttemptRecord, RunRecord } from './record.js';
 import type { StepIdentity } from './identity.js';
@@ -60,6 +66,14 @@ export interface LastSession {
   /** Set when none may be continued. */
   readonly obstacle?: string;
 }
+
+/**
+ * The diagnostic of an attempt whose answer was good, but whose files could not be captured. Its error
+ * is then the capture's. @internal
+ */
+export const captureFailed = 'captureFailed';
+const uncaptured = ({ diagnostics }: AttemptRecord): boolean =>
+  diagnostics?.[captureFailed] === true;
 
 /** The IDs under which an attempt's program may have written its conversation. @internal */
 export function sessionIds({ sessionId, requestedSessionId }: AttemptRecord): string[] {
@@ -112,10 +126,8 @@ function recordObstacle(
     // Before the conversation, which goes with its checkout.
     const checkout = keptCheckout(run, stepId, last);
     if (checkout === undefined) return lostCheckout;
-    // Only the checkout of a call that may not change it has this tree. What the session did wrong is
-    // still there.
-    if (checkout.readTree !== undefined && last.errorKind === 'permission')
-      return 'its read-only checkout may have changed';
+    // Only this check of the capture has this kind. What the session did wrong is still there.
+    if (uncaptured(last) && last.errorKind === 'permission') return changedReadCheckout;
   }
   return candidates.length ? undefined : `attempt ${String(last.attempt)} left no conversation`;
 }
@@ -209,6 +221,7 @@ function whyEnded(session: AttemptRecord): string {
     case undefined:
   }
   if (stopped(session)) return 'quiet-choir itself was stopped';
+  if (uncaptured(session)) return 'the files of its checkout could not be captured';
   switch (session.errorKind) {
     case 'timeout':
       return 'time limit';
@@ -255,14 +268,14 @@ export interface ContinueMessageInput {
 
 /**
  * What a continued session is told: why it ended, what to do now, and what was wrong with its last
- * answer. The text is fixed. It must name the real reason, because Codex writes into a conversation
- * that was cut off that the user interrupted it on purpose. @internal
+ * answer. The text is fixed, but for the error of a capture. It must name the real reason, because
+ * Codex writes into a conversation that was cut off that the user interrupted it on purpose. @internal
  */
 export function continueMessage({ session, answer, rules, schema }: ContinueMessageInput): string {
   const awaited =
     answer === 'report'
       ? 'a report was accepted'
-      : answer === 'native'
+      : answer === 'native' || uncaptured(session)
         ? 'its answer was accepted'
         : 'its final answer';
   const byUs =
@@ -278,6 +291,11 @@ export function continueMessage({ session, answer, rules, schema }: ContinueMess
       : `${byUs ? 'quiet-choir stopped this session' : 'This session ended'} before ${awaited} (reason: ${why}).`,
     ...(session.errorKind === 'declined' ? ['You are asked to try once more.'] : []),
     `Files may have changed since then. Check what is already done, do only what is missing, then ${then}.`,
+    ...(uncaptured(session)
+      ? [
+          `The capture failed with this error. If its cause is in the files, correct that first:\n${String(session.error).trim()}`,
+        ]
+      : []),
     ...(rules === undefined
       ? []
       : [`Your last ${answer === 'report' ? 'report' : 'answer'} breaks these rules:\n${rules}`]),

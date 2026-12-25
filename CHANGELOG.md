@@ -8,15 +8,22 @@
     Nothing resets or prepares it again, and the snapshot has what all sessions of the step changed.
     An attempt that starts a new session still gets a clean checkout. It does so also when the
     checkout is gone, another step has used the handle since, a resume brings a new hook or files to
-    copy, or an `access: 'read'` call may have changed its checkout; `newSession` says which. Set
-    `retry: { maxAttempts, session: 'fresh' }` for a clean checkout on every attempt.
+    copy, the session moved the working directory of its call, or an `access: 'read'` call changed
+    its checkout; `newSession` says which. Set `retry: { maxAttempts, session: 'fresh' }` for a
+    clean checkout on every attempt.
+  - When the answer was good and Git could not capture the files, such as over a nested repository
+    without a commit, the agent gets the error and can correct them. The attempt has the diagnostic
+    `captureFailed`.
   - With `--worktree-keep none` a failed attempt's checkout now stays until no retry goes on in it.
     When the execution ends, it is removed with the conversation about it, and a resume starts
     again.
   - A Codex call with `instructions: 'none'` keeps the conversation of an unfinished step in the
     `sessions` folder of your own Codex home, like any other call. The rest of its private
-    `CODEX_HOME` stays temporary.
+    `CODEX_HOME` stays temporary. When that home is read-only, the call runs as before, with a
+    warning, and a later attempt starts again.
   - A saved report counts also when its session had gone on with another one in the same checkout.
+  - The new page [how agent work recovers](docs/agent-recovery.md) has the words, a table of
+    failures with what recovers from each, and what Claude Code and Codex can do.
 - Keep a checkout's own `.git` file (#967; amends ADR 0022). When a hook, a command or an agent
   copied a whole linked worktree into the checkout, its `.git` file came along, and the runtime's
   next Git command there detached the user's branch and replaced their index. The runtime now puts
@@ -49,8 +56,6 @@
   refinement is in no JSON Schema. A session from before the last accepted code change no longer
   counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
   sessions, the message says that a changed refinement alone starts no new count.
-  - The new page [how agent work recovers](docs/agent-recovery.md) has the words, a table of
-    failures with what recovers from each, and what Claude Code and Codex can do.
 - Go on with the last session of an agent step instead of starting again (#23; ADR 0074; amends ADR
   0002, 0005, 0007, 0024, 0025, 0027, 0043, 0049 and 0071). This is on by default for Claude Code
   and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it read and did, and
