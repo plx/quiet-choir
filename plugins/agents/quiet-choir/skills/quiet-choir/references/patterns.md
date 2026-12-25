@@ -515,13 +515,14 @@ export default defineWorkflow({
 ```
 
 **Cost:** one editing call per item plus opted-in retries; local Git preparation/capture/integration
-makes no model calls. Each attempt gets a fresh detached checkout from its saved base. `ctx.merge`
-integrates in input order into a run-owned ref; the source checkout is unchanged. Conflicts are data
-and conflicting inputs are skipped. Use source commit IDs as well as filenames when designing a
-repair loop: some structural conflicts have no path list. Default cleanup removes caches after
-success and retains commit pins. **Supersession:** runtime isolation replaces a manual helper and
-its dirty retries. For shared write/test/fix handles, retention, explicit checkout publication, and
-source-free cleanup, read [worktrees](worktrees.md).
+makes no model calls. Each new session gets a clean detached checkout from its saved base, and a
+session that goes on keeps the one it had. `ctx.merge` integrates in input order into a run-owned
+ref; the source checkout is unchanged. Conflicts are data and conflicting inputs are skipped. Use
+source commit IDs as well as filenames when designing a repair loop: some structural conflicts have
+no path list. Default cleanup removes caches after success and retains commit pins.
+**Supersession:** runtime isolation replaces a manual helper and its dirty retries. For shared
+write/test/fix handles, retention, explicit checkout publication, and source-free cleanup, read
+[worktrees](worktrees.md).
 
 ## Polling and deadlines
 

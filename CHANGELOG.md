@@ -2,6 +2,30 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Go on with the last session of an agent call with a `worktree`, and of a Codex call with
+  `instructions: 'none'` (#23; amends ADR 0074, 0022 and 0031). Both started again before.
+  - **A `worktree` call goes on in the checkout that the session left**, with every file as it was.
+    Nothing resets or prepares it again, and the snapshot has what all sessions of the step changed.
+    An attempt that starts a new session still gets a clean checkout. It does so also when the
+    checkout is gone, another step has used the handle since, a resume brings a new hook or files to
+    copy, the session moved the working directory of its call, or an `access: 'read'` call changed
+    its checkout; `newSession` says which. Set `retry: { maxAttempts, session: 'fresh' }` for a
+    clean checkout on every attempt.
+  - When the answer was good and Git could not capture the files, such as over a nested repository
+    without a commit, the agent gets the error and can correct them. The attempt has the diagnostic
+    `captureFailed`.
+  - With `--worktree-keep none` a failed attempt's checkout now stays until no retry goes on in it.
+    When the execution ends, it is removed with the conversation about it, and a resume starts
+    again.
+  - A Codex call with `instructions: 'none'` keeps the conversation of an unfinished step in the
+    `sessions` folder of your own Codex home, like any other call. The rest of its private
+    `CODEX_HOME` stays temporary. When that home is read-only, the call runs as before, with a
+    warning, and a later attempt starts again.
+  - A saved report counts also when its session had gone on with another one in the same checkout.
+  - The new page [how agent work recovers](docs/agent-recovery.md) has the words, a table of
+    failures with what recovers from each, and what Claude Code and Codex can do.
+- Reset a `ctx.worktree` handle also when Git was killed there and left the lock of its index. Every
+  later step on the handle failed with `index.lock: File exists` until someone deleted the file.
 - Keep a checkout's own `.git` file (#967; amends ADR 0022). When a hook, a command or an agent
   copied a whole linked worktree into the checkout, its `.git` file came along, and the runtime's
   next Git command there detached the user's branch and replaced their index. The runtime now puts
@@ -34,15 +58,14 @@
   refinement is in no JSON Schema. A session from before the last accepted code change no longer
   counts as one of two equal failures. It still counts toward the limit of 3 sessions. After 3
   sessions, the message says that a changed refinement alone starts no new count.
-- Go on with the last session of an agent step instead of starting again (#23, not finished; ADR
-  0074; amends ADR 0002, 0005, 0007, 0024, 0025, 0027, 0043, 0049 and 0071). This is on by default
-  for Claude Code and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it
-  read and did, and is told in a fixed message why its session ended, which rules its last answer
-  broke, and to do only what is missing. How many attempts there are does not change. When a new
-  session starts after all, `attemptHistory[].newSession` says why, such as a changed prompt,
-  another version of the program or another `CODEX_HOME`. An attempt that ended before it began,
-  such as over an expired Codex login, does not lose the session. Calls with a `worktree`, reviews
-  and Codex calls with `instructions: 'none'` still start again.
+- Go on with the last session of an agent step instead of starting again (#23; ADR 0074; amends ADR
+  0002, 0005, 0007, 0024, 0025, 0027, 0043, 0049 and 0071). This is on by default for Claude Code
+  and Codex, for a `retry`, a resume and `workflow tick`. The agent keeps what it read and did, and
+  is told in a fixed message why its session ended, which rules its last answer broke, and to do
+  only what is missing. How many attempts there are does not change. When a new session starts after
+  all, `attemptHistory[].newSession` says why, such as a changed prompt, another version of the
+  program or another `CODEX_HOME`. An attempt that ended before it began, such as over an expired
+  Codex login, does not lose the session. Reviews still start again.
   - **The programs now keep the conversation of an unfinished step on disk**, in their own folders
     and readable by you only. It is deleted when the step is over and by `workflow rm` and
     `workflow prune`. `transcripts: 'off'` or the new `retry: { maxAttempts, session: 'fresh' }`

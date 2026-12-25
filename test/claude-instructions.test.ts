@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -9,11 +9,12 @@ import {
   loadsAddedClaudeMd,
   type ClaudeInstructionOptions,
 } from '../src/harnesses/claude-instructions.js';
+import { outsideRepositories } from './setup/temporary.js';
 
 let root: string;
 beforeEach(async () => {
   // Canonical, because project files are recorded by their canonical path.
-  root = await realpath(await mkdtemp(join(tmpdir(), 'choir-claude-instructions-')));
+  root = await realpath(await mkdtemp(join(outsideRepositories, 'choir-claude-instructions-')));
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });

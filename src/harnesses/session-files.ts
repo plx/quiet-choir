@@ -62,11 +62,16 @@ export function tokenTotals(lines: readonly SessionLine[]): Record<string, unkno
   return record(info?.['total_token_usage']);
 }
 
-/** Where Claude Code keeps a conversation, its long tool output and its task list. @internal */
+/** Where Claude Code keeps a conversation, and what else it keeps for each session. @internal */
 export function claudeSessionFiles(configDirectory: string): SessionFiles {
   return {
     directory: configDirectory,
-    patterns: ['projects/*/{session}.jsonl', 'projects/*/{session}', 'tasks/{session}'],
+    patterns: [
+      'projects/*/{session}.jsonl',
+      'projects/*/{session}',
+      'tasks/{session}',
+      'session-env/{session}',
+    ],
   };
 }
 

@@ -9,10 +9,10 @@ import {
 /** Native configuration loading policy, independent of Git checkout and OS sandbox selection. */
 export type HarnessIsolation = 'restricted' | 'inherit';
 /**
- * Agent checkout selection: `true` creates a fresh detached worktree from HEAD for each attempt,
- * `{ base }` pins another ref or commit for those fresh checkouts, `{ access: 'read' }` fails an
- * attempt that changes its fresh checkout, and a `ctx.worktree` handle serializes the call on that
- * shared checkout.
+ * Agent checkout selection: `true` creates a detached worktree from HEAD for each new session,
+ * `{ base }` pins another ref or commit for it, `{ access: 'read' }` fails an attempt that changes
+ * it, and a `ctx.worktree` handle serializes the call on that shared checkout. A continued session
+ * goes on in the checkout that it had.
  */
 export type AgentWorktree = true | AgentWorktreeOptions | WorktreeHandle;
 

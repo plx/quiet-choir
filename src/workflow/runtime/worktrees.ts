@@ -2,7 +2,7 @@ import { commitTree, integrate, type CommitIdentity } from './worktree-merge.js'
 import type { MergeOptions, MergeResult, WorktreeChange } from './worktree-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, readlink, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rm, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WorktreeGit, changedFiles, commitId } from '../../worktrees/git.js';
 import type { ProcessRunner } from './exec-model.js';
@@ -24,7 +24,7 @@ import type {
 } from './worktree-model.js';
 import type { ResolvedWorktree, WorktreeLedger, WorktreeStep } from './worktree-schema.js';
 import { resolveWorktree } from './worktree-schema.js';
-import { keptCheckout } from './saved-report.js';
+import { changedReadCheckout, keptCheckout, lostCheckout } from './saved-report.js';
 import { errorKind, worktreeReadViolationCode } from './step-error.js';
 import { defaultStateDir } from './paths.js';
 import { digest } from './json.js';
@@ -391,8 +391,8 @@ interface CheckoutUse {
   /** The effect's changes are captured. */
   readonly captures: boolean;
   readonly access: NewCheckout['access'];
-  /** The effect answers with a report, so a later execution may have to capture its files. */
-  readonly reports: boolean;
+  /** A later attempt may go on in this checkout, or capture what a session left there. */
+  readonly resumable: boolean;
 }
 
 /** The files of one submodule that are in none of its commits. */
@@ -432,10 +432,21 @@ interface LeasedCheckout {
   readonly release: () => void;
 }
 
-/** Drop what only the capture of this checkout needed. */
+/** Whether a program can start in `directory`, and is then inside the checkout at `path`. */
+async function startsInside(path: string, directory: string): Promise<boolean> {
+  try {
+    const real = await realpath(directory);
+    return within(path, real) && (await lstat(real)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Drop what only a further use of this checkout needed. */
 function forgetPreparation(cache: WorktreeLedger['caches'][string]): void {
   delete cache.preparedPaths;
   delete cache.readTree;
+  delete cache.created;
 }
 
 /** A live attempt owns the handle through result validation, capture, and durable save. @internal */
@@ -449,12 +460,7 @@ export interface WorktreeLease {
   completed(): void;
   failed(): void;
   release(): void;
-  /**
-   * Remove a per-call attempt's cache if the policy does not keep it. Call it only after the
-   * attempt's outcome is saved: nothing reads the directory again. It tries once, however often it
-   * is called. A removal that fails is a warning, and the cleanup at the end of the execution tries
-   * again. A handle's cache stays until then.
-   */
+  /** See {@link RunWorktrees.retire}. */
   retire(): Promise<void>;
 }
 
@@ -466,6 +472,8 @@ export class RunWorktrees {
   private readonly locks = new HandleLocks();
   /** The base pins of per-call isolation that this execution made or is making, by commit. */
   private readonly basePins = new Map<string, Promise<void>>();
+  /** The checkouts that this execution has removed, or tried to, before its end. */
+  private readonly retired = new Set<string>();
   /** The repository's main worktree (null when it is bare), looked up once per execution. */
   private main: Promise<string | null> | undefined;
   private readonly git: WorktreeGit | undefined;
@@ -665,6 +673,11 @@ export class RunWorktrees {
     });
   }
 
+  /** The hook that has not run in the checkout of `cache` yet, or null. */
+  private pendingHook(cache: WorktreeLedger['caches'][string] | undefined) {
+    return cache?.created?.steps.includes('hook') ? null : hookCommand(this.settings.hook);
+  }
+
   /**
    * Make a ready checkout usable: copy the ignored files and run the hook, each once per checkout,
    * and then run `worktrees.setup`. A shared checkout is marked as `preparing` meanwhile, so that
@@ -672,23 +685,23 @@ export class RunWorktrees {
    * there: everything that Git ignores or does not track, except what an earlier step on the handle
    * left and nothing here changed. A whole ignored or new directory is one name. The untracked names
    * are saved, because staging passes over them. All names are saved only for a handle, whose files
-   * outlive this step and a resume, and for a call that answers with a report, which a resume may
-   * have to capture; the ledger is written often, and a build can leave thousands of them. What a
-   * command or a local step does in a checkout of its own is not captured (`captures` is false), so
-   * nothing is listed there.
+   * outlive this step and a resume, and for an agent call whose checkout a later attempt may take up
+   * or capture (`resumable`); the ledger is written often, and a build can leave thousands of them.
+   * What a command or a local step does in a checkout of its own is not captured (`captures` is
+   * false), so nothing is listed there.
    */
   private async prepareCheckout(
     context: WorktreeSetupContext,
     ledger: WorktreeLedger,
     { cache, fresh }: { cache: WorktreeLedger['caches'][string]; fresh: boolean },
-    { shared, captures, access, reports }: CheckoutUse,
+    { shared, captures, access, resumable }: CheckoutUse,
     invocation: HarnessInvocation,
   ): Promise<ReadonlySet<string>> {
     const { setup } = this.policy;
     const prior = cache.preparedPaths;
     const files = await this.filesFor(ledger, cache, invocation);
     const { hook } = this.settings;
-    const command = cache.created?.steps.includes('hook') ? null : hookCommand(hook);
+    const command = this.pendingHook(cache);
     const creates = files !== null || command !== null;
     if (creates && shared) cache.preparing = true;
     // A handle without the list is new, or had a preparation that did not finish: list what is there.
@@ -786,7 +799,7 @@ export class RunWorktrees {
         );
       }
       if (captures) prepared = await listed(present);
-      if (shared && prepared) {
+      if ((shared || resumable) && prepared) {
         cache.created = {
           steps: [
             ...new Set([
@@ -823,7 +836,7 @@ export class RunWorktrees {
       if (!captures) return new Set();
       prepared = await listed(await status());
     }
-    if (shared || reports) cache.preparedPaths = prepared;
+    if (shared || resumable) cache.preparedPaths = prepared;
     delete cache.preparing;
     await this.save();
     return new Set(prepared);
@@ -922,7 +935,8 @@ export class RunWorktrees {
   }
 
   /**
-   * A hard reset that leaves the checkouts of submodules alone. With the user's setting
+   * A hard reset that leaves the checkouts of submodules alone. The lock of a killed Git goes first,
+   * when there is one. With the user's setting
    * `submodule.recurse`, Git would go into them, also through a link to the user's own. Newer versions
    * of Git refuse to reset while a link stands in the place of a directory above a submodule; then the
    * link goes first.
@@ -937,13 +951,29 @@ export class RunWorktrees {
     try {
       await reset();
     } catch (error) {
-      if (
-        !gitRefused(error) ||
-        !(await this.removeLinks(path, await this.changedSubmodules(path, commit, invocation)))
-      )
-        throw error;
+      if (!gitRefused(error)) throw error;
+      const unlocked = await this.removeIndexLock(path, invocation);
+      const submodules = await this.changedSubmodules(path, commit, invocation);
+      if (!(await this.removeLinks(path, submodules)) && !unlocked) throw error;
       await reset();
     }
+  }
+
+  /**
+   * Delete the lock that Git leaves on the index of the checkout at `path` when it is killed with the
+   * program that ran it, and that stops every later command there. Call it only while this run alone
+   * uses the checkout, and after {@link keepGitFile}, so that the lock is never the user's. Returns
+   * whether there was one.
+   */
+  private async removeIndexLock(path: string, invocation: HarnessInvocation): Promise<boolean> {
+    const lock = await this.driver().text(
+      path,
+      ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'],
+      invocation,
+    );
+    if (!(await lstatIfPresent(lock))) return false;
+    await rm(lock, { force: true });
+    return true;
   }
 
   /** The submodules that `commit` records and the checkout at `path` has not at that commit. */
@@ -1530,7 +1560,7 @@ export class RunWorktrees {
     // that check is the protection, and this one only saves the work of a checkout.
     const done = prior?.preparing ? undefined : prior;
     const { hook } = this.settings;
-    if (hook && hookCommand(hook) !== null && !done?.created?.steps.includes('hook'))
+    if (hook && this.pendingHook(done) !== null)
       await this.preparation?.checkApproval(hook, await this.adminKey(ledger, invocation));
     await this.filesFor(ledger, done, invocation);
     const cache: WorktreeLedger['caches'][string] = (ledger.caches[key] = {
@@ -1742,7 +1772,7 @@ export class RunWorktrees {
       },
       ledger,
       ready,
-      { shared: true, captures: true, access: 'write', reports: false },
+      { shared: true, captures: true, access: 'write', resumable: false },
       invocation,
     );
     ready.cache.outcome = 'completed';
@@ -1756,7 +1786,7 @@ export class RunWorktrees {
     context: Omit<StepContext, 'exec'>,
     step: StepRecord,
     attempt: AttemptRecord,
-    reports = false,
+    resumable = false,
   ): Promise<WorktreeLease> {
     const parsed = resolveWorktree(isolation);
     const shared = 'id' in parsed ? parsed : undefined;
@@ -1807,7 +1837,7 @@ export class RunWorktrees {
         setup,
         ledger,
         ready,
-        { shared: saved !== undefined, captures, access, reports },
+        { shared: saved !== undefined, captures, access, resumable },
         invocation,
       );
       // The tree a read-only call must leave as it is. It can differ from the base's before the call,
@@ -1817,13 +1847,13 @@ export class RunWorktrees {
         await this.stage(ledger, path, start, prepared, invocation);
         expected = commitId(await this.driver().text(path, ['write-tree'], invocation));
       }
-      if (reports && expected !== undefined) cache.readTree = expected;
+      if (resumable && expected !== undefined) cache.readTree = expected;
       const inSubmodules =
         captures && access === 'write'
           ? await this.submoduleStates(path, start, invocation)
           : new Map<string, string>();
-      if (reports && inSubmodules.size) {
-        // A resume that finishes the step no longer knows the states, so it goes by the names.
+      if (resumable && inSubmodules.size) {
+        // A later attempt that captures the files no longer knows the states, so it goes by the names.
         cache.preparedPaths = [...new Set([...prepared, ...inSubmodules.keys()])];
         await this.save();
       }
@@ -1854,44 +1884,70 @@ export class RunWorktrees {
   }
 
   /**
-   * Take up the checkout of an attempt whose report finishes its step (`saved-report.ts`), exactly as
-   * the session left it, so that its files can still be captured. Undefined when it is gone or was
-   * used again, or when a read-only call cannot be checked, because its record is older than that.
+   * Take up the checkout of the session of `from`, exactly as it left the files: to capture them, when
+   * its report finishes the step (`saved-report.ts`), or for `attempt`, which goes on with the session
+   * (`continue-session.ts`). Nothing prepares the checkout again. Returns the reason when that is not
+   * possible.
    */
   public async reopen(
     id: string,
     isolation: ResolvedWorktree,
     logicalCwd: string,
-    attempt: AttemptRecord,
+    from: AttemptRecord,
     signal: AbortSignal,
-  ): Promise<WorktreeLease | undefined> {
+    attempt = from,
+  ): Promise<WorktreeLease | string> {
     const parsed = resolveWorktree(isolation);
     const release = 'id' in parsed ? await this.locks.acquire(parsed.id, signal) : () => undefined;
     let lease: WorktreeLease | undefined;
     try {
       const invocation = this.invocation(id, { signal, attempt: attempt.attempt });
       const ledger = await this.ledger(invocation);
-      const cache = keptCheckout(ledger, id, attempt);
-      if (!cache || !attempt.worktree) return undefined;
+      const cache = keptCheckout(this.record, id, from);
+      if (!cache || !from.worktree || !(await this.standing(ledger, cache.path, invocation)))
+        return lostCheckout;
       const reads = !('id' in parsed) && parsed.access === 'read';
-      if (reads && cache.readTree === undefined) return undefined;
-      if (!(await this.standing(ledger, cache.path, invocation))) return undefined;
+      // The record is older than the check.
+      if (reads && cache.readTree === undefined) return 'its read-only checkout cannot be checked';
+      // A hook or a file that this execution brings must not come on top of unfinished work.
+      if (
+        attempt !== from &&
+        (this.pendingHook(cache) !== null || (await this.filesFor(ledger, cache, invocation)))
+      )
+        return 'its checkout lacks what prepares a new one now';
       const saved = 'id' in parsed ? this.handle(parsed, ledger) : undefined;
-      const { base, path, handleId } = attempt.worktree;
-      attempt.worktree = { base, path, handleId, commit: null, ref: null, files: [] };
+      const { base, path, handleId } = from.worktree;
+      const cwd = await this.directory(ledger, path, logicalCwd);
+      // The session can have moved the directory of its own call. The capture does not need it.
+      if (attempt !== from && !(await startsInside(path, cwd)))
+        return 'its working directory is gone';
+      // `standing` has made sure that the lock is not the user's.
+      await this.removeIndexLock(path, invocation);
+      const start = saved?.latest ?? base;
+      const prepared = new Set(cache.preparedPaths);
+      const expected = cache.readTree;
+      // The capture would refuse the result, after the session has been paid for.
+      if (
+        attempt !== from &&
+        expected !== undefined &&
+        !(await this.isUnchanged(ledger, path, start, prepared, expected, invocation))
+      )
+        return changedReadCheckout;
+      const state = { base, path, handleId, commit: null, ref: null, files: [] };
+      attempt.worktree = state;
       cache.outcome = 'running';
       lease = this.lease({
         id,
         attempt,
         ledger,
         cache,
-        state: attempt.worktree,
-        cwd: await this.directory(ledger, path, logicalCwd),
-        start: saved?.latest ?? base,
+        state,
+        cwd,
+        start,
         saved,
         captures: true,
-        prepared: new Set(cache.preparedPaths),
-        expected: cache.readTree,
+        prepared,
+        expected,
         inSubmodules: new Map(),
         invocation,
         release,
@@ -1899,6 +1955,40 @@ export class RunWorktrees {
       return lease;
     } finally {
       if (!lease) release();
+    }
+  }
+
+  /** What the staged files of a read-only call differ in from `expected`, the tree before the call. */
+  private async readChanges(
+    path: string,
+    expected: string,
+    invocation: HarnessInvocation,
+  ): Promise<WorktreeChange['files']> {
+    // Against the index, not HEAD, so a commit that the agent made counts as well.
+    const { stdout } = await this.driver().run(
+      path,
+      ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
+      invocation,
+    );
+    return changedFiles(stdout);
+  }
+
+  /** Whether the checkout of a read-only call is still as it was before the call. */
+  private async isUnchanged(
+    ledger: WorktreeLedger,
+    path: string,
+    start: string,
+    prepared: ReadonlySet<string>,
+    expected: string,
+    invocation: HarnessInvocation,
+  ): Promise<boolean> {
+    try {
+      await this.stage(ledger, path, start, prepared, invocation);
+      return (await this.readChanges(path, expected, invocation)).length === 0;
+    } catch (error) {
+      // Such as over a new repository without a commit.
+      if (gitRefused(error)) return false;
+      throw error;
     }
   }
 
@@ -1910,10 +2000,14 @@ export class RunWorktrees {
   ): Promise<boolean> {
     const stat = await lstatIfPresent(path);
     if (!stat?.isDirectory() || (await isUnlinked(path))) return false;
-    return this.belongs(ledger, path, invocation).catch((error: unknown) => {
-      if (gitRefused(error)) return false;
+    try {
+      await this.keepGitFile(ledger, path, 'An earlier session', invocation);
+      return await this.belongs(ledger, path, invocation);
+    } catch (error) {
+      // Also when Git's own record of the checkout is gone, so that its `.git` file cannot be put back.
+      if (gitRefused(error) || error instanceof ConfigurationError) return false;
       throw error;
-    });
+    }
   }
 
   /** The lease on a prepared checkout. */
@@ -1934,7 +2028,6 @@ export class RunWorktrees {
       release,
     } = checkout;
     const { base, path } = state;
-    let retired = false;
     return {
       cwd,
       release,
@@ -1950,11 +2043,7 @@ export class RunWorktrees {
         } else forgetPreparation(cache);
         cache.outcome = 'completed';
       },
-      retire: async () => {
-        if (saved || retired || !this.discards(cache)) return;
-        retired = true;
-        await this.removeCache(ledger, cache);
-      },
+      retire: () => this.retire(attempt),
       capture: async () => {
         if (!captures) return state;
         // A resolved valid result remains durable after cancellation. Internal capture is bounded
@@ -1964,13 +2053,7 @@ export class RunWorktrees {
         await this.keepGitFile(ledger, path, `Step ${id}`, capture);
         const left = await this.stage(ledger, path, start, prepared, capture);
         if (expected !== undefined) {
-          // Against the index, not HEAD, so a commit that the agent made counts as well.
-          const changed = await git.run(
-            path,
-            ['diff', '--cached', '--name-status', '-z', '--find-renames', expected, '--'],
-            capture,
-          );
-          const files = changedFiles(changed.stdout);
+          const files = await this.readChanges(path, expected, capture);
           if (files.length) throw readViolation(id, files);
           return state;
         }
@@ -2100,6 +2183,21 @@ export class RunWorktrees {
     return warnings;
   }
 
+  /**
+   * Remove the checkout of a per-call attempt, if the policy does not keep it. Call it only after the
+   * attempt's outcome is saved and nothing goes on there. It tries once, however often it is called.
+   * A removal that fails is a warning, and the cleanup at the end of the execution tries again. A
+   * handle's checkout stays until then.
+   */
+  public async retire({ worktree }: AttemptRecord): Promise<void> {
+    const ledger = this.record.worktrees;
+    if (!ledger || worktree?.handleId !== null) return;
+    const cache = ledger.caches[digest(worktree.path)];
+    if (!cache || this.retired.has(cache.path) || !this.discards(cache)) return;
+    this.retired.add(cache.path);
+    await this.removeCache(ledger, cache);
+  }
+
   /** Whether the policy lets this cache go now, or once the run has `completed`. */
   private discards(cache: WorktreeLedger['caches'][string], completed = false): boolean {
     if (cache.state === 'removed' || this.policy.keep === 'all') return false;
@@ -2204,7 +2302,6 @@ export class RunWorktrees {
       }
       cache.state = 'removed';
       forgetPreparation(cache);
-      delete cache.created;
       delete cache.preparing;
       return undefined;
     } catch (error) {

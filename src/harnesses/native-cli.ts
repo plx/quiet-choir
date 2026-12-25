@@ -398,19 +398,15 @@ export class NativeCliHarness implements Harness {
     return { sources, ...(warnings.length ? { warnings: [...warnings] } : {}) };
   }
 
-  /**
-   * Where the program keeps the conversation of a call, or null for one that cannot be continued: a
-   * review, and a Codex call whose home folder is temporary.
-   */
+  /** Where the program keeps the conversation of a call, or null for a review, which nothing continues. */
   public sessionFiles(request: NativeRequest): SessionFiles | null {
     assertBuiltinRequest(request);
     const { env } = childEnvironment(request.options.env, this.options.scrubEnv);
     if (request.review) return null;
     if (request.harness === 'claude')
       return claudeSessionFiles(resolve(request.cwd, claudeConfigDirOf(env)));
-    return request.options.instructions === 'none'
-      ? null
-      : codexSessionFiles(resolve(request.cwd, codexHomeOf(env)));
+    // Also with `instructions: 'none'`: the private home links to this folder.
+    return codexSessionFiles(resolve(request.cwd, codexHomeOf(env)));
   }
 
   /**

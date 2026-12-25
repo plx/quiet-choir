@@ -235,8 +235,20 @@ import {
   validateAgentOptions,
 } from './options.js';
 import { ReportGate } from './report-gate.js';
-import { forgetConversations, recoverUsage, startConversation } from './agent-conversation.js';
-import { keptSessions } from './continue-session.js';
+import {
+  forgetConversations,
+  keepConversation,
+  recoverUsage,
+  startConversation,
+  type ConversationCall,
+} from './agent-conversation.js';
+import {
+  captureFailed,
+  goesOn,
+  keptSessions,
+  lastSession,
+  whyNotKept,
+} from './continue-session.js';
 import { keepPrivate } from './conversation-files.js';
 import { resolveReview, reviewCall, reviewUsage, type ReviewedCommits } from './review.js';
 import type { Review, ReviewTarget, ReviewingAgentClient } from './review-model.js';
@@ -298,7 +310,7 @@ import {
 } from './run-cancellation.js';
 import { harnessConfigRefusal } from './harness-config-decision.js';
 import { classifyAttemptFailure } from './attempt-failure.js';
-import type { EffectSpec } from './effect-spec.js';
+import type { EarlierCheckout, EffectSpec } from './effect-spec.js';
 import {
   decideReplay,
   forkReuseValid,
@@ -2243,6 +2255,21 @@ export async function runWorkflow<
       return options.rehearsal === undefined && (await forgetConversations(step, except));
     }
 
+    /**
+     * Remove the checkouts that the policy does not keep once an execution has ended, and the
+     * conversations that nothing can go on with, because they were about these checkouts.
+     */
+    async function endCheckouts(): Promise<void> {
+      await worktrees.cleanup(false);
+      for (const [id, step] of Object.entries(record.steps))
+        if (
+          step.attemptHistory?.some(({ conversation, worktree }) => conversation && worktree) &&
+          !goesOn(record, id) &&
+          !unreleased.get(id)
+        )
+          await leaveConversations(step);
+    }
+
     async function effect<T, TMode extends ErrorMode = 'throw'>(
       spec: EffectSpec<T, TMode>,
     ): Promise<EffectResult<T, TMode>> {
@@ -2526,15 +2553,11 @@ export async function runWorkflow<
       if (reported && isolation && !rehearsalWorktrees) {
         const { attempt } = reported.report;
         // Before anything else waits: another step on the same handle would reset the checkout.
-        reopened = await worktrees.reopen(id, isolation.value, isolation.cwd, attempt, signal);
-        if (!reopened) {
-          noteUnusedReport(
-            id,
-            reported.report,
-            'its checkout is gone, was used again or cannot be checked',
-          );
+        const taken = await worktrees.reopen(id, isolation.value, isolation.cwd, attempt, signal);
+        if (typeof taken === 'string') {
+          noteUnusedReport(id, reported.report, taken);
           reported = undefined;
-        }
+        } else reopened = taken;
       }
       // The attempt releases it too. This is for an end before that.
       using cleanup = new DisposableStack();
@@ -2690,6 +2713,11 @@ export async function runWorkflow<
           const around: { ran: boolean | undefined } = { ran: kind === 'exec' ? false : undefined };
           // Whether the attempt's outcome is saved, so its checkout is no longer needed.
           let outcomeSaved = false;
+          let capturing = false;
+          let earlierCheckout: EarlierCheckout | undefined;
+          // Whether the checkout is that of an earlier session, and whether the next attempt decides
+          // what becomes of it.
+          const checkout = { takenOver: false, leftForRetry: false };
           let transcript: AgentTranscriptWriter | undefined;
           // Close once: a stalled close already waited its full deadline on the success path.
           let transcriptClosed = false;
@@ -2752,17 +2780,52 @@ export async function runWorkflow<
                   );
                   lease = synthesized.lease;
                   if (!finishing) notifyWorktree(synthesized.event);
-                } else if (isolation && !finishing)
-                  lease = await worktrees.prepare(
-                    id,
-                    isolation.value,
-                    isolation.cwd,
-                    context,
-                    step,
-                    attemptRecord,
-                    isolation.reports,
-                  );
-                else if (attemptRecord.worktree) {
+                } else if (isolation && !finishing) {
+                  const { value: selection, cwd: from, resumable } = isolation;
+                  const earlier = isolation.earlier?.(attemptRecord);
+                  /** A checkout as the call asks for it. Nothing goes on in that of the last session. */
+                  const prepare = async (): Promise<void> => {
+                    lease?.failed();
+                    lease?.release();
+                    checkout.takenOver = false;
+                    if (earlier) await worktrees.retire(earlier.last);
+                    lease = await worktrees.prepare(
+                      id,
+                      selection,
+                      from,
+                      context,
+                      step,
+                      attemptRecord,
+                      resumable,
+                    );
+                  };
+                  let refused = earlier?.obstacle;
+                  if (earlier && refused === undefined) {
+                    const taken = await worktrees.reopen(
+                      id,
+                      selection,
+                      from,
+                      earlier.last,
+                      signal,
+                      attemptRecord,
+                    );
+                    if (typeof taken === 'string') refused = taken;
+                    else {
+                      lease = taken;
+                      checkout.takenOver = true;
+                      if (attemptRecord.worktree) step.worktree = attemptRecord.worktree;
+                    }
+                  }
+                  if (!lease) await prepare();
+                  if (earlier)
+                    earlierCheckout = {
+                      refused,
+                      renew: async () => {
+                        await prepare();
+                        return lease?.cwd ?? cwd;
+                      },
+                    };
+                } else if (attemptRecord.worktree) {
                   lease = reopened;
                   step.worktree = attemptRecord.worktree;
                 }
@@ -2820,6 +2883,7 @@ export async function runWorkflow<
                           transcript,
                           admitted?.permit,
                           stop.keepRunning,
+                          earlierCheckout,
                         ),
                       );
                   if (kind === 'exec') around.ran = true;
@@ -2846,9 +2910,11 @@ export async function runWorkflow<
               let completed = jsonValue(output, `Step "${id}" output`);
               if (lease) {
                 const activeLease = lease;
+                capturing = true;
                 const { base, commit, ref, files } = await inEffect.run(true, () =>
                   activeLease.capture(),
                 );
+                capturing = false;
                 const change = { base, commit, ref, files };
                 if (agent)
                   completed = jsonValue(
@@ -2904,7 +2970,7 @@ export async function runWorkflow<
               // The run stopped while this attempt waited for an agent slot.
               const refusal = agent && cause === budget.error ? budget.error : undefined;
               if (agent && !finishing) {
-                if (failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
+                if (!capturing && failedBeforeSession(cause)) attemptRecord.endedBy = 'no-session';
                 else if (stop.signal.aborted && !checkpointProblem)
                   attemptRecord.endedBy ??= scopeEnd(stop.signal);
               }
@@ -2976,6 +3042,11 @@ export async function runWorkflow<
               attemptRecord.status = classification.status;
               end();
               attemptRecord.error = step.error;
+              if (agent && capturing && !classification.scoped && !checkpointProblem)
+                attemptRecord.diagnostics = {
+                  ...attemptRecord.diagnostics,
+                  [captureFailed]: true,
+                };
               if (cause instanceof ExecError) {
                 step.execError = structuredClone(cause.diagnostics);
                 attemptRecord.execError = structuredClone(cause.diagnostics);
@@ -3039,8 +3110,13 @@ export async function runWorkflow<
                 continue;
               }
               const retryAt = clockNow(clock) + Math.min(30_000, delayMs * 2 ** (attempt - 1));
-              // The next attempt gets its own checkout, so this one need not outlast the delay.
-              if (lease && outcomeSaved) await lease.retire();
+              // The next attempt may go on here with this session, or with the one before it. Otherwise
+              // it gets its own checkout, and this one need not outlast the delay.
+              checkout.leftForRetry =
+                checkout.takenOver ||
+                (attemptRecord.conversation !== undefined &&
+                  attemptRecord.endedBy !== 'no-session');
+              if (lease && outcomeSaved && !checkout.leftForRetry) await lease.retire();
               try {
                 await waitUntil(retryAt, signal, clock);
               } catch (cause) {
@@ -3167,7 +3243,7 @@ export async function runWorkflow<
             stop.dispose();
             lease?.release();
             for (const release of releases.reverse()) release();
-            if (lease && outcomeSaved) await lease.retire();
+            if (lease && outcomeSaved && !checkout.leftForRetry) await lease.retire();
           }
         } finally {
           admitted?.permit.release();
@@ -3725,6 +3801,8 @@ export async function runWorkflow<
           // its transforms again: check the authored input with the values policy changes instead.
           if (native) validateAgentOptions(harness, request.options);
           else harnessOptions(registration, { ...harnessInput, ...imposed });
+          const resumable = registration.capabilities.sessionResume === true && !reviewing;
+          const stillRunning = (): boolean => (unreleased.get(id) ?? 0) > 0;
           const result = await effect({
             id,
             kind: 'agent',
@@ -3739,6 +3817,7 @@ export async function runWorkflow<
               transcript,
               reservedPermit,
               keepRunning,
+              earlierCheckout,
             ) => {
               // A missing adapter rejects as ConfigurationError: never settled or retried.
               const liveAdapter = adapter ?? registry.adapter(registration);
@@ -3750,7 +3829,7 @@ export async function runWorkflow<
                   ...attempt.diagnostics,
                   review: jsonValue({ ...reviewTarget, from: reviewed.from, to: reviewed.to }),
                 };
-              const liveRequest: HarnessRequest = {
+              let liveRequest: HarnessRequest = {
                 ...request,
                 ...(isolation === undefined ? {} : { cwd: context.cwd }),
                 ...(reviewed
@@ -3783,23 +3862,23 @@ export async function runWorkflow<
               // CODEX_HOME), and added directories can hold more, so detection runs once per distinct
               // cwd, mode, env edits and addDirs. It starts before metadata is awaited, so a first
               // call waits for the slower of the two.
-              let projectDetection: Promise<void> | undefined;
-              if (liveAdapter.projectInstructions) {
-                const cwd = resolve(liveRequest.cwd);
-                const env = digest(environmentEdits(liveRequest.options.env));
-                const added = digest(liveRequest.options.addDirs ?? []);
-                const key = `${resolveIsolation(liveRequest.options).isolation}\0${env}\0${added}\0${cwd}`;
+              const detectProject = (live: HarnessRequest): Promise<void> | undefined => {
+                if (!liveAdapter.projectInstructions) return undefined;
+                const cwd = resolve(live.cwd);
+                const env = digest(environmentEdits(live.options.env));
+                const added = digest(live.options.addDirs ?? []);
+                const key = `${resolveIsolation(live.options).isolation}\0${env}\0${added}\0${cwd}`;
                 let byCwd = projectRequests.get(registration);
                 if (!byCwd)
                   projectRequests.set(registration, (byCwd = new Map<string, Promise<void>>()));
-                projectDetection = byCwd.get(key);
-                if (!projectDetection) {
-                  projectDetection = (async () => {
+                let detection = byCwd.get(key);
+                if (!detection) {
+                  detection = (async () => {
                     const warnings: string[] = [];
                     let sources: InstructionSource[] | undefined;
                     try {
                       // Shared by the run like installation discovery, and diagnostic only.
-                      const detected = await liveAdapter.projectInstructions?.(liveRequest, {
+                      const detected = await liveAdapter.projectInstructions?.(live, {
                         ...processContext,
                         signal: discoverySignal,
                       });
@@ -3831,10 +3910,12 @@ export async function runWorkflow<
                     await save();
                   })();
                   // Abandoned waits must not leave an unobserved rejection behind.
-                  projectDetection.catch(() => undefined);
-                  byCwd.set(key, projectDetection);
+                  detection.catch(() => undefined);
+                  byCwd.set(key, detection);
                 }
-              }
+                return detection;
+              };
+              const projectDetection = detectProject(liveRequest);
               if (liveAdapter.metadata) {
                 let discovery = metadataRequests.get(registration);
                 if (!discovery) {
@@ -3897,19 +3978,28 @@ export async function runWorkflow<
                 await untilAborted(projectDetection, context.signal);
                 context.signal.throwIfAborted();
               }
-              const stillRunning = (): boolean => (unreleased.get(id) ?? 0) > 0;
-              const continueFrom = await startConversation(step, attempt, {
+              const conversation = (): ConversationCall => ({
+                run: record,
+                stepId: id,
                 harness: liveAdapter,
                 request: liveRequest,
-                resumable: registration.capabilities.sessionResume === true && !reviewing,
+                resumable,
                 answer: structured ? answerBy : 'text',
                 schema,
-                stillRunning,
+                stillRunning: stillRunning(),
+                checkoutRefused: earlierCheckout?.refused,
                 ...execution,
                 identity,
-                isolated: isolation !== undefined,
               });
+              const continueFrom = await startConversation(attempt, conversation());
               context.signal.throwIfAborted();
+              // The last session does not go on after all, so its files are no start for a new one.
+              if (!continueFrom && earlierCheckout && earlierCheckout.refused === undefined) {
+                liveRequest = { ...liveRequest, cwd: await earlierCheckout.renew() };
+                if (attempt.conversation) keepConversation(attempt, conversation());
+                await untilAborted(Promise.resolve(detectProject(liveRequest)), context.signal);
+                context.signal.throwIfAborted();
+              }
               // A report is judged, and its verdict saved, while the agent waits for the answer.
               const gate =
                 answerBy === 'report'
@@ -4185,7 +4275,16 @@ export async function runWorkflow<
                   isolation: {
                     value: isolation,
                     cwd: request.cwd,
-                    reports: answerBy === 'report',
+                    resumable:
+                      answerBy === 'report' ||
+                      whyNotKept({ policy: execution.policy, able: resumable }) === undefined,
+                    earlier: (attempt: AttemptRecord) =>
+                      lastSession(record, id, attempt, {
+                        ...execution,
+                        identity,
+                        able: resumable,
+                        stillRunning: stillRunning(),
+                      }),
                   },
                 }),
           });
@@ -5075,7 +5174,7 @@ export async function runWorkflow<
           // No effect remains to await discovery, so any unsettled request is abandoned.
           await drainDiscovery();
           scopes.throwIfStopped();
-          if (!options.rehearsal) await worktrees.cleanup(false);
+          if (!options.rehearsal) await endCheckouts();
           record.status = 'suspended';
           children.finish('suspended');
           record.output = null;
@@ -5207,7 +5306,7 @@ export async function runWorkflow<
       await questions.close();
       observationsClosed = true;
       await observations.flush().catch(() => undefined);
-      if (!options.rehearsal) await worktrees.cleanup(false).catch(() => undefined);
+      if (!options.rehearsal) await endCheckouts().catch(() => undefined);
       // A drain can wait long for a running session, and a signal or a cancel may stop it meanwhile.
       if (interruption) {
         interruption = callerStop() ?? interruption;

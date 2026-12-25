@@ -9,7 +9,7 @@ classified as exec capability. Under `strictProfiles: true` declare it on a rost
 
 Configuration mode and Git checkout selection are separate: `isolation` is only the configuration
 mode (`'restricted' | 'inherit'`), and `worktree` is the only checkout selector. `worktree: true`
-requests a fresh checkout per attempt, `worktree: { base }` pins another ref or commit for it, and a
+requests a checkout of the call's own, `worktree: { base }` pins another ref or commit for it, and a
 shared `ctx.worktree` handle serializes the call on that checkout. Checkout selection keeps the
 configuration mode from the selected roster entry; for example, a trusted inherited role can also
 use `worktree: true`. See [worktree isolation](worktrees.md).
@@ -188,14 +188,19 @@ files. The adapter adds `--config project_doc_max_bytes=0`, which stops project
 removes the skill listing of every skill root. It runs the child against a private temporary
 `CODEX_HOME` (mode 0700) that holds only a 0600 copy of the real `auth.json`. Nothing else is
 copied: no `AGENTS.md`, skills, plugins, memories or `config.toml`. The directory is removed after
-success, failure and cancellation. The real home is the one the child would otherwise use, so
-`env.set.CODEX_HOME` still selects where authentication comes from. When Codex refreshes its token
-during the call, the refreshed `auth.json` is written back to the real home atomically (temporary
-file in the same directory, fsync, rename, original mode) under a lock file in `os.tmpdir()`, and
-only while the real file still equals the copy. If another process changed it meanwhile, the file
-with the later `last_refresh` wins and the call records a warning that names the path, never the
-contents. A missing `auth.json` (API-key or `env_key` providers) gives an empty private home and
-nothing is written back; a torn copy left by a killed child is never written back.
+success, failure and cancellation. When the conversation of the call is kept, so that a later
+attempt can [go on with it](harness-controls.md#go-on-with-the-last-session), the private home also
+has a link named `sessions` to that folder of the real home. Codex then writes the conversation
+there. If it could not write there, as in a home that is mounted read-only, the call runs without
+the link and with a warning, and a later attempt starts a new session. The real home is the one the
+child would otherwise use, so `env.set.CODEX_HOME` still selects where authentication comes from.
+When Codex refreshes its token during the call, the refreshed `auth.json` is written back to the
+real home atomically (temporary file in the same directory, fsync, rename, original mode) under a
+lock file in `os.tmpdir()`, and only while the real file still equals the copy. If another process
+changed it meanwhile, the file with the later `last_refresh` wins and the call records a warning
+that names the path, never the contents. A missing `auth.json` (API-key or `env_key` providers)
+gives an empty private home and nothing is written back; a torn copy left by a killed child is never
+written back.
 
 A [Codex review](code-review.md#how-codex-runs-it) runs in such a private home as well, also with
 `instructions: 'native'`. Its home then holds copies of the user's `AGENTS.md` and

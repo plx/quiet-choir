@@ -706,8 +706,11 @@ program keeps the conversation, while a later attempt may go on with it), `conti
 was one), and a `retry` in the run's `policy`, in `launch.policy` and in attempts gains the optional
 `session` ([ADR 0074](decisions/0074-continue-the-last-session.md)). Older records read, replay and
 resume unchanged. Their sessions left no conversation, so an unfinished agent step starts a new one.
-A revision-38 build reads a revision-39 record, but its parse strips these fields, so it refuses to
-rewrite it.
+A checkout in `worktrees.caches` in which a session can go on keeps its `preparedPaths`, `created`
+and `readTree` until its files are captured, whether or not the call reports. The attempts that go
+on there have the same `worktree.path`, and the `attempt` of the checkout is the one that it was
+prepared for. A revision-38 build reads a revision-39 record, but its parse strips these fields, so
+it refuses to rewrite it.
 
 **Refusals.** A build must not rewrite a record it cannot fully read: its parse strips unknown
 top-level fields, and the next compaction would write the record back without them. When a record

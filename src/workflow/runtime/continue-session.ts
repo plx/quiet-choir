@@ -11,32 +11,38 @@
  * - Only the schema may have changed since: the same prompt, tools, model, effort and program, and
  *   the same folder with the program's conversations.
  * - A conversation that was refused, by the provider or by its program, is not sent again.
+ * - A session in a checkout goes on only there, as it left the files. So a checkout that something
+ *   else has used since, such as another step on the same handle, starts a new session.
  * - A call keeps its conversation, and so can continue it, unless it has transcripts off, asks for
- *   fresh sessions, has a checkout of its own, or runs where its harness cannot continue it.
+ *   fresh sessions, or runs where its harness cannot continue it.
  *
- * Whether the conversation is still on disk, and whether its program is gone, is for the caller to
- * find out. ESLint keeps this module free of runtime imports other than the rules for saved reports.
+ * Whether the conversation and the checkout are still on disk, and whether the program is gone, is for
+ * the caller to find out. ESLint keeps this module free of runtime imports other than the rules for
+ * saved reports.
  */
-import { sameButForSchema, usableReport } from './saved-report.js';
+import {
+  changedReadCheckout,
+  keptCheckout,
+  lostCheckout,
+  sameButForSchema,
+  usableReport,
+} from './saved-report.js';
 import type { AttemptPolicy, ErrorKind, JsonValue } from './model.js';
-import type { AttemptRecord, RunRecord, StepRecord } from './record.js';
+import type { AttemptRecord, RunRecord } from './record.js';
 import type { StepIdentity } from './identity.js';
 
 /** What decides whether a call leaves its conversation on disk. @internal */
 export interface KeptSessionInput {
   /** The call's resolved policy. */
   readonly policy: AttemptPolicy['policy'];
-  /** Whether the call has a checkout of its own. */
-  readonly isolated: boolean;
   /** Whether its harness can continue a session of this call. */
   readonly able: boolean;
 }
 
 /** Why a call leaves no conversation behind, or undefined when it does. @internal */
-export function whyNotKept({ policy, isolated, able }: KeptSessionInput): string | undefined {
+export function whyNotKept({ policy, able }: KeptSessionInput): string | undefined {
   if (policy.retry.session === 'fresh') return "retry.session is 'fresh'";
   if (policy.transcripts === 'off') return "transcripts is 'off'";
-  if (isolated) return 'a call with a worktree starts again in its checkout';
   return able ? undefined : 'its harness cannot continue a session of this call';
 }
 
@@ -44,6 +50,8 @@ export function whyNotKept({ policy, isolated, able }: KeptSessionInput): string
 export interface ContinuingCall
   extends KeptSessionInput, Pick<AttemptPolicy, 'requestedModel' | 'effort'> {
   readonly identity: StepIdentity;
+  /** Whether a program of the step may still be running, because nobody saw it end. */
+  readonly stillRunning: boolean;
 }
 
 /** The last session of a step, and the attempts whose conversation can be continued. @internal */
@@ -58,6 +66,14 @@ export interface LastSession {
   /** Set when none may be continued. */
   readonly obstacle?: string;
 }
+
+/**
+ * The diagnostic of an attempt whose answer was good, but whose files could not be captured. Its error
+ * is then the capture's. @internal
+ */
+export const captureFailed = 'captureFailed';
+const uncaptured = ({ diagnostics }: AttemptRecord): boolean =>
+  diagnostics?.[captureFailed] === true;
 
 /** The IDs under which an attempt's program may have written its conversation. @internal */
 export function sessionIds({ sessionId, requestedSessionId }: AttemptRecord): string[] {
@@ -100,11 +116,19 @@ function candidatesAfter(history: readonly AttemptRecord[], last: AttemptRecord)
 
 /** Why the record alone says that nothing goes on after `last`, or undefined. */
 function recordObstacle(
-  last: AttemptRecord,
-  candidates: readonly AttemptRecord[],
+  run: Pick<RunRecord, 'steps' | 'worktrees'>,
+  stepId: string,
+  { last, candidates }: LastSession,
 ): string | undefined {
   const conversation = `the conversation of attempt ${String(last.attempt)}`;
   if (last.errorKind === 'invalid-request') return `${conversation} was refused`;
+  if (last.worktree !== undefined) {
+    // Before the conversation, which goes with its checkout.
+    const checkout = keptCheckout(run, stepId, last);
+    if (checkout === undefined) return lostCheckout;
+    // Only this check of the capture has this kind. What the session did wrong is still there.
+    if (uncaptured(last) && last.errorKind === 'permission') return changedReadCheckout;
+  }
   return candidates.length ? undefined : `attempt ${String(last.attempt)} left no conversation`;
 }
 
@@ -112,22 +136,29 @@ function recordObstacle(
 const differs = (before: JsonValue | undefined, now: JsonValue | undefined): boolean =>
   before != null && now != null && before !== now;
 
+/** The last of these attempts that started a session, and those that have its conversation. */
+function lastOf(attempts: readonly AttemptRecord[]): LastSession | undefined {
+  const sessions = attempts.filter(({ endedBy }) => endedBy !== 'no-session');
+  const last = sessions.at(-1);
+  return last && { last, candidates: candidatesAfter(sessions, last) };
+}
+
 /**
- * What attempt `current` of `step` can go on with, or undefined when no session came before it.
- * `current` has to know its program, if anything does, and where its own conversation will be.
- * @internal
+ * What attempt `current` of step `stepId` can go on with, or undefined when no session came before
+ * it. Asked twice for a call with a checkout, whose directory depends on the answer. The first time
+ * nobody knows the program of `current` yet, nor where its own conversation will be, and what is not
+ * known is no obstacle. @internal
  */
 export function lastSession(
-  step: StepRecord,
+  run: Pick<RunRecord, 'steps' | 'worktrees'>,
+  stepId: string,
   current: AttemptRecord,
   call: ContinuingCall,
 ): LastSession | undefined {
-  const earlier = (step.attemptHistory ?? []).filter(
-    (attempt) => attempt !== current && attempt.endedBy !== 'no-session',
-  );
-  const last = earlier.at(-1);
-  if (last === undefined) return undefined;
-  const candidates = candidatesAfter(earlier, last);
+  const step = run.steps[stepId];
+  const found = lastOf((step?.attemptHistory ?? []).filter((attempt) => attempt !== current));
+  if (step === undefined || found === undefined) return undefined;
+  const { last } = found;
   const program = (attempt: AttemptRecord): string =>
     ['binary', 'cliVersion']
       .map((key) => attempt.diagnostics?.[key])
@@ -136,35 +167,35 @@ export function lastSession(
   const obstacle =
     whyNotKept(call) ??
     (sameButForSchema(step, last, call) ? undefined : 'its definition has changed') ??
-    recordObstacle(last, candidates) ??
+    recordObstacle(run, stepId, found) ??
     (['binary', 'cliVersion'].some((key) =>
       differs(last.diagnostics?.[key], current.diagnostics?.[key]),
     )
       ? `the program has changed from ${program(last)} to ${program(current)}`
       : // A program finds only what is in its own folder, wherever the old conversation still is.
-        last.conversation?.directory !== current.conversation?.directory
+        differs(last.conversation?.directory, current.conversation?.directory)
         ? 'the program keeps its conversations in another folder now'
-        : undefined);
-  return { last, candidates, ...(obstacle === undefined ? {} : { obstacle }) };
+        : call.stillRunning
+          ? `the program of attempt ${String(last.attempt)} may still be running`
+          : undefined);
+  return { ...found, ...(obstacle === undefined ? {} : { obstacle }) };
 }
 
 /**
- * The unfinished agent steps whose last session a resume can go on with, as far as the record tells.
- * Their conversations are on disk. @internal
+ * Whether a resume can go on with the last session of an agent step, as far as the record tells. Its
+ * conversation is on disk. @internal
  */
+export function goesOn(run: Pick<RunRecord, 'steps' | 'worktrees'>, stepId: string): boolean {
+  const step = Object.hasOwn(run.steps, stepId) ? run.steps[stepId] : undefined;
+  if (step === undefined || !['running', 'failed', 'cancelled'].includes(step.status)) return false;
+  const found = lastOf(step.attemptHistory ?? []);
+  return found !== undefined && recordObstacle(run, stepId, found) === undefined;
+}
+
+/** The unfinished agent steps whose last session a resume can go on with. @internal */
 export function keptSessions(run: Pick<RunRecord, 'steps' | 'worktrees'>): string[] {
-  return Object.entries(run.steps)
-    .filter(([id, { status, attemptHistory = [] }]) => {
-      if (!['running', 'failed', 'cancelled'].includes(status)) return false;
-      const last = attemptHistory.findLast(({ endedBy }) => endedBy !== 'no-session');
-      return (
-        last !== undefined &&
-        recordObstacle(last, candidatesAfter(attemptHistory, last)) === undefined &&
-        // An accepted report finishes the step without its session.
-        !usableReport(run, id)?.accepted
-      );
-    })
-    .map(([id]) => id);
+  // An accepted report finishes the step without its session.
+  return Object.keys(run.steps).filter((id) => goesOn(run, id) && !usableReport(run, id)?.accepted);
 }
 
 /** Most step IDs that one sentence names. */
@@ -190,6 +221,7 @@ function whyEnded(session: AttemptRecord): string {
     case undefined:
   }
   if (stopped(session)) return 'quiet-choir itself was stopped';
+  if (uncaptured(session)) return 'the files of its checkout could not be captured';
   switch (session.errorKind) {
     case 'timeout':
       return 'time limit';
@@ -236,14 +268,14 @@ export interface ContinueMessageInput {
 
 /**
  * What a continued session is told: why it ended, what to do now, and what was wrong with its last
- * answer. The text is fixed. It must name the real reason, because Codex writes into a conversation
- * that was cut off that the user interrupted it on purpose. @internal
+ * answer. The text is fixed, but for the error of a capture. It must name the real reason, because
+ * Codex writes into a conversation that was cut off that the user interrupted it on purpose. @internal
  */
 export function continueMessage({ session, answer, rules, schema }: ContinueMessageInput): string {
   const awaited =
     answer === 'report'
       ? 'a report was accepted'
-      : answer === 'native'
+      : answer === 'native' || uncaptured(session)
         ? 'its answer was accepted'
         : 'its final answer';
   const byUs =
@@ -259,6 +291,11 @@ export function continueMessage({ session, answer, rules, schema }: ContinueMess
       : `${byUs ? 'quiet-choir stopped this session' : 'This session ended'} before ${awaited} (reason: ${why}).`,
     ...(session.errorKind === 'declined' ? ['You are asked to try once more.'] : []),
     `Files may have changed since then. Check what is already done, do only what is missing, then ${then}.`,
+    ...(uncaptured(session)
+      ? [
+          `The capture failed with this error. If its cause is in the files, correct that first:\n${String(session.error).trim()}`,
+        ]
+      : []),
     ...(rules === undefined
       ? []
       : [`Your last ${answer === 'report' ? 'report' : 'answer'} breaks these rules:\n${rules}`]),

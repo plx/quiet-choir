@@ -175,17 +175,16 @@ output. With `onError: 'return'`, it returns `Settled<T>` or `Settled<string>`. 
 `step.completed` events include `usage` and `sessionId`; replay/reuse events do not report usage
 again. Observers receive a detached copy.
 
-Set agent `worktree: true` for a fresh checkout on every attempt, or pass a shared
-`ctx.worktree(id)` handle as `worktree` for write → test → fix effects. A command or a local step
-takes both too, but what it writes in a fresh checkout is thrown away. Isolated result methods
-include a pinned `worktree` change; `ctx.merge(id, changes)` integrates in input order to a
-run-owned ref by default. The source checkout changes only with explicit `target: 'checkout'`. Use
-sharding for structurally disjoint files; isolate overlapping writers or commands that observe
-concurrent edits. `--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored
-files that the repository's `.worktreeinclude` lists are copied into it with
-[waft](https://github.com/plx/waft). A repository can commit the command in `quiet-choir.json`; it
-runs after you approved it once with `configuration approve` (see
-[the project file](docs/configuration.md)). See
+Set agent `worktree: true` for a checkout of the call's own, or pass a shared `ctx.worktree(id)`
+handle as `worktree` for write → test → fix effects. A command or a local step takes both too, but
+what it writes in a fresh checkout is thrown away. Isolated result methods include a pinned
+`worktree` change; `ctx.merge(id, changes)` integrates in input order to a run-owned ref by default.
+The source checkout changes only with explicit `target: 'checkout'`. Use sharding for structurally
+disjoint files; isolate overlapping writers or commands that observe concurrent edits.
+`--hook 'worktree.created=npm ci'` prepares each new checkout, and the ignored files that the
+repository's `.worktreeinclude` lists are copied into it with [waft](https://github.com/plx/waft). A
+repository can commit the command in `quiet-choir.json`; it runs after you approved it once with
+`configuration approve` (see [the project file](docs/configuration.md)). See
 [worktree isolation, policies, and cleanup](docs/worktrees.md). `workflow clean RUN [--refs]`
 removes owned caches and optionally pins without importing source.
 `workflow rm RUN [--force] [--refs] [--dry-run]` removes a whole saved run with its caches (pins
@@ -223,7 +222,8 @@ codes when the run ends (see [event follower](docs/cli-contract.md#event-followe
 goes on with that session instead of paying for the work again. For this the program keeps the
 conversation on disk, readable only by you, until the step is over;
 `retry: { maxAttempts: 1, session: 'fresh' }` or `transcripts: 'off'` prevents it (see
-[go on with the last session](docs/harness-controls.md#go-on-with-the-last-session)). `object` and
+[go on with the last session](docs/harness-controls.md#go-on-with-the-last-session), and
+[how agent work recovers](docs/agent-recovery.md) from each kind of failure). `object` and
 schema-bearing `value` send JSON Schema to the harness and validate the returned JSON locally. Codex
 defaults to `structuredOutput: 'compat'`: optional properties become nullable on the wire,
 non-object roots are wrapped, records use key/value entries (enum-keyed records require all keys),

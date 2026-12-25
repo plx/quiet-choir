@@ -31,7 +31,8 @@ export interface CodexOptions extends AgentOptions {
    * Native instruction loading. `'native'` (the default) lets Codex read the user's
    * `CODEX_HOME/AGENTS.md`, project `AGENTS.md` files and the descriptions of user and project
    * skills. `'none'` runs Codex against a private temporary `CODEX_HOME` holding only a copy of
-   * `auth.json` (refreshed credentials are written back) and sets `project_doc_max_bytes=0` and
+   * `auth.json` (refreshed credentials are written back; a conversation that a later attempt may go
+   * on with is kept in the user's own `sessions` folder) and sets `project_doc_max_bytes=0` and
    * `skills.include_instructions=false`. A prompt that names a skill as `$skill-name` still loads
    * that skill. `'none'` requires restricted isolation and enters step identity; `'native'` and
    * unset fingerprint identically.

@@ -140,9 +140,9 @@ export interface WorktreeLedger {
     {
       /** Absolute checkout root. */
       readonly path: string;
-      /** Latest effect using this cache. */
+      /** Latest effect that this cache was prepared for. */
       readonly stepId: string;
-      /** Latest attempt using this cache. */
+      /** Its attempt. A later one that goes on with the session of this one uses the cache as it is. */
       readonly attempt: number;
       /** Last saved directory lifecycle; inspect also checks current existence. */
       state: 'planned' | 'ready' | 'removed';
@@ -159,10 +159,10 @@ export interface WorktreeLedger {
        * named as `git status --ignored=matching` does, relative to the checkout root. A snapshot
        * never contains it. Absent while a preparation runs: after one that did not finish, the next
        * preparation counts everything it finds, even if nothing prepares checkouts any more. So a
-       * handle that was never prepared has an empty list. A per-call checkout has the list only if its
-       * agent answers with a report, and only until its files are captured, because a resume may have
-       * to do that. For such an agent the list also names what was uncommitted in the submodules
-       * before it started, so that a resume does not take it for the agent's.
+       * handle that was never prepared has an empty list. A per-call checkout has the list only for an
+       * agent call that a later attempt may finish or go on with, and only until its files are captured.
+       * For such a call the list also names what was uncommitted in the submodules before its agent
+       * started, so that a later attempt does not take it for the agent's.
        */
       preparedPaths?: readonly string[];
       /**
@@ -171,9 +171,10 @@ export interface WorktreeLedger {
        */
       readTree?: string;
       /**
-       * Which of the steps that run once in a checkout have finished in this shared one, and every
-       * path they left there, named as in `preparedPaths`. The reset before an effect keeps these
-       * paths. Absent when none has finished; then they run before the next effect.
+       * Which of the steps that run once in a checkout have finished in this one, and every path they
+       * left there, named as in `preparedPaths`. The reset of a shared checkout before an effect keeps
+       * these paths. Absent when none has finished; then they run before the next effect. A per-call
+       * checkout has it like its `preparedPaths`.
        */
       created?: {
         /** `files`: the ignored files were copied. `hook`: `worktree.created` succeeded. */

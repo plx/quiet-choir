@@ -186,18 +186,20 @@ followed by a rerun mutation. After a body that failed with `rate-limit`, `overl
 the old IDs. See [ADR 0021](../../../docs/decisions/0021-durable-commands-and-files.md).
 
 Worktree isolation belongs above harness adapters and uses ProcessRunner for tracked Git commands.
-Pin the logical base before any invocation; retries never reuse failed per-call directories. Shared
-handle and integration locks span durable outcome saves, not only callbacks. A valid result after
-abort still gets captured. Only an agent call's fresh checkout is captured: what a command or a
-local step writes in one is thrown away. A new checkout is prepared before its first effect: ignored
-files, the hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and
-their failure is a configuration failure; a handle's checkout where they did not finish is made
-again. What they change in tracked files, HEAD or submodules is put back. Every reset of a checkout
-goes through `resetTo`, which detaches HEAD first, because a reset moves the branch that is checked
-out, and that branch is the user's. The one exception is a submodule that keeps its commit: its
-files are reset to HEAD, which moves nothing, so a branch stays checked out there. A submodule is
-reset only when `hasOwnCheckout` finds its Git directory in this checkout's own places, because a
-link or a `.git` file can lead to the user's. waft copies under the administration lock.
+Pin the logical base before any invocation. A new session never starts on the files of an earlier
+one: an attempt gets a clean checkout, or, when it goes on with a session, the one that this session
+left (`RunWorktrees.reopen`), if nothing else has used it since (`keptCheckout`). Shared handle and
+integration locks span durable outcome saves, not only callbacks. A valid result after abort still
+gets captured. Only an agent call's fresh checkout is captured: what a command or a local step
+writes in one is thrown away. A new checkout is prepared before its first effect: ignored files, the
+hook `worktree.created`, then `worktrees.setup`. The first two run once per checkout, and their
+failure is a configuration failure; a handle's checkout where they did not finish is made again.
+What they change in tracked files, HEAD or submodules is put back. Every reset of a checkout goes
+through `resetTo`, which detaches HEAD first, because a reset moves the branch that is checked out,
+and that branch is the user's. The one exception is a submodule that keeps its commit: its files are
+reset to HEAD, which moves nothing, so a branch stays checked out there. A submodule is reset only
+when `hasOwnCheckout` finds its Git directory in this checkout's own places, because a link or a
+`.git` file can lead to the user's. waft copies under the administration lock.
 `configuration-layers.ts` is the single place that knows which layer's setting counts,
 `CheckoutPreparation.runHook` is the only function that starts a hook. It checks the approval of a
 project command every time, through a callback of the loader; the same check before
@@ -302,6 +304,11 @@ program that nobody has seen end (`unreleased` in `runner.ts`) and the orphan re
 The attempt records `conversation` before its program starts, so that a crash or `workflow rm` can
 find the files; only `conversation-files.ts` touches them, and only files that name the session.
 Keep them while the step is unfinished, delete them after the save that ends it, and never touch
-them from a rehearsal, whose record is a copy. After the program has ended, set the attempt's usage
-before the first `await`, because a call that waits for the slot reads it at once. See
+them from a rehearsal, whose record is a copy. A call with a checkout asks twice, because its
+directory depends on the answer: before the checkout, from the record, and then as every call does.
+When the second answer is no, the attempt leaves the old checkout and gets a clean one
+(`EarlierCheckout.renew`). `RunWorktrees.reopen` must refuse a checkout in which no program can
+start, because an attempt without a session does not count, and every resume would then repeat it.
+After the program has ended, set the attempt's usage before the first `await`, because a call that
+waits for the slot reads it at once. See
 [ADR 0074](../../../docs/decisions/0074-continue-the-last-session.md).

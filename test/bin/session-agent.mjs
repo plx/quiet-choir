@@ -5,15 +5,19 @@
 //
 // QUIET_CHOIR_FAKE_SESSIONS is `{ program, log, sessions, version? }`. `sessions` has the turns of
 // each attempt; a turn costs one token, and one dollar with Claude Code:
-//   { report: value }   hand in an answer through the report tool, and wait for the verdict
+//   { sh: command }     run it in the working directory, at no cost
+//   { report: value }   hand in an answer through the report tool, and wait for the verdict; an accepted
+//                       one ends the session, unless the turn has `stay`
 //   { text }            the last message
 //   { fail: message }   an error of the model's API, with `status` 400 unless it says another
 //   { limit: true }     Claude Code's own turn limit
 //   { hang: true }      keep running until stopped
 //   { die: true }       end at once, as after SIGKILL
 //   { early: line }     end with this line on stderr before the session begins; the first turn only
-// `log` gets a line for each start: what the program was told, and its arguments. `told` in place of it
+// `log` gets a line for each start: what the program was told, its arguments, its directory and the
+// files there. `<log>-hangs` gets a letter for each session that hangs now. `told` in place of `log`
 // names the marker file of the conformance suite.
+import { execSync } from 'node:child_process';
 import {
   appendFileSync,
   existsSync,
@@ -52,11 +56,20 @@ const attempt = Number(process.env['QUIET_CHOIR_ATTEMPT']);
 const home = process.env[claude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'];
 const continues = claude ? argv.includes('--resume') : argv.includes('resume');
 const from = continues ? after(claude ? '--resume' : 'resume') : undefined;
-if (log) appendFileSync(log, `${JSON.stringify({ attempt, told, argv })}\n`);
+if (log)
+  appendFileSync(
+    log,
+    `${JSON.stringify({ attempt, told, argv, cwd: process.cwd(), files: readdirSync('.').sort() })}\n`,
+  );
 if (marker) writeFileSync(marker, JSON.stringify({ session: from ?? null, message: told }));
-const earlier = continues
-  ? readdirSync(home, { recursive: true }).find((name) => name.endsWith(`${from}.jsonl`))
+/** The folder with the conversations. For Codex it can be a link, which only its own name follows. */
+const kept = claude ? 'projects' : 'sessions';
+const found = continues
+  ? readdirSync(join(home, kept), { recursive: true }).find((name) =>
+      name.endsWith(`${from}.jsonl`),
+    )
   : undefined;
+const earlier = found && join(kept, found);
 const [first] = sessions[attempt - 1] ?? [];
 if (first?.early) {
   console.error(first.early);
@@ -184,13 +197,20 @@ const report = async (value) => {
 
 let last = 'Bye.';
 for (const turn of sessions[attempt - 1] ?? []) {
-  if (turn.hang) await delay(600_000);
+  if (turn.hang) {
+    if (log) appendFileSync(`${log}-hangs`, 'x');
+    await delay(600_000);
+  }
   if (turn.die) process.kill(process.pid, 'SIGKILL');
+  if (turn.sh) {
+    execSync(turn.sh);
+    continue;
+  }
   spend();
   if ('report' in turn) {
     const { message, accepted } = await report(turn.report);
     keep({ type: 'verdict', text: message });
-    if (accepted) break;
+    if (accepted && !turn.stay) break;
   } else if (turn.fail)
     end({
       subtype: 'success',

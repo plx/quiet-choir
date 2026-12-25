@@ -153,6 +153,36 @@ describe('a retry', () => {
     },
   );
 
+  it("goes on in another home of a Codex call with instructions 'none'", async ({
+    cwd: root,
+    runs,
+  }) => {
+    const scenario: Scenario = {
+      program: 'codex',
+      root,
+      instructions: 'none',
+      sessions: [[report('T9')], [report('T1')]],
+      retry: { maxAttempts: 2, delayMs: 0, on: ['schema'] },
+    };
+    const kept: string[][] = [];
+    const run = await runs.run(continuedWorkflow(scenario), {
+      ...continuedOptions(scenario),
+      onEvent: async ({ type }) => {
+        if (type === 'step.failed') kept.push(await onDisk(root));
+      },
+    });
+    expect(run.output).toEqual({ id: 'T1' });
+    const [first, second] = attempts(run);
+    expect(second?.continues?.attempt).toBe(1);
+    // The conversation outlived the temporary home of the first session, in the user's own.
+    expect(kept[0]).toEqual([
+      expect.stringContaining(`-${String(first?.sessionId)}.jsonl`),
+      expect.stringContaining('rollout-sub-1.jsonl'),
+    ]);
+    expect([first, second].map((attempt) => attempt?.usage?.outputTokens)).toEqual([1, 1]);
+    expect(await onDisk(root)).toEqual([]);
+  });
+
   it('tells a call without a schema to give its final answer, after a time limit too', async ({
     cwd: root,
     runs,

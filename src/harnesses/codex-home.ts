@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  access,
   chmod,
+  constants,
   link,
+  mkdir,
   mkdtemp,
   open,
   readFile,
@@ -9,6 +12,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
   type FileHandle,
 } from 'node:fs/promises';
@@ -22,11 +26,13 @@ import { syncDirectory, syncHandle } from '../workflow/runtime/storage-io.js';
  * Private CODEX_HOME for `instructions: 'none'` calls (ADR 0031) and for reviews, whose session files
  * the adapter reads there (ADR 0072). The child sees a fresh 0700 directory holding a 0600 copy of
  * the real auth.json, so Codex finds no user AGENTS.md, skills or memories. A review with native
- * instructions also gets a copy of the user's AGENTS files. After the child exits, a refreshed auth.json is written back to the real
- * home with compare-and-swap under a cross-process lock in os.tmpdir(). A lock whose owner is gone is
- * reclaimed silently; a lock file that is not an owner record (corrupt, or foreign) is reclaimed with
- * a warning once it is older than a threshold. Warnings name paths only; credential bytes never
- * leave this module except into the two auth.json files.
+ * instructions also gets a copy of the user's AGENTS files. When a later attempt may continue the
+ * session, `sessions` is a link to the real home's folder, because this one goes with the call (ADR
+ * 0074). After the child exits, a refreshed auth.json is written back to the real home with
+ * compare-and-swap under a cross-process lock in os.tmpdir(). A lock whose owner is gone is reclaimed
+ * silently; a lock file that is not an owner record (corrupt, or foreign) is reclaimed with a warning
+ * once it is older than a threshold. Warnings name paths only; credential bytes never leave this
+ * module except into the two auth.json files.
  */
 
 /** What to do with the private auth.json after the call. @internal */
@@ -104,6 +110,11 @@ const userInstructionFiles = ['AGENTS.md', 'AGENTS.override.md'] as const;
 export interface CodexHomeOptions {
   /** Also copy the user's `AGENTS.md` and `AGENTS.override.md`; default false. */
   readonly userInstructions?: boolean;
+  /**
+   * Keep the conversations in `source`, where they outlive this home; default false. When Codex
+   * could not write there, they go with this home, and `settle` returns a warning.
+   */
+  readonly keepSessions?: boolean;
   /** Longest wait for the cross-process auth.json lock; default 10 s. */
   readonly lockTimeoutMs?: number;
   /** Directory holding lock files; default os.tmpdir(). */
@@ -116,7 +127,10 @@ export interface CodexHomeOptions {
 export interface PrivateCodexHome {
   /** Absolute path to give the child as CODEX_HOME. */
   readonly path: string;
-  /** Write back a refreshed auth.json once the child has exited; idempotent, never throws. */
+  /**
+   * Write back a refreshed auth.json once the child has exited; idempotent, never throws. Returns the
+   * warnings of the whole home.
+   */
   readonly settle: () => Promise<readonly string[]>;
   /** Settle if needed, then remove the private home. */
   readonly dispose: () => Promise<void>;
@@ -342,9 +356,29 @@ async function replaceFile(target: string, bytes: Uint8Array): Promise<void> {
 }
 
 /**
+ * Let Codex write its conversations into `sessions`, the folder of the user's own home, through a
+ * link in the private one at `path`. Returns a warning when Codex could not write there, such as in a
+ * home that is mounted read-only. The call needs no more of that home than its login.
+ */
+async function linkSessions(sessions: string, path: string): Promise<readonly string[]> {
+  try {
+    await mkdir(sessions, { recursive: true, mode: 0o700 });
+    await access(sessions, constants.W_OK);
+  } catch (error) {
+    return [
+      `Codex cannot keep the conversation of this call in ${sessions} (${errorCode(error)}), so a later attempt would start a new session.`,
+    ];
+  }
+  // A junction needs no special right on Windows. Elsewhere the type is ignored.
+  await symlink(sessions, join(path, 'sessions'), 'junction');
+  return [];
+}
+
+/**
  * Create a private CODEX_HOME holding a copy of `source`'s auth.json, and of its AGENTS files with
- * `userInstructions`. A missing auth.json
- * gives an empty home and no write-back (API-key and env_key providers need none). @internal
+ * `userInstructions`. With `keepSessions`, Codex writes its conversations into `source` through a
+ * link. A missing auth.json gives a home without one and no write-back (API-key and env_key providers
+ * need none). @internal
  */
 export async function prepareCodexHome(
   source: string,
@@ -360,6 +394,7 @@ export async function prepareCodexHome(
     if (errorCode(error) !== 'ENOENT') throw error;
   }
   const path = await mkdtemp(join(tmpdir(), 'quiet-choir-codex-home-'));
+  let unlinked: readonly string[] = [];
   try {
     await chmod(path, 0o700);
     if (original !== null) {
@@ -370,6 +405,7 @@ export async function prepareCodexHome(
       const bytes = await readIfPresent(join(home, name));
       if (bytes !== null) await writeFile(join(path, name), bytes, { mode: 0o600, flag: 'wx' });
     }
+    if (options.keepSessions === true) unlinked = await linkSessions(join(home, 'sessions'), path);
   } catch (error) {
     await rm(path, { recursive: true, force: true });
     throw error;
@@ -440,7 +476,8 @@ export async function prepareCodexHome(
     return warnings;
   };
   let settled: Promise<readonly string[]> | undefined;
-  const settle = (): Promise<readonly string[]> => (settled ??= writeBack());
+  const settle = (): Promise<readonly string[]> =>
+    (settled ??= writeBack().then((warnings) => [...unlinked, ...warnings]));
   return {
     path,
     settle,
