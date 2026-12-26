@@ -179,5 +179,8 @@ Consequences:
 - The outer agent costs two requests more than the review.
 - A new release can change the text of the tool's result without notice.
   `npm run test:contract -- --review` shows it before the tested range is widened.
-- No real model has done such a review yet. `npm run experiment:review` makes four paid calls, which
-  only a person may start.
+- `npm run experiment:review` lets real models do such reviews, which only a person may start. In
+  the maintainer's run with Claude Code 2.1.355 and Codex 0.179.0, all seven reviews of a change of
+  about 40 lines came out as expected: the planted mistake was found five times out of five, the
+  clean change was accepted by both, and both followed the focus. Codex gave its verdict each time,
+  so the session file was read. Claude gives none, so its verdict came from the findings.

@@ -6,8 +6,9 @@ Prefer them to a `codex review` or `claude -p '/code-review'` command: the step 
 and usage, and a failed or unusable review fails instead of looking like a clean change. For a
 question of your own, such as "does this match the issue", call an agent with a prompt.
 
-Both were tested with the real programs and a scripted model. No real model has done a Claude review
-through quiet-choir yet, so look at the first ones you run.
+In a paid run on a change of about 40 lines, both programs found the planted mistake each time and
+accepted the change without it. Claude reported $0.11 to $0.24 for a review. Larger changes cost
+more and were not measured.
 
 ```ts
 import { defineRoster, defineWorkflow, z } from 'quiet-choir';
