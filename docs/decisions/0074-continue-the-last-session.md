@@ -148,8 +148,13 @@ its home folder is temporary.
   wrong, and `npm run test:contract:report` shows it before the tested range is widened.
 - A killed program can lose the last moments of its conversation, so an agent may repeat its last
   command. Effects stay at least once.
-- Whether real models go on well is for a person to find out:
-  `npm run experiment:report -- --continue` costs money.
+- Whether real models go on well is for a person to find out, because it costs money:
+  `npm run experiment:report -- --continue`. In the maintainer's run on 26 December 2026, Claude
+  Code 2.1.355 and Codex 0.180.0 were each killed after ten of 15 small steps. Both went on with the
+  same session, repeated none of the first eight steps, and gave the right answer. The last two
+  before the kill do not count, because the agent may not have read their output. In the second
+  start, 96% of Claude's tokens and 97% of Codex's came from the cache. That was seconds after the
+  kill; a resume after hours was not tested, and can find the cache gone.
 
 ## Amendment: Codex calls with `instructions: 'none'`
 
