@@ -646,10 +646,10 @@ diagnostics (`execError`) and a settled failure (`settledError`) gain the option
 and tail ([command effects](command-effects.md)). Older records read, replay and resume unchanged: a
 cut stream in them stays one string, whose join is not marked, and nothing backfills the counts. A
 revision-30 build refuses to resume, fork or rewrite a revision-31 record. Revision 32 (#24) is
-nested-only: an attempt in `steps[].attemptHistory` of a call with `answerBy: 'report'` gains
-`report`, with the number of `rejected` reports and, when there is one, the `accepted` answer (its
-time, and its `value` until the step has completed) or the agent's `declined` reason. Failures gain
-the kinds `no-report` and `declined`
+nested-only: an attempt in `steps[].attemptHistory` of a call that answers through the report tool
+gains `report`, with the number of `rejected` reports and, when there is one, the `accepted` answer
+(its time, and its `value` until the step has completed) or the agent's `declined` reason. Failures
+gain the kinds `no-report` and `declined`
 ([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). Older
 records read, replay and resume unchanged. A revision-31 build cannot read a record with a failure
 of a new kind (`run.incompatible`), and refuses to resume, fork or rewrite any other revision-32
@@ -684,9 +684,9 @@ gains the field when a resume runs it again. A revision-34 build reads a revisio
 parse strips `launchItems`, so it refuses to rewrite it. Revision 36 (#773) is nested-only:
 `launch.policy` gains `skipConfig`, the configuration layers that `--skip-config` leaves out. Older
 records read and resume unchanged. Revision 37 (#23) is nested-only: the checkout of a read-only
-agent call with `answerBy: 'report'` gains the optional `readTree` in `worktrees.caches`, the Git
-tree that the call must leave as it is. A resume needs it when it captures the checkout of a session
-that ended without an outcome
+agent call that answers through the report tool gains the optional `readTree` in `worktrees.caches`,
+the Git tree that the call must leave as it is. A resume needs it when it captures the checkout of a
+session that ended without an outcome
 ([saved reports](harness-controls.md#what-a-resume-does-with-a-saved-report)). For the same reason
 the checkout of any such call now lists its `preparedPaths` until its files are captured. An
 accepted report in `steps[].attemptHistory` gains the optional `spent`: its attempt then failed for

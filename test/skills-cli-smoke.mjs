@@ -836,6 +836,8 @@ try {
         return ctx.claude.value('ask', {
           prompt: 'Return structured data.',
           schema: z.object({ missing: z.string() }),
+          // The recipe logs the text of a response, which has the answer only in this way.
+          answerBy: 'native',
         });
       },
     });

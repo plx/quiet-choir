@@ -333,7 +333,7 @@ it('prefers turn.failed and unwraps nested API errors without trusting reconnect
 });
 
 isolated(
-  'saves the answer that Claude refused last, and does not retry it unless told to',
+  "saves the answer that Claude's own structured output refused last, and does not retry it unless told to",
   async ({ stateDir, runs }) => {
     const { stdout } = z
       .object({ stdout: z.string() })
@@ -356,6 +356,7 @@ isolated(
           await ctx.claude.value('agent', {
             prompt: 'fixture',
             schema: z.object({ answer: z.string() }),
+            answerBy: 'native',
             retry: { maxAttempts: 2, delayMs: 0, ...(on === undefined ? {} : { on }) },
           });
           return null;

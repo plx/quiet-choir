@@ -43,8 +43,9 @@ export interface HarnessCapabilities {
    * treats both alike: it passes `outputSchema`, then JSON-parses and Zod-validates
    * `response.text`, and it never rewrites prompts. `'tool'`: every schema call has an
    * `invocation.report`, and the adapter hands its answer in there, usually with `serveReport` from
-   * quiet-choir/harness-kit; the built-in harnesses, which are `'native'`, do so for calls with
-   * `answerBy: 'report'`. `'none'`: text responses only, so the typed client offers no schema calls.
+   * quiet-choir/harness-kit. The built-in harnesses are `'native'` and can do both: their calls
+   * report unless `answerBy: 'native'` says otherwise. `'none'`: text responses only, so the typed
+   * client offers no schema calls.
    */
   readonly structuredOutput: 'native' | 'prompted' | 'tool' | 'none';
   /** Supported effort values, for discovery rather than automatic option translation. */
@@ -102,7 +103,7 @@ export interface AgentRequest<O extends AgentOptions = AgentOptions> {
 
 /** One registered adapter; the runtime owns durability, validation and invocation admission. */
 export interface HarnessAdapter<O extends AgentOptions = AgentOptions> {
-  /** Execution provenance, outside semantic identity. */
+  /** Execution provenance, outside semantic identity; see `Harness.kind` for what `'cli'` promises. */
   readonly kind?: string;
   /** Pure effective limits; constructors and defaults must not launch agent work. */
   policyDefaults?(): ExecutionPolicy;

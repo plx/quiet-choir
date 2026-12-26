@@ -1,4 +1,5 @@
-// The packaged CLI ships the helper of the report tool, and a dry run rehearses a correction (#24).
+// The packaged CLI ships the helper of the report tool, which a typed call answers through by default,
+// and a dry run rehearses a correction (#24).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +36,7 @@ const Plan = z.object({ ids: z.array(z.string()) }).superRefine((plan, context) 
 });
 export default defineWorkflow({
   name: 'plan', version: '1', input: z.object({}), output: Plan,
-  run: (ctx) => ctx.claude.value('plan', { prompt: 'Plan.', schema: Plan, answerBy: 'report' }),
+  run: (ctx) => ctx.claude.value('plan', { prompt: 'Plan.', schema: Plan }),
 });
 `,
   );

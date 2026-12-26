@@ -265,15 +265,15 @@ before replacement work, and read-only inspection reports liveness separately fr
 CLI owns INT/TERM/HUP handling and injects a live ProcessSupervisor outside the plain-data plan. See
 [ADR 0013](decisions/0013-process-ownership.md) and [process lifecycle](process-lifecycle.md).
 
-For a call with `answerBy: 'report'` it also carries `report`, the port through which an adapter
-hands in the agent's answer. `ReportGate` in `src/workflow/runtime/report-gate.ts` is the runtime's
-side: it owns the check, the limits of a session and the order in which a verdict is saved and told.
-Adapters own how the program is offered the tool (`src/harnesses/report-args.ts`) and who called it;
-the carrying in between is `serveReport` in the harness kit, and `src/harness-kit/report-helper.ts`
-is the program that the agent talks to. When a resume finishes a step with a report that an earlier
-session left is decided by the pure rules in `src/workflow/runtime/saved-report.ts`, which
-inspection, `check-resume` and the advice after a failure read too;
-`test/saved-report-rules.test.ts` is their table. See
+For a call that answers through the report tool, as typed calls of the built-in adapters do by
+default, it also carries `report`, the port through which an adapter hands in the agent's answer.
+`ReportGate` in `src/workflow/runtime/report-gate.ts` is the runtime's side: it owns the check, the
+limits of a session and the order in which a verdict is saved and told. Adapters own how the program
+is offered the tool (`src/harnesses/report-args.ts`) and who called it; the carrying in between is
+`serveReport` in the harness kit, and `src/harness-kit/report-helper.ts` is the program that the
+agent talks to. When a resume finishes a step with a report that an earlier session left is decided
+by the pure rules in `src/workflow/runtime/saved-report.ts`, which inspection, `check-resume` and
+the advice after a failure read too; `test/saved-report-rules.test.ts` is their table. See
 [ADR 0071](decisions/0071-answer-through-a-report-tool.md).
 
 An attempt after the first goes on with the last session of its step

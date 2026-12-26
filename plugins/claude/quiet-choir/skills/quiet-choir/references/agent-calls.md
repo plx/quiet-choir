@@ -17,26 +17,26 @@ These are quiet-choir options. The core resolves roster-entry and workflow defau
 requests; `CliHarness` translates them to native flags and enforces process limits. A custom harness
 must honor the resolved request itself. Native binaries/configuration still determine model support.
 
-| Option                   | Claude                                      | Codex                            | Default                                      | Enforced by                                                    |
-| ------------------------ | ------------------------------------------- | -------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
-| `prompt`                 | stdin                                       | stdin                            | Required                                     | Core validates; adapter supplies without a shell               |
-| `schema`                 | Object root                                 | Compat accepts common Zod shapes | No schema for text                           | Core validates output; provider adapter prepares wire schema   |
-| roster entry             | `ctx.roster.Name`, see [Roster](#roster)    | Same                             | Text baseline                                | Core resolves capabilities and grants                          |
-| `model`                  | Name/alias                                  | Name/alias                       | Inherited native model                       | Adapter passes; native CLI selects                             |
-| `effort`                 | low/medium/high/xhigh/max                   | Same, plus none/minimal          | Inherited                                    | Core validates; native CLI applies                             |
-| `cwd`                    | Relative to run cwd or absolute             | Same                             | Run cwd                                      | Core resolves absolute path; adapter must use `request.cwd`    |
-| `timeoutMs`              | Wall-clock                                  | Wall-clock                       | Text 300,000 ms                              | Entry or baseline supplies; adapter times and terminates       |
-| `maxTurns`               | Positive integer                            | Unsupported                      | Text 10                                      | Entry or baseline supplies; Claude enforces                    |
-| `maxBudgetUsd`           | Positive finite USD                         | Unsupported                      | Text $0.50                                   | Entry or baseline supplies; Claude enforces                    |
-| `tools` / `allowedTools` | Exposed / permitted tools                   | Unsupported                      | Text empty; allowed copies tools             | Core grants; Claude enforces                                   |
-| `sandbox`                | Unsupported                                 | read-only/workspace-write        | read-only                                    | Core grants; Codex enforces                                    |
-| `addDirs`                | Extra dirs                                  | Extra writable directories       | None                                         | Core resolves/bounds/grants; native CLI enforces               |
-| `extraArgs`              | `--flag` or `--flag=value`                  | Same                             | None                                         | Adapter rejects owned flags/aliases; core fingerprints strings |
-| `env`                    | Environment overlay                         | Same                             | Inherit parent environment                   | Adapter overlays; core fingerprints explicit values            |
-| `retry`                  | Safe-to-repeat calls only                   | Same                             | One attempt; opted-in delay starts at 100 ms | Core owns retry, removes it from adapter request               |
-| `onError`                | throw/return                                | Same                             | throw                                        | Core journals final outcomes                                   |
-| `throwOn`                | Kinds `onError: 'return'` throws, not saves | Same                             | None                                         | Core; policy, not identity                                     |
-| `answerBy`               | `'report'` or `'native'`                    | Same                             | `'native'`                                   | Core; policy, not identity (see below)                         |
+| Option                   | Claude                                      | Codex                      | Default                                      | Enforced by                                                    |
+| ------------------------ | ------------------------------------------- | -------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
+| `prompt`                 | stdin                                       | stdin                      | Required                                     | Core validates; adapter supplies without a shell               |
+| `schema`                 | Any shape that converts to JSON Schema      | Same                       | No schema for text                           | Core checks each report; the adapter shows the schema          |
+| roster entry             | `ctx.roster.Name`, see [Roster](#roster)    | Same                       | Text baseline                                | Core resolves capabilities and grants                          |
+| `model`                  | Name/alias                                  | Name/alias                 | Inherited native model                       | Adapter passes; native CLI selects                             |
+| `effort`                 | low/medium/high/xhigh/max                   | Same, plus none/minimal    | Inherited                                    | Core validates; native CLI applies                             |
+| `cwd`                    | Relative to run cwd or absolute             | Same                       | Run cwd                                      | Core resolves absolute path; adapter must use `request.cwd`    |
+| `timeoutMs`              | Wall-clock                                  | Wall-clock                 | Text 300,000 ms                              | Entry or baseline supplies; adapter times and terminates       |
+| `maxTurns`               | Positive integer                            | Unsupported                | Text 10                                      | Entry or baseline supplies; Claude enforces                    |
+| `maxBudgetUsd`           | Positive finite USD                         | Unsupported                | Text $0.50                                   | Entry or baseline supplies; Claude enforces                    |
+| `tools` / `allowedTools` | Exposed / permitted tools                   | Unsupported                | Text empty; allowed copies tools             | Core grants; Claude enforces                                   |
+| `sandbox`                | Unsupported                                 | read-only/workspace-write  | read-only                                    | Core grants; Codex enforces                                    |
+| `addDirs`                | Extra dirs                                  | Extra writable directories | None                                         | Core resolves/bounds/grants; native CLI enforces               |
+| `extraArgs`              | `--flag` or `--flag=value`                  | Same                       | None                                         | Adapter rejects owned flags/aliases; core fingerprints strings |
+| `env`                    | Environment overlay                         | Same                       | Inherit parent environment                   | Adapter overlays; core fingerprints explicit values            |
+| `retry`                  | Safe-to-repeat calls only                   | Same                       | One attempt; opted-in delay starts at 100 ms | Core owns retry, removes it from adapter request               |
+| `onError`                | throw/return                                | Same                       | throw                                        | Core journals final outcomes                                   |
+| `throwOn`                | Kinds `onError: 'return'` throws, not saves | Same                       | None                                         | Core; policy, not identity                                     |
+| `answerBy`               | `'report'` or `'native'`                    | Same                       | `'report'`                                   | Core; policy, not identity (see below)                         |
 
 `prompt`, and Claude's `systemPrompt` and `appendSystemPrompt`, also accept a `Prompt` rendered by
 `definePrompts`; the runtime sends and fingerprints its text exactly as the equal string (see
@@ -47,22 +47,13 @@ strings, not file contents.
 
 ### Answers checked in the session
 
-An agent sees only the JSON Schema of a call. Zod refinements (`refine`, `superRefine`) are not in
-it, so with the default `answerBy: 'native'` a broken refinement is found after the session has
-ended, and correcting it takes another attempt, which `retry` and the operator pay for. Set
-`answerBy: 'report'` on a call whose schema has refinements, or whose session is long:
-
-<!-- skills-check: fragment; reason: Inside a workflow with ctx, a prompt, a schema and a Planner roster entry. -->
-
-```ts
-const plan = await ctx.roster.Planner.value('plan', { prompt, schema: Plan, answerBy: 'report' });
-```
-
-The agent then gets the tools `report({ result })` and `decline({ reason })`. The original schema
-checks each report at once. A refused one lists one `path: message` line per broken rule, and the
-agent corrects it in the same session. The prompt needs no change. The schema may have any root and
-any shape that converts to JSON Schema (no transforms, class values, maps, dates or bigints), and
-its refinements must be synchronous.
+For a call with a `schema`, the agent on Claude Code and Codex gets the tools `report({ result })`
+and `decline({ reason })`. The original schema checks each report at once, refinements (`refine`,
+`superRefine`) included. A refused one lists one `path: message` line per broken rule, and the agent
+corrects it in the same session. So put the rules of an answer into the schema, and do not write
+into the prompt how to answer. The schema may have any root and any shape that converts to JSON
+Schema (no transforms, class values, maps, dates or bigints), and its refinements must be
+synchronous; else the call fails before the agent starts.
 
 - A session gets 5 refused reports, or 3 in a row for the same rules at the same places. The attempt
   then fails with kind `schema`.
@@ -73,14 +64,35 @@ its refinements must be synchronous.
   `onPermissionDenied: 'fail'` whose program was killed or crashed before it said how many tools it
   refused. Then the program's own error is the outcome, and a step warning says why. Claude Code
   says that number only when it ends by itself, and Codex never says it.
-- The agent's last message is not in the result; read it in the transcript.
+- The agent's last message is not in the result. Ask for prose for a person in the schema, such as
+  in a `summary` field.
+- An agent that needs a decision asks for it in the schema too: a union of an answer and a question
+  that the workflow passes to `ctx.ask`. See [let the agent ask](patterns.md#let-the-agent-ask).
 - Only the main agent can report. A subagent's report is refused.
 - A `disallowedTools` rule that takes the tool away, such as `mcp__*`, an MCP server of your own
   named `quiet-choir`, or a Codex `config` with `hooks` is refused before the call starts.
-- On Codex every such call costs one more request to the model, so many short calls with a simple
-  schema are cheaper with `'native'`.
+- On Claude Code a refused report uses a turn, so leave room in `maxTurns`.
 
-A finished step replays, whatever `answerBy` says now.
+`answerBy: 'native'` on a call uses the program's own structured output instead. It checks the JSON
+Schema only. A broken refinement is found after the session has ended, and costs another attempt.
+Use it for many short Codex calls with a simple schema: there every report costs one more request to
+the model, so a call with one request has two. On Claude Code the tool costs no request. There is no
+fallback from one to the other.
+
+<!-- skills-check: fragment; reason: Inside a workflow with ctx, a line and its index. -->
+
+```ts
+const { label } = await ctx.codex.value(`sort/${index}`, {
+  prompt: `Which class is this line?\n${line}`,
+  schema: z.object({ label: z.enum(['bug', 'question', 'other']) }),
+  answerBy: 'native',
+});
+```
+
+Only a call takes `answerBy`, also one through a roster entry or a bound agent; the entry and `bind`
+do not. A finished step replays, whatever `answerBy` says now, and an unfinished one goes on with
+its last session in either way. An adapter of your own in the place of Claude Code or Codex gets
+`'native'` calls, unless its `kind` is `'cli'` or the call says `'report'`.
 
 ### What a resume does with a saved report
 
@@ -396,7 +408,7 @@ resume as the error suggests (`--profile Name.idleTimeoutMs=N`). When the failur
 the call; the error then names a new run or a fork with `--invalidate`. Size it above the longest
 silent tool run or reasoning stretch: a too-small deadline fails the same way on every retry,
 including `'transient'` ones. Each attempt counts its tool calls in `diagnostics.toolUses` (Claude
-`tool_use` blocks without the `StructuredOutput` carrier, Codex command/file/MCP/web-search items,
+`tool_use` blocks without those that hand in the answer, Codex command/file/MCP/web-search items,
 and other tools that Codex 0.180.0 names). When the entry's `expectsToolUse` is true (default: any
 Claude tool or a Codex sandbox beyond read-only) and a completed attempt used none, the step gets a
 warning `no-tool-use: Role <name> expects tool use, ...`, shown on `agent.finished` and in

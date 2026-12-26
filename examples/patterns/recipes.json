@@ -85,6 +85,11 @@
     "kind": "workflow"
   },
   {
+    "id": "pattern-agent-question",
+    "file": "agent-question.workflow.ts",
+    "kind": "workflow"
+  },
+  {
     "id": "pattern-rehearse-fixtures",
     "file": "rehearse.fixtures.json",
     "kind": "fixture"

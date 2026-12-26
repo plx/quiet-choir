@@ -175,7 +175,7 @@ export function planInvocation(
         request.outputSchema['type'] !== 'object'
       )
         throw new ConfigurationError(
-          'Claude structured output requires an object root at $; wrap the schema in z.object({ value: ... }).',
+          "Claude structured output requires an object root at $; wrap the schema in z.object({ value: ... }), or remove answerBy: 'native' and let the agent report.",
         );
       args.push('--json-schema', JSON.stringify(request.outputSchema));
     }
@@ -372,13 +372,14 @@ export async function materializeInvocation(
 
 /**
  * Prepare the same invocation plan for contract probes and direct adapter consumers; `signal`
- * cancels the fallback image snapshot. @internal
+ * cancels the fallback image snapshot. For `reportDirectory` see {@link planInvocation}. @internal
  */
 export async function prepareInvocation(
   request: HarnessRequestInput,
   signal?: AbortSignal,
   context?: InvocationContext,
+  reportDirectory?: string,
 ): Promise<CliInvocation> {
   const input = await invocationRequest(request, signal);
-  return materializeInvocation(planInvocation(input), input, context);
+  return materializeInvocation(planInvocation(input, undefined, reportDirectory), input, context);
 }

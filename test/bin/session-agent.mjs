@@ -8,7 +8,7 @@
 //   { sh: command }     run it in the working directory, at no cost
 //   { report: value }   hand in an answer through the report tool, and wait for the verdict; an accepted
 //                       one ends the session, unless the turn has `stay`
-//   { text }            the last message
+//   { text }            the last message, which is JSON for a call with answerBy 'native'
 //   { fail: message }   an error of the model's API, with `status` 400 unless it says another
 //   { limit: true }     Claude Code's own turn limit
 //   { hang: true }      keep running until stopped
@@ -229,4 +229,9 @@ for (const turn of sessions[attempt - 1] ?? []) {
 }
 if (!claude)
   print({ type: 'item.completed', item: { id: 'last', type: 'agent_message', text: last } });
-end({ subtype: 'success', is_error: false, result: last });
+end({
+  subtype: 'success',
+  is_error: false,
+  result: last,
+  ...(argv.includes('--json-schema') ? { structured_output: JSON.parse(last) } : {}),
+});

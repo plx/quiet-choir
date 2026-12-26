@@ -99,15 +99,17 @@ typed findings. See [code review](code-review.md).
 
 ## Structured output and protocol
 
-With [`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session) the encodings and shape
-rules below do not apply: the agent reports through a tool, and any root, tuples, records, loose
-objects and untyped values work. The schema must still convert to JSON Schema (no transforms, class
-values, maps, dates or bigints), or the call fails before the agent starts, and its refinements must
-be synchronous.
+Object calls hand in their answer
+[through the report tool](agent-calls.md#answers-checked-in-the-session), an MCP server that the
+adapter adds with `--config`. Any root, tuples, records, loose objects and untyped values work. The
+schema must convert to JSON Schema (no transforms, class values, maps, dates or bigints), and its
+refinements must be synchronous, or the call fails before the agent starts. Each report costs one
+more request to the model.
 
-By default object calls write JSON Schema to a private temporary file, pass it via
-`--output-schema`, and remove the file after the call. The default `structuredOutput: 'compat'`
-encodes ordinary Zod:
+The rest of this section up to the event protocol is about `answerBy: 'native'`, for
+[many short calls](agent-calls.md#answers-checked-in-the-session). Such calls write JSON Schema to a
+private temporary file, pass it via `--output-schema`, and remove the file after the call. The
+default `structuredOutput: 'compat'` encodes ordinary Zod:
 
 - Optional properties become required and nullable on the wire. Decoding removes null only when the
   original property was optional and did not allow null.

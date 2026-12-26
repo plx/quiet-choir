@@ -1,6 +1,6 @@
-// `answerBy: 'report'` (#24): the runtime's gate, the helper that offers the tool, and whole calls
-// through a fake Claude Code and a fake Codex that speak MCP to that helper. The real programs are
-// checked by `npm run test:contract:report`.
+// The report tool, which typed calls answer through by default (#24): the runtime's gate, the helper
+// that offers the tool, and whole calls through a fake Claude Code and a fake Codex that speak MCP to
+// that helper. The real programs are checked by `npm run test:contract:report`.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, vi } from 'vitest';
 import {
+  ClaudeAdapter,
   CliHarness,
   ConfigurationError,
   defineHarness,
@@ -39,7 +40,9 @@ import { reportTools } from '../src/harness-kit/report.js';
 import { planInvocation } from '../src/harnesses/invocation.js';
 import { madeByMainAgent } from '../src/harnesses/native-cli.js';
 import { HarnessStream } from '../src/harnesses/stream.js';
+import { rootCauseErrorKind } from '../src/workflow/loader/failure-kind.js';
 import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
+import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import type { AttemptReport } from '../src/workflow/runtime/record.js';
 import { ReportGate } from '../src/workflow/runtime/report-gate.js';
 import { it, type RunScope } from './setup/state-dir.js';
@@ -190,11 +193,15 @@ describe('the gate', () => {
   });
 });
 
-/** A program with the report tool, in process: `agent` gets the port and the run's signal. */
+/**
+ * A program with the report tool, in process, in the place of the built-in adapters: `agent` gets the
+ * port and the run's signal.
+ */
 function inProcess(
   agent: (report: ReportPort, invocation: HarnessInvocation) => Promise<string | undefined>,
 ): Harness {
   return {
+    kind: 'cli',
     invoke: async (_request, invocation) => {
       if (!invocation.report) throw new Error('No report port.');
       const text = (await agent(invocation.report, invocation)) ?? 'Bye.';
@@ -216,7 +223,6 @@ const workflow = (
         await ctx.claude.value('call', {
           prompt: 'Plan.',
           schema,
-          answerBy: 'report',
           ...options,
         }),
       ),
@@ -372,6 +378,7 @@ describe('a call', () => {
 
   it('still fails a call that must not have refused tools', async ({ stateDir, runs }) => {
     const harness: Harness = {
+      kind: 'cli',
       invoke: async (_request, { report }) => {
         await report?.submit(good);
         return { text: '', sessionId: null, usage, permissionDenials: 1 };
@@ -557,47 +564,89 @@ describe('a call', () => {
     stateDir,
     runs,
   }) => {
-    const reporting = inProcess(async (report) => {
-      await report.submit(good);
-      return undefined;
-    });
-    const native: Harness = {
-      invoke: (request, { report }) => {
-        expect(report).toBeUndefined();
+    const definition = (answerBy?: 'report' | 'native') =>
+      workflow(answerBy === undefined ? {} : { answerBy });
+    const harness: Harness = {
+      kind: 'cli',
+      invoke: async (request, { report }) => {
         expect(request.options).not.toHaveProperty('answerBy');
-        return Promise.resolve({ text: JSON.stringify(good), sessionId: null, usage });
+        await report?.submit(good);
+        return { text: JSON.stringify(good), sessionId: null, usage };
       },
     };
     const options = { input: null, stateDir, fingerprint: 'report' } as const;
-    const first = await runs.run(workflow(), { ...options, runId: 'a', harness: reporting });
-    for (const answerBy of ['native', undefined] as const) {
-      const definition = defineWorkflow({
-        name: 'report',
-        version: '1',
-        input: z.null(),
-        output: z.json(),
-        run: async (ctx) =>
-          ctx.claude.value('call', {
-            prompt: 'Plan.',
-            schema: Plan,
-            ...(answerBy ? { answerBy } : {}),
-          }),
-      });
-      const fresh = await runs.run(definition, {
+    const ways = ['report', 'native', undefined] as const;
+    const steps = [];
+    for (const answerBy of ways) {
+      const id = answerBy ?? 'default';
+      const { steps: made } = await runs.run(definition(answerBy), {
         ...options,
-        runId: `b-${answerBy ?? 'default'}`,
-        harness: native,
+        runId: id,
+        harness,
       });
-      expect(fresh.steps['call']?.identity).toEqual(first.steps['call']?.identity);
-      const forked = await runs.run(definition, {
+      steps.push(made['call']);
+    }
+    // The default reports, and nothing that a replay compares says so.
+    expect(steps.map((step) => step?.attemptHistory?.[0]?.report !== undefined)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(new Set(steps.map((step) => step?.fingerprint)).size).toBe(1);
+    expect(steps[1]?.identity).toEqual(steps[0]?.identity);
+    expect(steps[2]?.identity).toEqual(steps[0]?.identity);
+    for (const [from, now] of [
+      ['native', undefined],
+      ['default', 'native'],
+    ] as const) {
+      const forked = await runs.run(definition(now), {
         ...options,
-        runId: `c-${answerBy ?? 'default'}`,
-        forkFrom: { runId: 'a' },
-        harness: { invoke: () => Promise.reject(new Error('The step is finished.')) },
+        runId: `fork-of-${from}`,
+        forkFrom: { runId: from },
+        harness: {
+          kind: 'cli',
+          invoke: () => Promise.reject(new Error('The step is finished.')),
+        },
       });
       expect(forked.output).toEqual(good);
     }
   });
+
+  it.for<[string, Pick<Harness, 'kind'>, boolean]>([
+    ['the built-in adapters', new CliHarness(), true],
+    ['one of them alone', new ClaudeAdapter(), true],
+    ['a fixture', new FixtureHarness({ version: 1, calls: [] }), true],
+    ['a dry run', new RehearsalHarness({ kind: 'cli', config: {} }), true],
+    ['an adapter of the operator', {}, false],
+    ['one with a kind of its own', { kind: 'recorder' }, false],
+  ])(
+    'follows the call, and by default what %s can do',
+    async ([, { kind }, reports], { stateDir, runs }) => {
+      const seen: boolean[] = [];
+      const harness: Harness = {
+        ...(kind === undefined ? {} : { kind }),
+        invoke: async (_request, { report }) => {
+          seen.push(report !== undefined);
+          await report?.submit(good);
+          return { text: JSON.stringify(good), sessionId: null, usage };
+        },
+      };
+      for (const [id, options] of [
+        ['default', {}],
+        ['report', { answerBy: 'report' }],
+        ['native', { answerBy: 'native' }],
+      ] as const) {
+        const done = await runs.run(workflow(options), {
+          input: null,
+          runId: id,
+          stateDir,
+          harness,
+        });
+        expect(done.output).toEqual(good);
+      }
+      expect(seen).toEqual([reports, true, false]);
+    },
+  );
 
   it('is chosen per call, also of a roster entry and a bound agent', async ({ stateDir, runs }) => {
     const definition = defineWorkflow({
@@ -608,25 +657,120 @@ describe('a call', () => {
       roster: defineRoster({ Planner: { harness: 'claude', model: 'opus' } }),
       run: async (ctx) => {
         // @ts-expect-error -- answerBy belongs to a call.
-        expect(() => ctx.claude.bind({ answerBy: 'report' })).toThrow('it is a per-call option');
-        const call = { prompt: 'Plan.', schema: Plan, answerBy: 'report' } as const;
-        return z.json().parse([
-          await ctx.roster.Planner.value('entry', call),
-          await ctx.claude.bind({ model: 'opus' }).value('bound', call),
-          // A call without a schema has no answer to report.
-          await ctx.claude.value('text', { prompt: 'Say hello.', answerBy: 'report' }),
-        ]);
+        expect(() => ctx.claude.bind({ answerBy: 'native' })).toThrow('it is a per-call option');
+        const bound = ctx.claude.bind({ model: 'opus' });
+        const outputs: JsonValue[] = [];
+        for (const [way, call] of [
+          ['default', { prompt: 'Plan.', schema: Plan }],
+          ['native', { prompt: 'Plan.', schema: Plan, answerBy: 'native' }],
+        ] as const)
+          outputs.push(
+            await ctx.claude.value(`${way}/raw`, call),
+            await ctx.roster.Planner.value(`${way}/entry`, call),
+            await bound.value(`${way}/bound`, call),
+          );
+        // A call without a schema has no answer to report.
+        outputs.push(await ctx.claude.value('text', { prompt: 'Say hello.', answerBy: 'report' }));
+        return outputs;
       },
     });
+    const reported: string[] = [];
     const harness: Harness = {
-      invoke: async (request, { report }) => {
-        expect(report === undefined).toBe(request.outputSchema === null);
+      kind: 'cli',
+      invoke: async ({ outputSchema, call }, { report }) => {
+        if (report) reported.push(call.stepId);
         await report?.submit(good);
-        return { text: 'Hello.', sessionId: null, usage };
+        return {
+          text: outputSchema === null ? 'Hello.' : JSON.stringify(good),
+          sessionId: null,
+          usage,
+        };
       },
     };
     const done = await runs.run(definition, { input: null, runId, stateDir, harness });
-    expect(done.output).toEqual([good, good, 'Hello.']);
+    expect(done.output).toEqual([...Array<JsonValue>(6).fill(good), 'Hello.']);
+    expect(reported).toEqual(['default/raw', 'default/entry', 'default/bound']);
+  });
+
+  it('refuses a role that denies the tool when the call is planned, and names the way out', async ({
+    stateDir,
+    cwd,
+    runs,
+    onTestFinished,
+  }) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const definition = (answerBy?: 'native') =>
+      defineWorkflow({
+        name: 'report',
+        version: '1',
+        input: z.null(),
+        output: z.json(),
+        roster: defineRoster({ Planner: { harness: 'claude', disallowedTools: ['mcp__*'] } }),
+        run: async (ctx) =>
+          ctx.roster.Planner.value('call', {
+            prompt: 'Plan.',
+            schema: z.object({ id: z.string() }),
+            onError: 'return',
+            ...(answerBy ? { answerBy } : {}),
+          }),
+      });
+    const log = join(cwd, 'log');
+    vi.stubEnv('QUIET_CHOIR_FAKE_AGENT', JSON.stringify({ program: 'claude', turns: [], log }));
+    const claudeBinary = fileURLToPath(new URL('./bin/report-agent.mjs', import.meta.url));
+    const options = { input: null, stateDir, cwd } as const;
+    await expect(
+      runs.run(definition(), {
+        ...options,
+        runId: 'live',
+        harness: new CliHarness({ claudeBinary }),
+      }),
+    ).rejects.toThrow(
+      'The rule "mcp__*" forbids the report tool; narrow the rule, or use answerBy: \'native\'.',
+    );
+    const [failed] = attempts(await readRun({ stateDir, runId: 'live' }));
+    // The kind that is never retried, settled or counted as a session.
+    expect(failed).toMatchObject({ errorKind: 'configuration' });
+    expect(existsSync(log)).toBe(false);
+    // A dry run plans the same call, so it finds the same problem, and the same way out.
+    const dry = async (runId: string, answerBy?: 'native') => {
+      const harness = new RehearsalHarness({ kind: 'cli', config: {} });
+      return runs.run(definition(answerBy), {
+        ...options,
+        runId,
+        harness,
+        rehearsal: harness.hooks,
+      });
+    };
+    await expect(dry('dry')).rejects.toThrow('forbids the report tool');
+    expect((await dry('dry-native', 'native')).output).toMatchObject({ ok: true });
+  });
+
+  it('refuses a schema with an asynchronous refinement before an agent starts', async ({
+    stateDir,
+    runs,
+  }) => {
+    const invoke = vi.fn<Harness['invoke']>();
+    for (const [id, schema] of Object.entries({
+      refine: z.object({ id: z.string().refine((value) => Promise.resolve(value !== '')) }),
+      superRefine: z.string().superRefine(async () => {
+        await Promise.resolve();
+      }),
+    }))
+      for (const answerBy of ['report', 'native'] as const) {
+        const runId = `${id}-${answerBy}`;
+        await expect(
+          runs.run(workflow({ onError: 'return', answerBy }, schema), {
+            input: null,
+            runId,
+            stateDir,
+            harness: { kind: 'cli', invoke },
+          }),
+        ).rejects.toThrow('Step call: A refinement of the schema is asynchronous');
+        const failed = await readRun({ stateDir, runId });
+        expect(failed.steps).toEqual({});
+        expect(rootCauseErrorKind(failed)).toBe('configuration');
+      }
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('is what a tool adapter always gets, and what a prompted one refuses', async ({
@@ -712,7 +856,6 @@ describe.each(programs)('a whole call of %s', (program: Program) => {
         const call = {
           prompt: 'Plan.',
           schema: Plan,
-          answerBy: 'report',
           onError: 'return',
           env: { QUIET_CHOIR_FAKE_AGENT: JSON.stringify({ program, turns, ...agent }) },
           ...options,
@@ -900,7 +1043,6 @@ it('blames the configuration when Codex could not start the tool', async ({ stat
         await ctx.codex.value('call', {
           prompt: 'Plan.',
           schema: Plan,
-          answerBy: 'report',
           onError: 'return',
           env: {
             QUIET_CHOIR_FAKE_AGENT: JSON.stringify({ program: 'codex', starts: false, turns: [] }),
@@ -1232,6 +1374,7 @@ describe('the arguments', () => {
   });
 
   it('refuse a rule that takes the tool away, and a server of the same name', () => {
+    const wayOut = (fix: string) => `${fix}, or use answerBy: 'native'.`;
     for (const rule of [
       '*',
       'mcp__*',
@@ -1245,19 +1388,25 @@ describe('the arguments', () => {
           agent: 'a',
           agents: { a: { description: 'd', prompt: 'p', disallowedTools: [rule] } },
         }),
-      ).toThrow('forbids the report tool');
+      ).toThrow(`forbids the report tool; ${wayOut('narrow the rule')}`);
     }
     expect(() =>
       claude({ disallowedTools: ['mcp__quiet-choir-2', 'mcp__other__*'] }),
     ).not.toThrow();
     expect(() => claude({ mcpServers: { 'quiet-choir': {} } })).toThrow(ConfigurationError);
+    expect(() => claude({ mcpServers: { 'quiet-choir': {} } })).toThrow(wayOut('rename yours'));
     expect(() => codex({ config: { 'mcp_servers.quiet-choir.command': 'x' } })).toThrow(
       ConfigurationError,
     );
     expect(() => codex({ config: { mcp_servers: { 'quiet-choir': {} } } })).toThrow(
       ConfigurationError,
     );
-    expect(() => codex({ config: { 'hooks.Stop': [] } })).toThrow('reminds the agent to report');
+    expect(() => codex({ config: { mcp_servers: { 'quiet-choir': {} } } })).toThrow(
+      wayOut('rename yours'),
+    );
+    expect(() => codex({ config: { 'hooks.Stop': [] } })).toThrow(
+      `reminds the agent to report; ${wayOut('remove it')}`,
+    );
   });
 
   it("come after the caller's own configuration for Codex, with a trusted hook", () => {
@@ -1341,7 +1490,7 @@ describe('fixtures', () => {
   it('list several reports only for a call that makes them', async ({ stateDir, cwd, runs }) => {
     const test = { stateDir, cwd, runs };
     await expect(rehearse(test, { reports: [good] }, { answerBy: 'native' })).rejects.toThrow(
-      'only a call with a schema and answerBy',
+      "lists reports, but the call makes none: it has no schema, or answerBy: 'native'.",
     );
     expect(
       () => new FixtureHarness({ version: 1, calls: [{ step: 'x', output: 1, reports: [1] }] }),

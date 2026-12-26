@@ -8,15 +8,15 @@ in [harness controls](harness-controls.md#go-on-with-the-last-session),
 
 ## The words
 
-| Word                      | Meaning                                                                                                                                                                   | Starts an agent          |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Session                   | One conversation of Claude Code or Codex with its model. This is what costs money                                                                                         |                          |
-| Attempt                   | The record of one try of a step, in `attemptHistory`. It has a session of its own, or goes on with an earlier one                                                         | yes                      |
-| Workflow replay           | A resume runs the body of the workflow again. Completed steps return their saved results. Replay never looks inside a step                                                | no                       |
-| Correction in the session | The answer breaks a rule of the schema, and the agent hears so while its session still runs ([`answerBy: 'report'`](harness-controls.md#answers-through-the-report-tool)) | no, the same one goes on |
-| Saved report              | An answer that outlived its session. A resume finishes the step with it                                                                                                   | no                       |
-| Continued session         | The next attempt goes on with the conversation, and in the same checkout. It is told why the session ended and which rules its answer broke                               | yes, for what is missing |
-| New session               | The next attempt starts from the prompt, and in a clean checkout if the call has a `worktree`                                                                             | yes, for the whole task  |
+| Word                      | Meaning                                                                                                                                                              | Starts an agent          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Session                   | One conversation of Claude Code or Codex with its model. This is what costs money                                                                                    |                          |
+| Attempt                   | The record of one try of a step, in `attemptHistory`. It has a session of its own, or goes on with an earlier one                                                    | yes                      |
+| Workflow replay           | A resume runs the body of the workflow again. Completed steps return their saved results. Replay never looks inside a step                                           | no                       |
+| Correction in the session | The answer breaks a rule of the schema, and the agent hears so while its session still runs ([the report tool](harness-controls.md#answers-through-the-report-tool)) | no, the same one goes on |
+| Saved report              | An answer that outlived its session. A resume finishes the step with it                                                                                              | no                       |
+| Continued session         | The next attempt goes on with the conversation, and in the same checkout. It is told why the session ended and which rules its answer broke                          | yes, for what is missing |
+| New session               | The next attempt starts from the prompt, and in a clean checkout if the call has a `worktree`                                                                        | yes, for the whole task  |
 
 The runtime takes the cheapest that is possible: a saved report, then the last session, then a new
 one. `continues`, `newSession` and the step's `warnings` in the record say what happened. A workflow
@@ -54,9 +54,10 @@ still run. [The whole list](harness-controls.md#when-an-attempt-starts-again). A
 
 ### Four examples
 
-- **A long session whose last answer is wrong.** With `answerBy: 'report'` it costs one more
-  request. If the rule itself was wrong, loosen the schema and resume with `--accept-code-change`:
-  the saved report finishes the step for free.
+- **A long session whose last answer is wrong.** The agent hears of it when it reports, and it costs
+  one more request. (With `answerBy: 'native'` it costs another attempt.) If the rule itself was
+  wrong, loosen the schema and resume with `--accept-code-change`: the saved report finishes the
+  step for free.
 - **A checkout with half of the work.** With a `worktree`, the edits stay with their session. Either
   the next attempt goes on in that checkout, or it gets a clean one. In an ordinary directory the
   edits stay as well, but a new session is not told of them. For such a call, write into the prompt

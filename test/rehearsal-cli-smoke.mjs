@@ -125,7 +125,9 @@ export default defineWorkflow({name:'rehearsal-cli',version:'1',input:z.object({
   assert(!existsSync(join(root, '.quiet-choir')), 'dry-run wrote default state');
   assert(!existsSync(join(root, 'xdg')), 'dry-run wrote external default state');
   assert.equal(dry.value.calls[1].prompt, 'dry-run:triage/items/0');
-  assert(dry.value.calls[0].plan.argv.includes('--json-schema'));
+  // The plan has the default way to answer, as the real call would.
+  assert(dry.value.calls[0].plan.argv.includes('--mcp-config'));
+  assert(!dry.value.calls[0].plan.argv.includes('--json-schema'));
   assert.match(dry.stderr, /Local callbacks.*run for real/u);
   // A first rehearsal of local effects ran them; nothing was replayed (#656).
   const local = run([...execute('local', 'local'), '--dry-run'], null);

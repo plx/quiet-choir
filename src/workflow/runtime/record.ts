@@ -82,7 +82,7 @@ import {
   type PolicyOverride,
 } from './policy.js';
 
-/** The reports of one agent attempt with `answerBy: 'report'`, saved before the agent is answered. */
+/** The reports of one agent attempt whose typed answer came back as a report, saved before the agent is answered. */
 export interface AttemptReport {
   /** Reports refused in this session. */
   rejected: number;
@@ -123,7 +123,7 @@ export interface AttemptRecord extends AttemptPolicy {
   responseTruncated?: boolean;
   /** Local Zod validation issues, when output was rejected. */
   validationIssues?: JsonValue[];
-  /** Reports of a call with `answerBy: 'report'`; absent on any other attempt. */
+  /** Reports of a call that answers through the report tool; absent on any other attempt. */
   report?: AttemptReport;
   /** Isolation base, cache path, and captured snapshot for this attempt. */
   worktree?: WorktreeStep;

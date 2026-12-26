@@ -23,7 +23,7 @@ export interface Scenario {
   /** The test's own directory; the program's home and the log are in it. */
   readonly root: string;
   readonly version?: string;
-  /** A call without a schema gives text. */
+  /** By default a call with a schema reports. A call without one gives text. */
   readonly answer?: 'report' | 'native' | 'text';
   readonly prompt?: string;
   readonly retry?: AgentRetryPolicy;
@@ -63,7 +63,7 @@ export function continuedWorkflow(
   scenario: Scenario,
   schema: z.ZodType = Answer,
 ): WorkflowDefinition<null, JsonValue> {
-  const { program, sessions, root, version, answer = 'report' } = scenario;
+  const { program, sessions, root, version, answer } = scenario;
   const { retry, onError, inheritHome, instructions, worktree, prompt = 'Do the task.' } = scenario;
   const { cwd } = scenario;
   return defineWorkflow({
@@ -85,7 +85,7 @@ export function continuedWorkflow(
           ...(inheritHome ? {} : { CLAUDE_CONFIG_DIR: home(root), CODEX_HOME: home(root) }),
           QUIET_CHOIR_FAKE_SESSIONS: JSON.stringify({ program, sessions, log: log(root), version }),
         },
-        ...(answer === 'text' ? {} : { schema, answerBy: answer }),
+        ...(answer === 'text' ? {} : { schema, ...(answer && { answerBy: answer }) }),
         ...(retry === undefined ? {} : { retry }),
         ...(onError === undefined ? {} : { onError }),
         ...(cwd === undefined ? {} : { cwd }),

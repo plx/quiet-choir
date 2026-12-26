@@ -512,17 +512,17 @@ rewrites the three fixtures that `test/harness.test.ts` replays. Its `codex-web-
 has no fixture: it asserts which search tool each `webSearch` mode, and no mode, offers under
 restricted isolation.
 
-`npm run test:contract:report` runs the installed Claude Code and Codex through whole calls with
-`answerBy: 'report'`, against a scripted model on loopback, with fake keys and fresh homes. It costs
-nothing and has no fixtures to refresh. `-- --claude`, `-- --codex` and
+`npm run test:contract:report` runs the installed Claude Code and Codex through whole typed calls,
+which answer through the report tool, against a scripted model on loopback, with fake keys and fresh
+homes. It costs nothing and has no fixtures to refresh. `-- --claude`, `-- --codex` and
 `-- --cases=corrects,subagent` select cases; `CLAUDE_BINARY` and `CODEX_BINARY` name other
 installations, so that the oldest and the newest tested version can both be checked. Run it for each
 version before you widen the tested range: it covers what quiet-choir relies on and a program can
-change silently, such as Codex's checksum of a trusted hook, or where a program keeps a conversation
-and how it counts the tokens of a continued one. `QUIET_CHOIR_KEEP=1` keeps the runs, with every
-request that the model got, and prints where they are. Ordinary tests use two fakes of both
-programs: `test/bin/report-agent.mjs`, which starts the real helper, and
-`test/bin/session-agent.mjs`, which keeps its conversation on disk.
+change silently, such as Codex's checksum of a trusted hook, how many requests to the model a report
+costs, or where a program keeps a conversation and how it counts the tokens of a continued one.
+`QUIET_CHOIR_KEEP=1` keeps the runs, with every request that the model got, and prints where they
+are. Ordinary tests use two fakes of both programs: `test/bin/report-agent.mjs`, which starts the
+real helper, and `test/bin/session-agent.mjs`, which keeps its conversation on disk.
 
 `npm run test:contract -- --review` lets Codex and Claude Code review a small change against a
 scripted model, and captures what the adapters read into `test/fixtures/harness-review/` (see its
@@ -562,13 +562,15 @@ transport, or budget failures are inconclusive and must not be recorded as schem
 ## Paid experiments
 
 `npm run experiment:report` (after `npm run build`) asks real models whether they use the report
-tool of `answerBy: 'report'` (#24). It uses the logins of the Claude Code and Codex installed on
-your machine, so it costs money or plan usage. It is never part of `npm test`, `npm run check` or
-CI, and no agent may run it for you. It says what it can cost at most and waits for you to type
-`yes`; without a terminal it stops. `-- --claude` or `-- --codex` runs one program only, and
-`-- --dry-run` prints the plan and calls nobody. At the end it prints a short block to paste into
-the issue, with the reason of every call that was not accepted. After such a call it also keeps the
-run with its transcripts, and prints where it is.
+tool (#24). The maintainer's run of 26 December 2026 made the tool the default of typed calls
+([ADR 0071](docs/decisions/0071-answer-through-a-report-tool.md#amendment-the-tool-is-the-default-24)).
+Run it again after a change of what the tool tells the agent. It uses the logins of the Claude Code
+and Codex installed on your machine, so it costs money or plan usage. It is never part of
+`npm test`, `npm run check` or CI, and no agent may run it for you. It says what it can cost at most
+and waits for you to type `yes`; without a terminal it stops. `-- --claude` or `-- --codex` runs one
+program only, and `-- --dry-run` prints the plan and calls nobody. At the end it prints a short
+block to paste into the issue, with the reason of every call that was not accepted. After such a
+call it also keeps the run with its transcripts, and prints where it is.
 
 `npm run experiment:report -- --continue` is its second part (#23): each program gets one task of 15
 small steps, is killed after ten, and goes on with its session. It has a cost statement and a `yes`

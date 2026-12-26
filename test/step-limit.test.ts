@@ -22,6 +22,7 @@ import {
 } from '../src/index.js';
 import { parseRunBudget } from '../src/cli/run-budget.js';
 import { runNextCommands } from '../src/workflow/loader/next-commands.js';
+import { reply } from './setup/reply.js';
 import { it, type RunScope } from './setup/state-dir.js';
 
 const usage = (costUsd: number | null) => ({ inputTokens: null, outputTokens: null, costUsd });
@@ -54,6 +55,8 @@ function agent(
 ): Harness & { readonly prompts: string[] } {
   const prompts: string[] = [];
   return {
+    // Stands in for the built-in adapters, so a typed call reports, as it does by default.
+    kind: 'cli',
     prompts,
     async invoke(request, context) {
       const { prompt } = request.options;
@@ -61,7 +64,8 @@ function agent(
       const session = prompts.filter((other) => other === prompt).length;
       const result = await end(session, prompt, context.signal);
       if (result instanceof Error) throw result;
-      return { text: typeof result === 'string' ? result : 'ok', sessionId: null, usage: usage(1) };
+      const answered = await reply(typeof result === 'string' ? result : 'ok', context);
+      return { ...answered, usage: usage(1) };
     },
   };
 }
@@ -368,6 +372,8 @@ describe('two equal failures in a row', () => {
           schema: z.object({
             id: z.string().refine((id) => id.startsWith(letter), `must start with ${letter}`),
           }),
+          // A refused report would finish the step once the rule accepts it (saved-report.test.ts).
+          answerBy: 'native',
         }),
       );
     const base = options(stateDir, harness);
@@ -403,6 +409,8 @@ describe('two equal failures in a row', () => {
         ctx.claude.value('plan', {
           prompt: 'plan',
           schema: z.object({ id: z.string().refine((id) => id.startsWith(letter)) }),
+          // As above: a refused report would finish the step.
+          answerBy: 'native',
         }),
       );
     const base = options(stateDir, harness);

@@ -14,17 +14,18 @@ import {
   z,
   type AgentRequest,
   type HarnessAdapter,
+  type HarnessInvocation,
   type StepRecord,
   type WorkflowContext,
   type WorkflowHarnesses,
 } from '../src/index.js';
 import { bindAgent, bindRole, roleOf } from '../src/workflow/runtime/bound-agent.js';
+import { reply } from './setup/reply.js';
 import { it } from './setup/state-dir.js';
 
 const prompt = 'review the diff';
 const Review = z.object({ verdict: z.string() });
 const base = { version: '1', input: z.null(), output: z.unknown() } as const;
-const reply = { text: '{"verdict":"ok"}', sessionId: null };
 /** The per-call-only keys, spelled out here so that a change to the runtime's list fails. */
 const perCallOnly = [
   'prompt',
@@ -65,7 +66,7 @@ async function tempDir(): Promise<string> {
 }
 
 /** A capturing adapter shared by the built-in fallback and registered harnesses. */
-function capture(text = reply.text) {
+function capture(text = '{"verdict":"ok"}') {
   const requests: AgentRequest[] = [];
   const adapter: HarnessAdapter = {
     // eslint-disable-next-line @typescript-eslint/require-await -- an immediate fake adapter
@@ -77,8 +78,13 @@ function capture(text = reply.text) {
   return {
     requests,
     adapter,
+    // Stands in for the built-in adapters, so a typed call reports, as it does by default.
     harness: {
-      invoke: (request: AgentRequest) => adapter.invoke(request, new AbortController().signal),
+      kind: 'cli',
+      invoke: async (request: AgentRequest, invocation: HarnessInvocation) => {
+        const { text } = await adapter.invoke(request, new AbortController().signal);
+        return reply(text, invocation);
+      },
     },
   };
 }

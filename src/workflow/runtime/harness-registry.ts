@@ -31,6 +31,17 @@ export function answersWithoutProgram({ kind }: Pick<Harness, 'kind'>): boolean 
   return kind === 'fixture' || kind === 'dry-run';
 }
 
+/**
+ * Whether a typed call of a built-in harness answers through the report tool when nothing says
+ * otherwise. The built-in adapters offer the tool, and a fixture or a dry run stands in for them. Any
+ * other adapter in their place may know nothing of `invocation.report`, so it keeps `'native'`, which
+ * is what the harness declares.
+ * @internal
+ */
+export function reportsByDefault(adapter: Pick<Harness, 'kind'>): boolean {
+  return adapter.kind === 'cli' || answersWithoutProgram(adapter);
+}
+
 /** Explicit operator adapters, with option types erased only after registration validation. */
 export type HarnessAdapters = Readonly<Record<string, HarnessAdapter<never>>>;
 

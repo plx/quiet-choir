@@ -1023,6 +1023,8 @@ it('rejects adapter configuration failures instead of settling or retrying them'
     const result = await ctx.claude.object('shape', {
       prompt: 'p',
       schema,
+      // Only Claude Code's own structured output cannot take a list at the root.
+      answerBy: 'native',
       onError: 'return',
       retry: { maxAttempts: 3, delayMs: 0 },
     });

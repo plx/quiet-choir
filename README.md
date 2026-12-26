@@ -223,40 +223,45 @@ goes on with that session instead of paying for the work again. For this the pro
 conversation on disk, readable only by you, until the step is over;
 `retry: { maxAttempts: 1, session: 'fresh' }` or `transcripts: 'off'` prevents it (see
 [go on with the last session](docs/harness-controls.md#go-on-with-the-last-session), and
-[how agent work recovers](docs/agent-recovery.md) from each kind of failure). `object` and
-schema-bearing `value` send JSON Schema to the harness and validate the returned JSON locally. Codex
-defaults to `structuredOutput: 'compat'`: optional properties become nullable on the wire,
-non-object roots are wrapped, records use key/value entries (enum-keyed records require all keys),
-discriminated unions use `anyOf`, and loose objects are closed. The adapter reverses these encodings
-before the original Zod validation; nullable optionals retain null, while other optional nulls
-become absent properties. Unknown keys are not requested for loose objects. Tuples,
-`z.unknown()`/`z.any()` values (properties, array items and record values), and unions mixing a
-string-keyed record with an array, are rejected locally; use named object properties or
-discriminated objects, give the value a concrete type, or request a `z.string()` and parse it
-locally.
+[how agent work recovers](docs/agent-recovery.md) from each kind of failure).
+
+`object` and schema-bearing `value` return typed answers. On Claude Code and Codex the agent hands
+in its answer through a tool. The original Zod schema checks it in the session, refinements
+included, and the agent corrects a refused answer there. The schema may have any root, tuples,
+records, loose objects and untyped values. It must convert to JSON Schema (no transforms, class
+values, maps, dates or bigints), and its refinements must be synchronous, or the call fails before
+the agent starts. See
+[answers through the report tool](docs/harness-controls.md#answers-through-the-report-tool).
+
+`answerBy: 'native'` on a call uses the program's own structured output instead. It saves one
+request per call on Codex, which counts for
+[many short calls](docs/harness-controls.md#when-native-output-is-the-better-choice). The program
+gets the JSON Schema, and the answer is checked locally after the session has ended; repeat
+refinements in the prompt, because the agent does not see them. Codex then defaults to
+`structuredOutput: 'compat'`: optional properties become nullable on the wire, non-object roots are
+wrapped, records use key/value entries (enum-keyed records require all keys), discriminated unions
+use `anyOf`, and loose objects are closed. The adapter reverses these encodings before the original
+Zod validation; nullable optionals retain null, while other optional nulls become absent properties.
+Unknown keys are not requested for loose objects. Tuples, `z.unknown()`/`z.any()` values
+(properties, array items and record values), and unions mixing a string-keyed record with an array,
+are rejected locally; use named object properties or discriminated objects, give the value a
+concrete type, or request a `z.string()` and parse it locally.
 
 Choose `structuredOutput: 'strict'` to send a native Codex schema: use an object root, make every
 property required (use `.nullable()` for missing values), and avoid records, loose objects,
 discriminated unions, tuples, and untyped values (`z.unknown()`/`z.any()`).
-`checkCodexSchema(schema)` returns JSON paths and fixes before a workflow runs. `workflow validate`
-cannot inspect call-site schemas without running the body. Refinements are enforced locally, so
-repeat them in the prompt. Schema transforms and class-valued schemas cannot be converted to JSON
-Schema. `z.date()`, `z.void()`, `z.undefined()`, and `z.bigint()` also fail conversion when their
-operation runs; `validate` checks only workflow input/output. Use `z.null()` and return `null` for
-side-effect-only steps. Claude receives the original schema and also requires an object root; other
-Codex restrictions and wire transforms do not apply to it.
+`checkCodexSchema(schema)` returns JSON paths and fixes before a workflow runs. Claude receives the
+original schema and requires an object root; other Codex restrictions and wire transforms do not
+apply to it.
 
-With `answerBy: 'report'` on a call, the agent hands in its answer through a tool instead, on Claude
-and on Codex. The original Zod schema checks it in the session, refinements included, and the agent
-corrects a refused answer there. The rules above about the shape of an answer do not apply: any
-root, tuples, records, loose objects and untyped values work. The schema must still convert to JSON
-Schema (no transforms, class values, maps, dates or bigints), or the call fails before the agent
-starts, and its refinements must be synchronous. See
-[answers through the report tool](docs/harness-controls.md#answers-through-the-report-tool).
+`workflow validate` cannot inspect call-site schemas without running the body. Schema transforms and
+class-valued schemas cannot be converted to JSON Schema. `z.date()`, `z.void()`, `z.undefined()`,
+and `z.bigint()` also fail conversion when their operation runs; `validate` checks only workflow
+input/output. Use `z.null()` and return `null` for side-effect-only steps.
 
 Use `z.object` by default: local parsing strips unknown keys, and generated schemas close the object
 with `additionalProperties: false`. Use `z.looseObject` only when code must retain unknown keys;
-Codex compat closes these objects on the wire, and strict mode rejects them. Never add
+native Codex output closes these objects on the wire (compat) or rejects them (strict). Never add
 `.catchall(z.json())` to imitate permissive JSON schemas.
 
 Checkpoint normalization drops `undefined` object members recursively at workflow input, local step

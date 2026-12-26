@@ -2,8 +2,8 @@
 
 `CliHarness` reads Claude `--output-format stream-json --verbose` and Codex JSONL incrementally. It
 accepts startup events before initialization and events after the terminal result. A successful
-protocol still requires a successful process exit. Claude structured streams retain
-`structured_output`; Codex still requires a final agent message and `turn.completed`.
+protocol still requires a successful process exit. Claude streams of calls with `answerBy: 'native'`
+retain `structured_output`; Codex still requires a final agent message and `turn.completed`.
 
 ## Live progress and early sessions
 
@@ -19,16 +19,17 @@ A tool summary names the tool and, when the native input has one, a short target
 Claude targets come only from the first tool call's `file_path`, `notebook_path`, `command`,
 `pattern`, `url`, `query`, `path` or `description` input, in that order, with ` (+N more)` when the
 message carries further tool calls; an MCP tool (`mcp__server__tool`) has none, since its summary
-names it, and neither has `StructuredOutput` in a structured call, because its input is the result.
-Codex targets are a `command_execution` command (one `bash`/`zsh`/`sh` `-c` or `-lc` wrapper is
-stripped), a `file_change`'s first path with ` (+N more)` for further files, an `mcp_tool_call`'s
-`server/tool`, the tool that a `tool_call` item names, or a `web_search` query. A target keeps only
-its first line, with control characters and whitespace runs collapsed, and is at most 80 code
-points: a path keeps its tail after a leading `…`, anything else its head before a trailing `…`. An
-http(s) URL loses its userinfo, query and fragment. File contents, edit strings, prompts, MCP
-arguments and command output are never read, but the first 80 characters of a command can appear, so
-an inline secret there can reach the progress line. Progress stays lossy stderr/`onEvent` output and
-is never journaled. Lines without a usable target keep their plain summary.
+names it, and neither has `StructuredOutput` in a call with `answerBy: 'native'`, because its input
+is the result. Codex targets are a `command_execution` command (one `bash`/`zsh`/`sh` `-c` or `-lc`
+wrapper is stripped), a `file_change`'s first path with ` (+N more)` for further files, an
+`mcp_tool_call`'s `server/tool`, the tool that a `tool_call` item names, or a `web_search` query. A
+target keeps only its first line, with control characters and whitespace runs collapsed, and is at
+most 80 code points: a path keeps its tail after a leading `…`, anything else its head before a
+trailing `…`. An http(s) URL loses its userinfo, query and fragment. File contents, edit strings,
+prompts, MCP arguments and command output are never read, but the first 80 characters of a command
+can appear, so an inline secret there can reach the progress line. Progress stays lossy
+stderr/`onEvent` output and is never journaled. Lines without a usable target keep their plain
+summary.
 
 Claude reports `thinking_tokens` status lines about once a second while it thinks. They read
 `Claude: thinking (~N tokens)` (or `Claude: thinking` without an estimate), and a burst of
@@ -143,7 +144,7 @@ copied into diagnostics; raw transcripts can contain them.
 
 Failed attempts retain session, usage, error/stack/category, diagnostics, and available rejected
 response text (up to 256 KiB, with `responseTruncated`). Local Zod failures also retain
-`validationIssues`, and an attempt with `answerBy: 'report'` its `report`
+`validationIssues`, and an attempt whose agent reports its answer its `report`
 ([answers through the report tool](harness-controls.md#answers-through-the-report-tool)). When the
 last report of an attempt was refused, its `response` is that report, however the session ended, and
 not the message after it. Every retry appends a new attempt; later success preserves earlier

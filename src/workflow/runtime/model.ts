@@ -107,9 +107,9 @@ export type JsonInput =
  * access grant, or inside it, such as a missing harness adapter. It is never retried or settled, so
  * it appears on attempts and on a run's root cause but never on a settled failure, and `retry.on`
  * and `throwOn` accept it without effect. Another error that claims this kind is classified
- * `unknown`. `no-report` is a session of a call with `answerBy: 'report'` that ended without a
- * report, and `declined` is one whose agent said that it cannot do the task, with its reason as the
- * message; `declined` is never retried.
+ * `unknown`. `no-report` is a session that had to report its answer ({@link AnswerBy}) and ended
+ * without a report, and `declined` is one whose agent said that it cannot do the task, with its
+ * reason as the message; `declined` is never retried.
  */
 export type ErrorKind =
   | 'timeout'
@@ -378,9 +378,14 @@ export interface AgentOptions {
  *   attempt with kind `declined`. A session that ends without an accepted report fails with kind
  *   `no-report`, or `schema` when its last report was refused. There is no fallback to `'native'`.
  * - `'native'`: the program's own structured output, checked against the JSON Schema, which has no
- *   refinements. The answer is checked with the original schema after the session has ended.
+ *   refinements. The answer is checked with the original schema after the session has ended. It
+ *   saves one request to the model per call of Codex, and none on Claude Code.
  *
- * The default is `'native'`, and `'report'` for a harness that declares `structuredOutput: 'tool'`.
+ * The default is `'report'` on Claude Code and Codex, through `CliHarness`, `ClaudeAdapter` and
+ * `CodexAdapter`, and in the fixtures and dry runs that stand in for them. Another adapter in their
+ * place gets it when its `kind` is `'cli'`, and else has to be asked, because it may not know
+ * {@link HarnessInvocation.report}. A registered harness reports when it declares
+ * `structuredOutput: 'tool'`, and only then.
  */
 export type AnswerBy = 'report' | 'native';
 
@@ -514,8 +519,8 @@ export interface ReportVerdict {
 }
 
 /**
- * Where an adapter hands in the answer of a call with `answerBy: 'report'`. The runtime owns the
- * rules: it checks a report with the original Zod schema, counts refusals, and saves its verdict
+ * Where an adapter hands in the answer of a call that reports ({@link AnswerBy}). The runtime owns
+ * the rules: it checks a report with the original Zod schema, counts refusals, and saves its verdict
  * in the run record before it returns it. It aborts `invocation.signal` 60 seconds after a final
  * verdict if the program is still running; an answer that was accepted by then counts, whatever
  * `invoke` settles with. The exception is a call with `onPermissionDenied: 'fail'`: when `invoke`
@@ -577,7 +582,7 @@ export interface HarnessInvocation {
    */
   readonly continueFrom?: ContinuedSession;
   /**
-   * Present exactly when the call's typed answer must come back as a report (`answerBy: 'report'`).
+   * Present exactly when the call's typed answer must come back as a report ({@link AnswerBy}).
    * The adapter then offers the report tool instead of the program's own structured output, and the
    * `text` of its response is only the agent's last message. An agent that cannot get the tool is a
    * `ConfigurationError`.
@@ -619,7 +624,12 @@ export interface HarnessInvocation {
 
 /** Replaceable integration port, also useful for deterministic tests. */
 export interface Harness {
-  /** Checkpoint provenance; changing a recorded kind requires explicit authorization. Defaults to custom. */
+  /**
+   * Checkpoint provenance; changing a recorded kind requires explicit authorization. Defaults to
+   * custom. `'cli'` says that the adapter runs the installed Claude Code and Codex as `CliHarness`
+   * does, so typed calls answer through `invocation.report` by default ({@link AnswerBy}). A wrapper
+   * that forwards the invocation should forward the kind too.
+   */
   readonly kind?: string;
   /**
    * Discover the native binary/version on first live use in each run invocation. Discovery is

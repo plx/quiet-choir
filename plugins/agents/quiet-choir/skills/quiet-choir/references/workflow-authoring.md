@@ -235,9 +235,9 @@ cancellation inside an `onError: 'return'` map, which is journaled as described 
 `AbortError` that a step callback throws itself counts as a cancellation, also when a nested map
 reports it, unless the mapper throws its own error instead; authoring errors, configuration errors
 (a missing harness or process adapter, or an adapter's pre-launch `ConfigurationError` such as a
-Claude schema without an object root), and checkpoint failures also reject instead of becoming
-fallback data. To keep a used-up usage window, an overloaded provider, a lost connection or an
-expired login from becoming it, add [`throwOn`](#failures-that-say-not-now).
+`disallowedTools` rule that takes the report tool away), and checkpoint failures also reject instead
+of becoming fallback data. To keep a used-up usage window, an overloaded provider, a lost connection
+or an expired login from becoming it, add [`throwOn`](#failures-that-say-not-now).
 
 For best-effort fan-out, use a named map with `onError: 'return'`:
 
@@ -388,12 +388,14 @@ whose fallback or missing answer would end the work early or lose it.
 
 Use schemas that convert to JSON Schema draft-7. Transforms, `z.date()`, `z.void()`,
 `z.undefined()`, and `z.bigint()` throw when their operation runs; `validate` checks only the
-workflow's input/output schemas. For side-effect-only steps, use `z.null()` and return `null`. The
-engine validates structured output locally even after the harness accepts its schema.
+workflow's input/output schemas. For side-effect-only steps, use `z.null()` and return `null`.
 
-For a native Codex object schema, use a `z.object` root with required properties and `.nullable()`
-for missing values. The default compat mode can encode `.optional()` and other shapes as described
-below. Claude requires an object root but does not share Codex's required-property restriction.
+An agent on Claude Code or Codex hands in the answer of a call with a `schema` through a tool, which
+checks it with the original schema and lets the agent correct it
+([answers checked in the session](agent-calls.md#answers-checked-in-the-session)). Any shape that
+converts works, and refinements are the place for rules that JSON Schema cannot say. The narrower
+rules [below](#native-structured-output) are for calls with `answerBy: 'native'`.
+
 Undefined object members are omitted recursively at workflow input, step dependencies, agent
 requests, step output, and final output. Fresh bodies receive the checkpointed input; results on
 fresh execution and replay have the same omitted members. For example `{ note: input.note }` is safe
@@ -411,30 +413,33 @@ JSON path (for example `Step "triage/3" output is not JSON at $.findings[2]`). U
 negative zero, cycles, accessors, and class instances remain errors. Encode dates as strings.
 
 Use `z.object` by default. It strips unknown keys during local parsing and emits
-`additionalProperties: false`. Use `z.looseObject` only when code must retain unknown keys; Codex
-compat closes those objects on the wire, and strict mode rejects them. Never use
-`.catchall(z.json())` to imitate permissive JSON schemas. Never cast the output schema: declare the
-shape, or use uncast `z.json()` if any JSON is the intended contract.
+`additionalProperties: false`. Use `z.looseObject` only when code must retain unknown keys. Never
+use `.catchall(z.json())` to imitate permissive JSON schemas. Never cast the output schema: declare
+the shape, or use uncast `z.json()` if any JSON is the intended contract.
 
 `value()` uses exactly the same step kind, fingerprint, and full stored result as `object()` or
 `text()`. Newly committed agent `step.completed` events include `usage` and `sessionId`, so
 accounting does not require a wrapped return value. Replay/reuse events omit them; observers receive
 a detached copy and cannot mutate the checkpoint.
 
-## Codex structured schema compatibility
+## Native structured output
 
-Codex object calls default to `structuredOutput: 'compat'`. The adapter encodes optionals, records,
-discriminated unions, loose objects, and non-object roots, then decodes before validating the
-original Zod schema. Nullable optionals keep null; other optional nulls become absent properties.
-Loose objects request only named keys. Tuples need a named-object or homogeneous-array replacement,
-and `z.unknown()`/`z.any()` values need a concrete type (or a `z.string()` parsed locally).
+These rules hold for calls with `answerBy: 'native'`. Claude Code requires an object root and gets
+the original schema. The engine validates the answer locally after the session has ended, so
+refinements are local checks: restate them in the prompt.
+
+Codex object calls then default to `structuredOutput: 'compat'`. The adapter encodes optionals,
+records, discriminated unions, loose objects, and non-object roots, then decodes before validating
+the original Zod schema. Nullable optionals keep null; other optional nulls become absent
+properties. Loose objects request only named keys. Tuples need a named-object or homogeneous-array
+replacement, and `z.unknown()`/`z.any()` values need a concrete type (or a `z.string()` parsed
+locally).
 
 Use `structuredOutput: 'strict'` for native Codex schemas: an object root, every property required,
 `.nullable()` for missing values, and no records, loose objects, discriminated unions, tuples, or
 `z.unknown()`/`z.any()` values. Run `checkCodexSchema(schema)` early to see paths and suggested
-fixes; `workflow validate` does not run the body to discover call-site schemas. Refinements are
-local checks, so restate them in the prompt. See [Codex](codex.md) for the full encoding rules.
-Claude also requires an object root and receives the original schema.
+fixes; `workflow validate` does not run the body to discover call-site schemas. See
+[Codex](codex.md) for the full encoding rules.
 
 Read [durable waits](waits.md) for source precedence, suspension, notifications, and ticking.
 

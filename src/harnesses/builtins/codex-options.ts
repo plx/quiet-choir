@@ -23,7 +23,11 @@ export interface CodexOptions extends AgentOptions {
   readonly config?: Readonly<Record<string, JsonValue>>;
   /** Local images; the runtime fingerprints and snapshots file contents, not paths. */
   readonly images?: readonly string[];
-  /** Structured-output encoding; compat translates common Zod shapes, strict requires a native Codex schema. CliHarness default: compat; the core supplies no default. */
+  /**
+   * Encoding of the schema for a call with `answerBy: 'native'`; without effect on one that reports.
+   * compat translates common Zod shapes, strict requires a native Codex schema. CliHarness default:
+   * compat; the core supplies no default.
+   */
   readonly structuredOutput?: 'strict' | 'compat';
   /** Filesystem sandbox; declare it on a roster entry under strictProfiles. Default: read-only. */
   readonly sandbox?: 'read-only' | 'workspace-write';

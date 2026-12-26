@@ -87,20 +87,20 @@ contents. To rehearse from one, pass `live: false`, or stub the step: `--stub-st
 ```
 
 Rules use first-match order, with optional harness and cumulative attempt filters. Exactly one of
-`output`, `reports`, `text`, and `error` is required. `text` is the raw adapter response; structured
-calls parse it as JSON. `output` is serialized for structured calls, while a string output on a text
-call stays plain text. Missing usage fields become null. Results still pass normal parsing, Zod
-validation, and checkpointing; stale fixtures fail at their named step. Missing rules fail with the
-step, harness, and attempt unless `unmatched` is `synthesize`. Unmatched calls and synthesis gaps
-reject as configuration errors and are never settled or retried, while a rule's `error` simulates a
-settleable invocation failure. An optional `kind` (an `ErrorKind`, such as `timeout`, `rate-limit`,
-`overloaded`, `network` or `invalid-request`; it requires `error`) gives that failure a category:
-the call rejects with a `HarnessError` of that kind and the same `Step <id>: <error>` message, so
-`retry.on` filters, `StepError.kind` and branches on it can be rehearsed. Without `kind` the failure
-is `unknown`, as before.
+`output`, `reports`, `text`, and `error` is required. `output` is the answer of a typed call, while
+a string output on a text call stays plain text. `text` is the raw adapter response, which only a
+typed call with `answerBy: 'native'` parses as JSON. Missing usage fields become null. Results still
+pass normal parsing, Zod validation, and checkpointing; stale fixtures fail at their named step.
+Missing rules fail with the step, harness, and attempt unless `unmatched` is `synthesize`. Unmatched
+calls and synthesis gaps reject as configuration errors and are never settled or retried, while a
+rule's `error` simulates a settleable invocation failure. An optional `kind` (an `ErrorKind`, such
+as `timeout`, `rate-limit`, `overloaded`, `network` or `invalid-request`; it requires `error`) gives
+that failure a category: the call rejects with a `HarnessError` of that kind and the same
+`Step <id>: <error>` message, so `retry.on` filters, `StepError.kind` and branches on it can be
+rehearsed. Without `kind` the failure is `unknown`, as before.
 
-For a call with `answerBy: 'report'` a rule plays the agent, and its answer goes through the same
-checks as a real one. `output` is its one report. `reports` lists several, so
+For a typed call a rule plays the agent, and its answer goes through the same checks as a real one.
+`output` is its one report. `reports` lists several, so
 `"reports": [{ "items": [] }, { "items": [{ "id": "T1" }] }]` rehearses a correction; on any other
 call it is a configuration error. `"error": "No access.", "kind": "declined"` is an agent that
 declines, and `text` is one that only writes a message, which fails with kind `no-report`. A dry-run

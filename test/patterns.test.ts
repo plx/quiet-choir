@@ -47,9 +47,11 @@ import latch from '../examples/patterns/latch.workflow.js';
 import extraction from '../examples/patterns/work-then-extract.workflow.js';
 import rehearse from '../examples/patterns/rehearse.workflow.js';
 import humanReview from '../examples/patterns/human-review.workflow.js';
+import agentQuestion from '../examples/patterns/agent-question.workflow.js';
 import bound from '../examples/patterns/bound-agent.workflow.js';
 import ciGate from '../examples/patterns/ci-gate.workflow.js';
 import ticketLoop from '../examples/patterns/ticket-loop.workflow.js';
+import { reply } from './setup/reply.js';
 import { it as tracked } from './setup/state-dir.js';
 
 it('replays a human-reviewed plan and its answer after a tail failure', async () => {
@@ -75,6 +77,66 @@ it('replays a human-reviewed plan and its answer after a tail failure', async ()
   expect(result.output).toEqual({ approved: true, plan: 'The saved plan' });
   expect(harness.calls).toHaveLength(1);
   expect(result.steps['approve/r1']?.attempts).toBe(1);
+});
+
+it('passes a question of the agent to a person, and repeats no work after the answer', async () => {
+  const question = {
+    kind: 'question',
+    question: 'Keep the old flag for one release?',
+    findings: 'Two scripts use it.',
+  };
+  const harness = new Fake(({ call }) =>
+    JSON.stringify(
+      call.stepId === 'plan/0' ? question : { kind: 'plan', steps: ['Rename it.', 'Tell them.'] },
+    ),
+  );
+  const workflow = tailFailure(agentQuestion);
+  const setup = { ...options(), harness };
+  const input = { task: 'Rename the flag', questions: 1 };
+  const waiting = await runWorkflow(workflow, { ...setup, input });
+  expect(waiting).toMatchObject({
+    status: 'suspended',
+    // The work that led to the question is saved.
+    steps: { 'plan/0': { status: 'completed' } },
+  });
+  expect(waiting.steps['question/0']?.question?.request).toMatchObject({
+    prompt: question.question,
+    details: question.findings,
+  });
+  await writeAnswer({
+    ...setup,
+    stepId: 'question/0',
+    value: 'Yes, with a warning.',
+    by: 'human:x',
+  });
+  await expect(runWorkflow(workflow, { ...setup, resume: true })).rejects.toThrow(
+    'Injected tail failure',
+  );
+  const result = await runWorkflow(workflow, { ...setup, resume: true });
+  assertCompleted(result);
+  expect(result.output).toEqual({ kind: 'plan', steps: ['Rename it.', 'Tell them.'] });
+  expect(harness.calls.map(({ call }) => call.stepId)).toEqual(['plan/0', 'plan/1']);
+  // The next agent knows only its prompt, so that has the findings, the question and the answer.
+  expect(harness.calls[1]?.options.prompt).toContain(
+    'Two scripts use it.\nQuestion: Keep the old flag for one release?\nAnswer: Yes, with a warning.',
+  );
+});
+
+it('lets the agent correct a question that ctx.ask would refuse, and stops after the last one', async () => {
+  const ask = (text: string) => ({ kind: 'question', question: text, findings: '' });
+  const harness = new FixtureHarness({
+    version: 1,
+    calls: [{ step: 'plan/0', reports: [ask('One?\nTwo?'), ask('One?')] }],
+  });
+  const input = { task: 'Rename the flag', questions: 0 };
+  await expect(runWorkflow(agentQuestion, { ...options(), harness, input })).rejects.toThrow(
+    'Still open: One?',
+  );
+  const { steps } = await readRun(options());
+  expect(steps['plan/0']?.attemptHistory).toMatchObject([
+    { status: 'completed', report: { rejected: 1 } },
+  ]);
+  expect(steps['question/0']).toBeUndefined();
 });
 
 it('shows a long plan clipped on a whole character, with a marker, and approves all of it', async () => {
@@ -104,8 +166,9 @@ const options = (cwd = root) => ({
   fingerprint: 'patterns-v1',
   agentLimit: 4,
 });
+/** Stands in for the built-in adapters, so a structured call reports, as it does by default. */
 class Fake implements Harness {
-  public readonly kind = 'pattern-fixture';
+  public readonly kind = 'cli';
   public readonly calls: HarnessRequest[] = [];
   public constructor(
     private readonly reply: (
@@ -119,11 +182,7 @@ class Fake implements Harness {
   ): Promise<HarnessResponse> {
     invocation.signal.throwIfAborted();
     this.calls.push(request);
-    return {
-      text: await this.reply(request, invocation),
-      sessionId: null,
-      usage: { inputTokens: null, outputTokens: null, costUsd: null },
-    };
+    return reply(await this.reply(request, invocation), invocation);
   }
   public count(stepId: string): number {
     return this.calls.filter((call) => call.call.stepId === stepId).length;

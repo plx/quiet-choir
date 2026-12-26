@@ -20,6 +20,7 @@ import {
 } from '../src/index.js';
 import { WorktreeGit } from '../src/worktrees/git.js';
 import { testInvocation } from './harness-invocation.js';
+import { reply } from './setup/reply.js';
 import { it } from './setup/state-dir.js';
 
 /** `vi.waitFor` with room for a loaded machine. */
@@ -41,9 +42,10 @@ function sessions() {
     });
   };
   const harness: Harness = {
-    invoke: async ({ stepId }, { signal }) => ({
-      text: await run(stepId, signal),
-      sessionId: null,
+    // Stands in for the built-in adapters, so a typed call reports, as it does by default.
+    kind: 'cli',
+    invoke: async ({ stepId }, invocation) => ({
+      ...(await reply(await run(stepId, invocation.signal), invocation)),
       usage: { inputTokens: null, outputTokens: null, costUsd: 1 },
     }),
   };

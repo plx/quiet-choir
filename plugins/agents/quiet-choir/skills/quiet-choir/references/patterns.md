@@ -39,6 +39,7 @@ the workflow calls it.
 | Test before native calls                                                      | [Rehearse for free](#rehearse-for-free)                             |
 | Route before an agent runs and grade after; fall back on low confidence       | [Decide, then act](#decide-then-act)                                |
 | Keep a human decision attached to its saved plan                              | [Human review](#human-review)                                       |
+| Let an agent ask a person instead of guessing                                 | [Let the agent ask](#let-the-agent-ask)                             |
 | Branch on a trusted command's exit code                                       | [Commands and test verdicts](#commands-and-test-verdicts)           |
 | Edit existing text with an optimistic baseline guard                          | [File snapshots and publication](#file-snapshots-and-publication)   |
 | Restore a Git file after a journaled mutation                                 | [Hash guard for mutation](#hash-guard-for-mutation)                 |
@@ -692,9 +693,10 @@ export default defineWorkflow({
 **Cost:** one investigation and one extraction, plus repeated extraction attempts on failure. A
 failed investigation [goes on with its session](agent-calls.md#go-on-with-the-last-session) when it
 is retried or resumed, so the split is no longer needed to keep long work after a broken answer. If
-the answer has a schema, [`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session)
-corrects it in the session, and a resume can use the report that the session left. The split still
-helps when another model or role should do the extraction. Use the
+the answer has a schema, the agent
+[corrects it in the session](agent-calls.md#answers-checked-in-the-session), and a resume can use
+the report that the session left. The split still helps when another model or role should do the
+extraction. Use the
 [logging decorator](extensions.md#keep-raw-responses-when-local-validation-fails) if raw successful
 adapter output must survive a later local validation failure.
 
@@ -922,6 +924,55 @@ resume. The fixture suspends, supplies an answer, fails the workflow tail, and p
 and decision replay. Await context operations: raw timers or detached I/O are invisible to
 quiescence. Suspension does not enter `catch` or execute body `finally` blocks. An abandoned
 question becomes `withdrawn` when the body completes; normal failures retain waiting questions.
+
+## Let the agent ask
+
+**Rule:** when a task can lack a decision that only a person can make, give the agent a schema with
+two branches, an answer and a question, and pass the question to `ctx.ask`. The step is complete
+either way, so its work is saved while the run waits, and no session stays open. The next step is a
+new session that knows only its prompt: ask for the findings together with the question, and send
+them on with the answer. Bound the number of questions. `ctx.ask` takes one line of at most 1024
+characters as its `prompt`; the schema says so, and the agent corrects a longer one in its session.
+A task that cannot be done is not a question: the agent
+[declines](agent-calls.md#answers-checked-in-the-session) it, which fails the step.
+
+<!-- skills-check: example pattern-agent-question -->
+
+```ts
+import { defineWorkflow, z } from '../../src/index.js';
+import * as std from '../../src/std/index.js';
+import { readerRoster } from './roster.js';
+
+const line = z.string().regex(/^(?=.*\S).{1,1024}$/u, 'must be one line, at most 1024 long');
+const Plan = z.object({ kind: z.literal('plan'), steps: z.array(z.string()) });
+const Question = z.object({ kind: z.literal('question'), question: line, findings: z.string() });
+const Reply = z.discriminatedUnion('kind', [Plan, Question]);
+
+export default defineWorkflow({
+  name: 'agent-question',
+  version: '1',
+  roster: readerRoster,
+  input: z.object({ task: z.string(), questions: z.int().min(0).max(10) }),
+  output: Plan,
+  async run(ctx, { task, questions }) {
+    let prompt = `Plan this change: ${task}\nIf only the owner can decide something, ask.`;
+    for (let asked = 0; ; asked++) {
+      const reply = await ctx.roster.Reader.value(ctx.id('plan', asked), { prompt, schema: Reply });
+      if (reply.kind === 'plan') return reply;
+      const { question, findings } = reply;
+      if (asked === questions) throw new Error(`Still open: ${question}`);
+      const details = std.text.clip(findings, 16_000);
+      const ask = { prompt: question, details, schema: z.string().min(1) };
+      const answer = await ctx.ask(ctx.id('question', asked), ask);
+      prompt += `\n\n${findings}\nQuestion: ${question}\nAnswer: ${answer}`;
+    }
+  },
+});
+```
+
+**Cost:** one read-only planning call for each question and one for the plan. A resume after the
+answer repeats none of them. Claude Code needs an object at the root of a schema for
+`answerBy: 'native'`, so this recipe needs the report tool there, which is the default.
 
 ## Commands and test verdicts
 
@@ -1318,7 +1369,7 @@ marked with a rule code are also reported before the run by the [durability lint
 | Read time/env/files/git diff in the body and place them in prompts ([QC002](#qc002))        | Replay sees changed inputs despite unchanged workflow input                                                                       | Record the read in a local step, as in [polling](#polling-and-deadlines), then build prompts from saved values                                                      |
 | Supply undefined data indiscriminately                                                      | Undefined object members are omitted; roots, array elements/holes, classes, and non-JSON values still fail                        | [Small JSON extraction](#work-then-extract); filter arrays or use null deliberately                                                                                 |
 | Use unrepresentable schemas (`z.void`, `z.undefined`, dates/bigints/transforms)             | Call-time JSON Schema conversion can fail even after top-level `validate`                                                         | [Work, then extract](#work-then-extract) with JSON shapes and string dates; [rehearse](#rehearse-for-free) the reached path                                         |
-| Ban all Codex `.optional()` fields or assume strict mode accepts them unchanged             | Default compat now encodes optionals/arrays/records; strict mode still has narrower wire rules                                    | The [flat extraction schema](#work-then-extract) and [current Codex schema rules](codex.md#structured-output-and-protocol)                                          |
+| Ban `.optional()` fields for Codex, or assume native strict mode accepts them unchanged     | Reports and native compat take optionals/arrays/records; native strict mode has narrower wire rules                               | The [flat extraction schema](#work-then-extract) and [current Codex schema rules](codex.md#structured-output-and-protocol)                                          |
 | Return a wider type than the schema                                                         | Schema-first typing now rejects wider callbacks before import; local validation still matters                                     | [Typed extraction](#work-then-extract) and [rehearsal](#rehearse-for-free); use the actual output schema, not casts                                                 |
 | Start `void` chains or ignore a durable promise ([QC001](#qc001))                           | Owned operations drain, ignored failures reject, and new operations after closure are refused; unowned async chains remain unsafe | Await each stage as in the [per-item pipeline](#per-item-pipeline)                                                                                                  |
 | Call `ctx.step`/`ctx.exec` inside a step `run` or a poll `observe`/`done` ([QC003](#qc003)) | The runtime rejects the nested durable call when the callback runs, after earlier effects already ran                             | The callback's own `context.exec`/`context.exec.json`, or move the call into the workflow body                                                                      |

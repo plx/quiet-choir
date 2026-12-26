@@ -284,17 +284,18 @@ revision-one hashes and normalize legacy names only in read views. Helper metada
 local usage is separate from agent attempt counts, and reports must stop when the callback returns.
 See ADR 0027.
 
-A call with `answerBy: 'report'` gets its answer through `ReportGate` (`report-gate.ts`), the only
-place that judges a report, counts refusals or ends a reporting session. Save a verdict in the
-attempt's record before the agent is answered. After a final verdict the program's own end is a
-warning, not the outcome, except under `onPermissionDenied: 'fail'` when nobody knows how many tools
-it refused; a session without an accepted report always fails, and never falls back to the response
-text. `answerBy` is policy: it is removed before the request is hashed. A resume can finish an
-unfinished step with the last report of its last session. `saved-report.ts` is the single place that
-says when: nothing but the schema may have changed, and the checkout must be as the session left it.
-It completes the old attempt and adds none, so no admission, limit or cap applies. That attempt goes
-last in `attemptHistory`, because readers take the last one for the one that says how the step
-ended. An attempt that fails for good spends its accepted report (`spendReport`). See
+A typed call of a built-in adapter gets its answer through `ReportGate` (`report-gate.ts`) unless it
+says `answerBy: 'native'`; `reportsByDefault` in `harness-registry.ts` names the adapters. The gate
+is the only place that judges a report, counts refusals or ends a reporting session. Save a verdict
+in the attempt's record before the agent is answered. After a final verdict the program's own end is
+a warning, not the outcome, except under `onPermissionDenied: 'fail'` when nobody knows how many
+tools it refused; a session without an accepted report always fails, and never falls back to the
+response text. `answerBy` is policy: it is removed before the request is hashed. A resume can finish
+an unfinished step with the last report of its last session. `saved-report.ts` is the single place
+that says when: nothing but the schema may have changed, and the checkout must be as the session
+left it. It completes the old attempt and adds none, so no admission, limit or cap applies. That
+attempt goes last in `attemptHistory`, because readers take the last one for the one that says how
+the step ended. An attempt that fails for good spends its accepted report (`spendReport`). See
 [ADR 0071](../../../docs/decisions/0071-answer-through-a-report-tool.md).
 
 An attempt after the first goes on with the last session of its step. `continue-session.ts` is the
