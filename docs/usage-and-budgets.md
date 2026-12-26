@@ -27,6 +27,12 @@ includes reasoning. The disjoint cache-write partition is not established by tha
 capture, so Codex `uncachedInput` remains null. `costUsd` and effective model identity remain null
 when the CLI does not report them. A requested model or alias is never assumed effective.
 
+A typed Codex call uses the tokens of one more request than its work needs, because Codex asks its
+model again after the agent
+[reported its answer](harness-controls.md#answers-through-the-report-tool). Claude Code ends there.
+`answerBy: 'native'` avoids the request, which pays for
+[many short calls](harness-controls.md#when-native-output-is-the-better-choice).
+
 `model.requested` records the option after policy resolution; `model.effective` comes from native
 evidence. `reported` retains native usage verbatim, including cache TTLs and cost basis, for later
 reinterpretation. Custom harnesses may omit usage or individual measurements: the runtime fills

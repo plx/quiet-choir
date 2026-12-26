@@ -1,11 +1,13 @@
 # 0071: Take typed answers through a report tool that checks them in the session
 
 - Status: accepted, 24 December 2026
-- Issues: #24 (stays open until the tool is the default) and #757 (closed by this record)
+- Issues: #24 (closed by the last amendment) and #757 (closed by this record)
 - Amended by #23 on 2026-12-24: a resume uses saved reports (see the
   [amendment](#amendment-a-resume-uses-saved-reports-23))
 - Amended by #23 on 2026-12-24: the next attempt goes on with the session
   ([ADR 0074](0074-continue-the-last-session.md))
+- Amended by #24 on 2026-12-26: the tool is the default, and what it leaves out (see the
+  [amendment](#amendment-the-tool-is-the-default-24))
 - Amends: [0005](0005-step-identity-and-policy.md) (one more policy option),
   [0007](0007-durable-failure-outcomes.md) (two error kinds), [0016](0016-workflow-rehearsal.md)
   (fixtures of reports), [0024](0024-stream-attempt-evidence.md) (what an attempt keeps),
@@ -29,10 +31,11 @@ up requests without end.
 
 **A call may ask for its answer as a report.** `answerBy: 'report'` offers the agent two tools:
 `report({ result })` hands in the answer, and `decline({ reason })` says that the task cannot be
-done. `answerBy: 'native'` keeps the program's own structured output. The default is `'native'`
-until a paid test has shown that real agents use the tool. There is no fallback from one to the
-other, because a fallback would hide a tool that does not work. The option is a per-call key and
-policy: it is not part of a step's identity, and a finished step replays whatever it says.
+done. `answerBy: 'native'` keeps the program's own structured output. The default was `'native'`
+until a paid test had shown that real agents use the tool, and is `'report'` since
+([amendment](#amendment-the-tool-is-the-default-24)). There is no fallback from one to the other,
+because a fallback would hide a tool that does not work. The option is a per-call key and policy: it
+is not part of a step's identity, and a finished step replays whatever it says.
 
 **The runtime judges.** `ReportGate` checks an answer with the original Zod schema, refinements
 included. The schema never leaves the process. It must still convert to JSON Schema, which is what
@@ -122,7 +125,7 @@ a new version of a program are:
   `response`, and the raw files.
 - Not decided here either: whether a result also gives the agent's last message, as #24 asks. After
   an accepted report that message is only in the transcript, because `AgentResult` has no field for
-  it.
+  it. (Decided since: it does not, see the [amendment](#amendment-the-tool-is-the-default-24).)
 - `answerBy: 'native'` has one use left once the tool is the default: many short Codex calls with a
   simple schema, where the extra request counts.
 
@@ -191,3 +194,74 @@ new field holds it. A report over 256 KiB is cut like any other response and can
 
 When an accepted report is not used, a run warning says why, because the operator has been told that
 it would be. A resume that finds only a refused report that still does not pass says nothing.
+
+## Amendment: the tool is the default (#24)
+
+2026-12-26. The default waited for a test with real models. The bar was set before it: at least 9 of
+10 calls accepted, and then the tool becomes the default.
+
+**The result.** The maintainer ran `npm run experiment:report` with Claude Code 2.1.355 and Codex
+0.179.0, five calls each. The schema has a rule that neither the prompt nor the JSON Schema names,
+so the first report has to fail. All 10 calls were accepted, each after exactly one refusal, which
+the agent corrected in the same session.
+
+|             | Accepted | Refused reports | Time of a call | Cost or tokens of a call         |
+| ----------- | -------- | --------------- | -------------- | -------------------------------- |
+| Claude Code | 5 of 5   | 1 in each       | 10 to 12 s     | $0.037 to $0.067, $0.23 in all   |
+| Codex       | 5 of 5   | 1 in each       | 20 to 26 s     | 36,648 to 61,390 tokens, no cost |
+
+**The default.** A typed call of Claude Code or Codex reports when it does not say otherwise.
+`answerBy: 'native'` stays, and is chosen per call, also for a call of a roster entry or a bound
+agent. There is still no fallback. A review is not touched: it has its own answer (0072).
+
+It is policy, as before. No step identity and no fingerprint changes, and a finished step replays.
+An unfinished step whose last session answered natively goes on with the tool, and the other way
+round. Both programs were checked: the session has its old conversation and only the new way to
+answer, and the message says whether its last report or its last answer broke the rules.
+
+**Only for adapters that know the tool.** These are `CliHarness`, `ClaudeAdapter` and
+`CodexAdapter`, and a fixture or a dry run in their place, so that a rehearsal takes the way of the
+real run. An adapter of the operator in the place of Claude Code or Codex may know nothing of
+`invocation.report`. Its agent would work, and the call would then fail with `no-report`. So it
+keeps `'native'`, which is what the two harnesses declare, unless the call asks. The runtime tells
+them apart by `kind`: `'cli'`, `'fixture'` and `'dry-run'` report. An adapter of the operator that
+has one of these kinds therefore gets report calls. That is wanted for a wrapper around a built-in
+adapter, which forwards the kind, and a fake that borrows one has to know the tool. Registered
+harnesses do what they declare.
+
+**What it costs beyond native output,** counted with a scripted model on Claude Code 2.1.283 and
+2.1.358 and Codex 0.157.1 and 0.180.0: nothing on Claude Code, whose own structured output is a tool
+call too, and one request for each report on Codex. `npm run test:contract:report` counts them.
+
+| Requests to the model                | Native | Report |
+| ------------------------------------ | ------ | ------ |
+| Claude Code, an answer at once       | 1      | 1      |
+| Claude Code, an answer after 3 steps | 4      | 4      |
+| Codex, an answer at once             | 1      | 2      |
+| Codex, an answer after 3 steps       | 4      | 5      |
+
+**What cannot report is refused before a process starts.** For a rule, a server name or a hook that
+is in the way, the message names `answerBy: 'native'` as the other way out. A schema that does not
+convert to JSON Schema works in neither way, so its message does not. Every schema that converts is
+offered: 52 shapes, and the 189 different schemas that the packages, the standard library, the
+examples, the comparisons and their tests use, were listed to the four versions above. None was left
+out, and the 189 reached the model whole. New is the refusal of an asynchronous refinement, for
+native output too. Zod shows it only while it checks a value, so the runtime lets it check a made-up
+one before the session starts. The value has the right types and nothing more, because Zod runs a
+refinement also beside a broken pattern or length. One value does not reach every branch of a union,
+so a few are still found only when the answer comes, and fail the attempt.
+
+**The doctor offers the tool.** Its argv probe (0040) has the arguments of a typed call, and fails
+when the program does not start the server of the tool.
+
+**A result does not get the agent's last message.** Claude Code ends right after an accepted report
+and has none. A field would be empty for one program and full for the other. Whoever wants prose for
+a person asks for it in the schema, such as in a `summary` field. There it is checked and saved like
+the rest of the answer. The transcript has the closing message of Codex.
+
+**There is no third outcome `needs-input`.** #24 proposed `{ outcome: 'needs-input', question }`
+beside the answer and the refusal. A workflow can say that in its own schema: a union of an answer
+and a question, whose question it passes to `ctx.ask`. The step is complete and its work is saved
+either way, the author decides what a question holds and who answers it, and the tool needs no
+outcome that only some workflows could handle. The recipe is
+[`agent-question`](../../examples/patterns/agent-question.workflow.ts).

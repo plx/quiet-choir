@@ -30,18 +30,20 @@ export interface FixtureCall {
   /** Restrict this rule to a cumulative one-based attempt. */
   readonly attempt?: number;
   /**
-   * Structured output, including null, validated by the workflow's original schema. For a call with
-   * `answerBy: 'report'` it is the one report of the session.
+   * Structured output, including null, validated by the workflow's original schema. For a call that
+   * answers through the report tool, as a typed call does by default, it is the one report of the
+   * session.
    */
   readonly output?: JsonValue;
   /**
-   * The reports of one session in order, for a call with `answerBy: 'report'`: `[bad, good]`
-   * rehearses a correction. A session gets no further report after a final verdict.
+   * The reports of one session in order, for a call that answers through the report tool:
+   * `[bad, good]` rehearses a correction. A session gets no further report after a final verdict.
    */
   readonly reports?: readonly [JsonValue, ...JsonValue[]];
   /**
-   * Raw response text, parsed normally for structured calls. For a call with `answerBy: 'report'` it
-   * is only the agent's last message, so the call fails with kind `no-report`.
+   * Raw response text. For a typed call with `answerBy: 'native'` it is parsed as the answer. For one
+   * that answers through the report tool, as by default, it is only the agent's last message, so the
+   * call fails with kind `no-report`.
    */
   readonly text?: string;
   /** Simulated invocation failure. */
@@ -490,7 +492,7 @@ export class FixtureHarness implements Harness {
       );
     if (fixture?.reports !== undefined && !report)
       throw new ConfigurationError(
-        `The fixture for step ${request.call.stepId} lists reports, which only a call with a schema and answerBy: 'report' makes.`,
+        `The fixture for step ${request.call.stepId} lists reports, but the call makes none: it has no schema, or answerBy: 'native'.`,
       );
     if (report && fixture?.kind === 'declined') await report.decline(fixture.error ?? '');
     else if (fixture?.error !== undefined) {

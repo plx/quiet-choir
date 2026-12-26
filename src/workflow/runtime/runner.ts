@@ -1,6 +1,7 @@
 import {
   HarnessRegistry,
   answersWithoutProgram,
+  reportsByDefault,
   harnessOptions,
   type HarnessAdapters,
   type HarnessConfigurations,
@@ -204,7 +205,7 @@ import {
 import { oldFormatMessage, recordedEngine } from './engine.js';
 import { loadFork, pinnedFork, reuseCandidate, validateFork } from './fork.js';
 import type { ForkOptions, ResumeCheck } from './replay-model.js';
-import { schemaJson } from './schema.js';
+import { assertSynchronous, schemaJson } from './schema.js';
 
 import { z } from 'zod';
 
@@ -876,26 +877,32 @@ function message(error: unknown): string {
   return errorMessage(error);
 }
 
-/** How a call's answer comes back, refusing what its harness cannot do. */
+/**
+ * How a call's answer comes back, refusing what its harness cannot do. `adapter` is absent for a step
+ * that only replays, and when none is configured; no session starts then.
+ */
 function resolveAnswerBy(
-  harness: string,
-  native: boolean,
-  { capabilities }: HarnessDeclaration,
+  { name, capabilities }: HarnessDeclaration,
   structured: boolean,
   requested: unknown,
+  adapter: Harness | undefined,
 ): AnswerBy {
   const answerBy = answerBySchema.optional().safeParse(requested);
   if (!answerBy.success) throw new Error("answerBy must be 'report' or 'native'.");
   // A call without a schema has no answer to report, whatever it asks for.
   if (!structured) return 'native';
+  const builtIn = name === 'claude' || name === 'codex';
   const tool = capabilities.structuredOutput === 'tool';
-  if (answerBy.data === 'report' && !tool && !native)
+  if (answerBy.data === 'report' && !tool && !builtIn)
     throw new Error(
-      `Harness ${harness} does not support answerBy: 'report'; its adapter must declare structuredOutput: 'tool'.`,
+      `Harness ${name} does not support answerBy: 'report'; its adapter must declare structuredOutput: 'tool'.`,
     );
   if (answerBy.data === 'native' && tool)
-    throw new Error(`Harness ${harness} returns answers only as reports; remove answerBy.`);
-  return answerBy.data ?? (tool ? 'report' : 'native');
+    throw new Error(`Harness ${name} returns answers only as reports; remove answerBy.`);
+  if (answerBy.data !== undefined) return answerBy.data;
+  return tool || (builtIn && adapter !== undefined && reportsByDefault(adapter))
+    ? 'report'
+    : 'native';
 }
 
 /** How many tools a program says it refused, when its attempt ended in an error; null is unknown. */
@@ -3555,13 +3562,7 @@ export async function runWorkflow<
             ) as {
               options: RoleRequest<TOptions> & JsonValue;
             };
-            answerBy = resolveAnswerBy(
-              harness,
-              native,
-              registration,
-              structured,
-              data.options.answerBy,
-            );
+            const requestedAnswer = data.options.answerBy;
             // The runtime's own policy: it never reaches the request, its identity or an adapter.
             Reflect.deleteProperty(data.options, 'answerBy');
             if (native) validateAgentOptions(harness, data.options, false);
@@ -3610,6 +3611,7 @@ export async function runWorkflow<
               if (!(cause instanceof ConfigurationError)) throw cause;
               adapter = undefined;
             }
+            answerBy = resolveAnswerBy(registration, structured, requestedAnswer, adapter);
             // Record and pass on only the limits the harness declares, keyed on its registration
             // so records do not depend on adapter availability (replay, rehearsal).
             const limitKeys = agentLimitKeys(harness, Object.keys(shape));
@@ -3688,6 +3690,7 @@ export async function runWorkflow<
               },
               `Step "${id}" agent request`,
             ) as unknown as HarnessRequestInput<ClaudeOptions & CodexOptions>;
+            if (structured && !replayOnly) assertSynchronous(schema, request.outputSchema);
           } catch (cause) {
             throw new Error(`Step ${id}: ${message(cause)}`, { cause });
           }

@@ -18,7 +18,8 @@ if (decision.approved) await applyPlan(ctx, plan);
 Keep plan creation, approval, and application in the same run. A resumed workflow reuses the saved
 plan and answer. Changing input to start a separate “apply” run can create a different plan. See the
 runnable [human-review recipe](../examples/patterns/human-review.workflow.ts), and the Workflow
-Lab's bootstrap and SDLC acceptance ports.
+Lab's bootstrap and SDLC acceptance ports. An agent can ask too: see
+[let the agent ask a question](harness-controls.md#let-the-agent-ask-a-question).
 
 ## Question identity
 

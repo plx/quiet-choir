@@ -99,11 +99,16 @@ assertCompleted(run);
 console.log(run.output.label);
 ```
 
-This fake harness performs no paid calls. Use `new CliHarness()` for real installed CLIs. Its
-options are `claudeBinary`, `codexBinary`, `maxRetainedBytes` (default 8 MiB), `maxStreamBytes`
-(default 1 GiB), legacy `maxOutputBytes` (retention alias), and `killGraceMs` (default 3000 ms
-between SIGTERM and SIGKILL). Those adapter settings are not automatically added to the workflow
-fingerprint; account for semantic changes in your version or caller-supplied fingerprint.
+This fake harness performs no paid calls. It has no `kind`, so the typed call asks it for native
+output: JSON text for `request.outputSchema`. An adapter that hands typed answers to
+`invocation.report` instead, as `CliHarness` does, sets `kind: 'cli'`, and a wrapper around
+`CliHarness` forwards its kind ([the report tool](agent-calls.md#answers-checked-in-the-session)).
+The kinds `'fixture'` and `'dry-run'` get report calls too, so do not borrow them for a fake that
+returns JSON text. Use `new CliHarness()` for real installed CLIs. Its options are `claudeBinary`,
+`codexBinary`, `maxRetainedBytes` (default 8 MiB), `maxStreamBytes` (default 1 GiB), legacy
+`maxOutputBytes` (retention alias), and `killGraceMs` (default 3000 ms between SIGTERM and SIGKILL).
+Those adapter settings are not automatically added to the workflow fingerprint; account for semantic
+changes in your version or caller-supplied fingerprint.
 
 For CLI rehearsals, use `--harness fixture:./fixtures.json` or `--dry-run`; no embedding wrapper is
 needed. The public `FixtureHarness` accepts the same ordered fixture rules. `CliHarness.plan()`
@@ -114,11 +119,13 @@ Adapter kinds are persisted outside identity; switching them on resume/fork need
 
 ## Keep raw responses when local validation fails
 
-This decorator logs a completed adapter response before core JSON/Zod validation. It forwards kind,
-metadata, project instruction detection, policy defaults, cancellation, and process registration
-unchanged. A logging failure is best effort: it cannot invalidate an already completed external
-call. Use a private absolute log path outside the worktree; new files use mode 0600 (existing
-permissions are not changed).
+This decorator logs a completed adapter response before core JSON/Zod validation. That has the
+answer of a text call and of one with `answerBy: 'native'`. An agent that reports hands its answer
+to `invocation.report` instead, and the run record keeps the last refused report as the `response`
+of the attempt, so nothing needs logging there. It forwards kind, metadata, project instruction
+detection, policy defaults, cancellation, and process registration unchanged. A logging failure is
+best effort: it cannot invalidate an already completed external call. Use a private absolute log
+path outside the worktree; new files use mode 0600 (existing permissions are not changed).
 
 <!-- skills-check: example logging-harness -->
 

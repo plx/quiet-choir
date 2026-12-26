@@ -893,7 +893,8 @@ async function toolUseRun(
     async run(ctx) {
       const reader: Agent = ctx.roster.Reader;
       if (structured) {
-        const options = { prompt: 'answer', schema: z.object({ answer: z.string() }) };
+        const schema = z.object({ answer: z.string() });
+        const options = { prompt: 'answer', schema, answerBy: 'native' } as const;
         return JSON.stringify(
           role === 'reader'
             ? await reader.value('task', options)
@@ -1018,7 +1019,7 @@ it('counts a Claude tool_use block once, even when its ID repeats, and does not 
   expect(finished[0]).not.toHaveProperty('warnings');
 });
 
-it('does not count the synthetic StructuredOutput tool of a structured Claude call', async ({
+it("does not count the synthetic StructuredOutput tool of a Claude call with answerBy 'native'", async ({
   stateDir,
   runs,
 }) => {

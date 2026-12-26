@@ -10,7 +10,12 @@ import type {
   BuiltinHarnessRequestInput as HarnessRequestInput,
 } from '../harness-kit.js';
 import { childEnvironment } from './environment.js';
-import { effortValues, codexEffortValues, permissionModeValues } from '../harness-kit.js';
+import {
+  effortValues,
+  codexEffortValues,
+  permissionModeValues,
+  serveReport,
+} from '../harness-kit.js';
 import { prepareInvocation } from './invocation.js';
 import { runProcess, type ProcessResult } from './process.js';
 import { parseClaude, parseCodex } from './protocol.js';
@@ -337,12 +342,8 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             ? {
                 harness,
                 cwd: directory,
-                outputSchema: {
-                  type: 'object',
-                  properties: { ok: { type: 'boolean' } },
-                  required: ['ok'],
-                  additionalProperties: false,
-                },
+                // The answer comes back through the report tool.
+                outputSchema: null,
                 options: {
                   prompt: '',
                   model: invalidModel,
@@ -369,12 +370,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             : {
                 harness,
                 cwd: directory,
-                outputSchema: {
-                  type: 'object',
-                  properties: { ok: { type: 'boolean' } },
-                  required: ['ok'],
-                  additionalProperties: false,
-                },
+                outputSchema: null,
                 options: {
                   prompt: '',
                   sandbox: 'workspace-write',
@@ -401,7 +397,26 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
                   extraArgs: ['--strict-config'],
                 },
               };
-        const invocation = await prepareInvocation(request, signal);
+        // A typed call answers through the report tool, so the probe offers it too. Nobody waits for a
+        // report: no request to the model succeeds, so no agent makes one.
+        const reports = join(directory, 'report');
+        await mkdir(reports, { mode: 0o700 });
+        const refuse = () =>
+          Promise.resolve({ accepted: false, final: true, message: 'This is only a probe.' });
+        const server = await serveReport(
+          { directory: reports, submit: refuse, decline: refuse },
+          {
+            schema: {
+              type: 'object',
+              properties: { ok: { type: 'boolean' } },
+              required: ['ok'],
+              additionalProperties: false,
+            },
+            describeSchema: harness === 'codex',
+          },
+        );
+        await server.close();
+        const invocation = await prepareInvocation(request, signal, undefined, reports);
         try {
           // Deliberately invalid effort is possible only in this diagnostic, after ordinary validation.
           if (harness === 'codex') {
@@ -414,6 +429,12 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
             );
             if (index < 0) throw new Error('Doctor could not locate the adapter effort argument.');
             invocation.args[index] = 'model_reasoning_effort="bogus"';
+            // Codex 0.157.1 does not know this limit yet. It ignores the key in a call, and refuses it
+            // under the --strict-config of this probe.
+            const limit = invocation.args.findIndex((arg) =>
+              arg.startsWith('mcp_servers.quiet-choir.tool_input_schema_max_bytes='),
+            );
+            if (limit > 0) invocation.args.splice(limit - 1, 2);
           }
           const env = {
             ...childEnvironment(request.options.env, undefined).env,
@@ -425,7 +446,7 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
               ? result
               : { ...result, stderr: result.stderr.replace(codexProbeNotices, '') };
           const parsed =
-            harness === 'claude' ? parseClaude(exact.stdout, true) : parseCodex(exact.stdout);
+            harness === 'claude' ? parseClaude(exact.stdout, false) : parseCodex(exact.stdout);
           rejection = parsed.kind === 'failure' ? parsed.failure.reason : '';
           const status = parsed.kind === 'failure' ? parsed.failure.apiStatus : null;
           const apiCode = parsed.kind === 'failure' ? (parsed.failure.apiCode ?? null) : null;
@@ -471,10 +492,11 @@ export async function probeHarnessContracts(options: DoctorOptions = {}): Promis
               : codexRejection !== null);
           // Retain earlier harness failures rather than allowing a later successful probe to erase them.
           zeroInference = zero && previousZeroInference;
+          const offered = server.listed();
           return {
-            ok: zero && exact.code === 1 && exact.signal === null && !warning(exact),
+            ok: zero && offered && exact.code === 1 && exact.signal === null && !warning(exact),
             message: zero
-              ? `Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ` (sentinel model${chatgptAccount ? '; ChatGPT-account sign-in' : ''})` : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
+              ? `${offered ? '' : 'The program did not start the report tool, through which a typed call answers. '}Verified pre-inference rejection${codexRejection === null ? '' : codexRejection === 'model' ? ` (sentinel model${chatgptAccount ? '; ChatGPT-account sign-in' : ''})` : ' (invalid effort)'} with zero reported spend${warning(exact) ? `; process/stderr warning: ${[...exact.warnings, exact.stderr.slice(-1024)].filter(Boolean).join('; ')}` : ''}.`
               : `Expected zero-cost ${harness === 'claude' ? '404 invalid model' : '400 invalid effort or 400/404 unknown sentinel model'}; received ${parsed.kind === 'failure' ? rejection : parsed.kind}${exact.stderr ? `; stderr: ${exact.stderr.slice(-1024)}` : ''}`,
           };
         } finally {

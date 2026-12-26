@@ -44,6 +44,12 @@ const response = {
   usage: { inputTokens: 2, outputTokens: 3, costUsd: null },
 };
 
+/** The answer of an adapter that stands in for a built-in one: a report, when the call asks for it. */
+const answering: Harness['invoke'] = async (_request, { report }) => {
+  await report?.submit(JSON.parse(response.text));
+  return response;
+};
+
 describe('durable TypeScript workflows', () => {
   it('infers schema types, validates input before effects, and preserves typed output', async () => {
     const options = await setup();
@@ -216,7 +222,7 @@ describe('durable TypeScript workflows', () => {
     });
     await expect(runWorkflow(definition, options)).rejects.toThrow('No harness');
     expect((await readRun(options)).harness).toEqual({ kind: 'none', previousKinds: [] });
-    const invoke = vi.fn<Harness['invoke']>().mockResolvedValue(response);
+    const invoke = vi.fn<Harness['invoke']>(answering);
     const result = await runWorkflow(definition, {
       ...options,
       resume: true,
@@ -242,7 +248,7 @@ describe('durable TypeScript workflows', () => {
       if (pause) throw new Error('pause');
       return agent.output.answer;
     });
-    const invoke = vi.fn<Harness['invoke']>().mockResolvedValue(response);
+    const invoke = vi.fn<Harness['invoke']>(answering);
     const fixture = { kind: 'fixture', invoke };
     await expect(runWorkflow(definition, { ...options, harness: fixture })).rejects.toThrow(
       'pause',
@@ -279,7 +285,7 @@ describe('durable TypeScript workflows', () => {
       if (pause) throw new Error('pause');
       return agent.output.answer;
     });
-    const invoke = vi.fn<Harness['invoke']>().mockResolvedValue(response);
+    const invoke = vi.fn<Harness['invoke']>(answering);
     await expect(
       runWorkflow(definition, { ...options, harness: { kind: 'fixture', invoke } }),
     ).rejects.toThrow('pause');
@@ -318,7 +324,7 @@ describe('durable TypeScript workflows', () => {
         if (state.pause) throw new Error('pause');
         return agent.output.answer;
       });
-      const invoke = vi.fn<Harness['invoke']>().mockResolvedValue(response);
+      const invoke = vi.fn<Harness['invoke']>(answering);
       return { options, state, definition, invoke, cli: { kind: 'cli', invoke } };
     }
     async function checkpointBytes(options: { stateDir: string; runId: string }) {

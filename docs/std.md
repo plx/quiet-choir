@@ -174,7 +174,8 @@ const Ticket = std.types.Task.extend({ owner: z.string().min(1) });
 const Input = z.object({ rounds: std.types.limit(3, 10) });
 ```
 
-The agent-output schemas follow rules that both harnesses' structured output accepts:
+The agent-output schemas follow rules that the native structured output of both harnesses accepts
+too, so a call may answer [either way](harness-controls.md#when-native-output-is-the-better-choice):
 
 - The root is an object; wrap a list with `listOf`.
 - Every property is required. Absence is `.nullable()`, as in `Finding.line` or `Citation.quote`.
@@ -528,8 +529,8 @@ as Chinese, Japanese or Thai, a quote matches anywhere, but it still cuts no num
 
 A match proves that the words are in the source, not that they mean what the claim says: the quote
 "sync lost my data" matches "I would not say sync lost my data", and "5 degrees or less" matches "-5
-degrees or less". To refuse a reply with an invented quote, refine the field; the agent does not see
-a refinement, so ask for exact quotes in the prompt too:
+degrees or less". To refuse a reply with an invented quote, refine the field. The agent reads a
+refinement only when its report has broken it, so ask for exact quotes in the prompt too:
 
 ```ts
 const Claim = std.types.Citation.extend({

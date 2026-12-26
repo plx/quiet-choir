@@ -51,6 +51,15 @@ const Plan = z
   });
 const items = (...ids) => ({ items: ids.map((id) => ({ id })) });
 const good = items('T1');
+/** The schema of examples/patterns/agent-question.workflow.ts. */
+const Reply = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('plan'), steps: z.array(z.string()) }),
+  z.object({
+    kind: z.literal('question'),
+    question: z.string().regex(/^(?=.*\S).{1,1024}$/u, 'must be one line, at most 1024 long'),
+    findings: z.string(),
+  }),
+]);
 /** The report tools as the scripted model names them. */
 const calls = (program) => {
   const tool = (name, input) =>
@@ -58,6 +67,11 @@ const calls = (program) => {
   return {
     report: (result) => tool('report', { result }),
     decline: (reason) => tool('decline', { reason }),
+    /** The answer as the program's own structured output. */
+    native: (result) =>
+      program === 'claude'
+        ? { tool: 'StructuredOutput', input: result }
+        : { text: JSON.stringify(result) },
     shell: (command) =>
       program === 'claude'
         ? { tool: 'Bash', input: { command, description: 'x' } }
@@ -144,7 +158,8 @@ async function run(
     run: (ctx) =>
       ctx[program].value('call', {
         prompt: 'Do the task.',
-        ...(schema === null ? {} : { schema, answerBy: 'report' }),
+        // No answerBy: the report tool is the default.
+        ...(schema === null ? {} : { schema }),
         onError: 'return',
         timeoutMs: 120_000,
         ...(program === 'claude'
@@ -642,6 +657,98 @@ const cases = {
       const perToken = first.usage.costUsd / first.usage.outputTokens;
       assert(Math.abs(second.usage.costUsd / second.usage.outputTokens - perToken) < 1e-9);
     }
+  },
+  /**
+   * A step whose last session answered natively goes on with the tool, and the other way round, as
+   * after a change of the default. The new session has the old conversation, has only its own way to
+   * answer, and hears which rules the answer of the last one broke.
+   */
+  async 'continues-other-way'(program, { report, native, shell }) {
+    const work =
+      program === 'claude'
+        ? { tools: ['Bash'], allowedTools: ['Bash(*)'] }
+        : { sandbox: 'workspace-write' };
+    const ways = {
+      report: { answer: report, options: {}, told: /Your last report breaks these rules/u },
+      native: {
+        answer: native,
+        options: { answerBy: 'native' },
+        told: /Your last answer breaks these rules/u,
+      },
+    };
+    // Newer versions of Claude Code keep the definition of a tool that is gone, and tell the agent so.
+    const withdrawn = /do not call these tools:[^"]*mcp__quiet-choir__report/u;
+    const offersTool = (request) =>
+      request.offered.some(({ name }) => /report$/u.test(name)) && !withdrawn.test(said(request));
+    const asksNatively = ({ offered, body }) =>
+      offered.some(({ name }) => name === 'StructuredOutput') || body.text?.format !== undefined;
+    for (const [before, after] of [
+      ['native', 'report'],
+      ['report', 'native'],
+    ]) {
+      const name = `continues-${before}-${after}`;
+      const wrong = ways[before].answer(items('T9'));
+      const first = await run(program, name, {
+        // A wrong native answer ends its session. After a refused report the agent stops here.
+        script: [shell('echo x >> work.txt'), wrong, { hang: true }],
+        options: { ...work, ...ways[before].options, onError: 'throw' },
+        interrupt: before === 'report',
+      });
+      assert.equal(first.run.status, before === 'report' ? 'suspended' : 'failed');
+      const { run: result, requests } = await run(program, name, {
+        script: [ways[after].answer(good), { text: 'Bye.' }],
+        options: { ...work, ...ways[after].options, onError: 'throw' },
+        resume: true,
+      });
+      assert.deepEqual(result.output, good);
+      assert.equal(attempt(result).continues?.attempt, 1);
+      const [sent] = requests;
+      assert.match(said(sent), /echo x >> work\.txt/u);
+      assert.match(said(sent), ways[before].told);
+      assert.match(said(sent), /items\.0\.id: T9 should be numbered T1/u);
+      assert.match(
+        said(sent),
+        after === 'report' ? /then call report/u : /then give your final answer/u,
+      );
+      assert.equal(offersTool(sent), after === 'report');
+      assert.equal(asksNatively(sent), after === 'native');
+    }
+  },
+  /** What the tool costs: no request more on Claude Code, and one more for each report on Codex. */
+  async requests(program, { report, native, shell }) {
+    const options =
+      program === 'claude'
+        ? { tools: ['Bash'], allowedTools: ['Bash(*)'] }
+        : { sandbox: 'workspace-write' };
+    for (const steps of [0, 3]) {
+      const work = Array(steps).fill(shell('echo x'));
+      const count = async (name, answer, more) => {
+        const { run: result, requests } = await run(program, `${name}-${steps}`, {
+          script: [...work, answer, { text: 'Bye.' }],
+          options: { ...options, ...more },
+        });
+        assert.deepEqual(result.output, { ok: true, value: good });
+        return requests.length;
+      };
+      assert.equal(await count('native', native(good), { answerBy: 'native' }), steps + 1);
+      assert.equal(await count('tool', report(good)), steps + (program === 'claude' ? 1 : 2));
+    }
+  },
+  /** The recipe of an agent that may answer or ask: a union at the root, checked in the session. */
+  async 'answer-or-question'(program, { report }) {
+    const question = { kind: 'question', question: 'Keep the\nold name?', findings: 'Two names.' };
+    const asked = { ...question, question: 'Keep the old name?' };
+    const { run: result, requests } = await run(program, 'answer-or-question', {
+      schema: Reply,
+      script: [report(question), report(asked), { text: 'Bye.' }],
+    });
+    assert.deepEqual(result.output, { ok: true, value: asked });
+    assert.match(said(requests[1]), /question: must be one line/u);
+    const { run: answered } = await run(program, 'answer', {
+      schema: Reply,
+      script: [report({ kind: 'plan', steps: ['Rename it.'] }), { text: 'Bye.' }],
+    });
+    assert.deepEqual(answered.output, { ok: true, value: { kind: 'plan', steps: ['Rename it.'] } });
   },
   /** A retry of a call without a schema, after its time limit. */
   async 'continues-text'(program, { shell }) {

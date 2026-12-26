@@ -104,7 +104,7 @@ it.each(schemaMatrix.filter((entry) => entry.rules.length > 0))(
 );
 
 it.each(schemaMatrix.filter((entry) => !isCompatRejected(entry)))(
-  'executes and validates $name through the default compat adapter',
+  "executes and validates $name through the compat adapter with answerBy 'native'",
   async ({ schema, wire, output }) => {
     const { binary, directory } = await binaryFor(wire);
     const resultSchema: z.ZodType = schema;
@@ -114,8 +114,12 @@ it.each(schemaMatrix.filter((entry) => !isCompatRejected(entry)))(
       input: z.null(),
       output: resultSchema,
       async run(ctx) {
-        return (await ctx.codex.object('answer', { prompt: 'fixture', schema: resultSchema }))
-          .output;
+        const result = await ctx.codex.object('answer', {
+          prompt: 'fixture',
+          schema: resultSchema,
+          answerBy: 'native',
+        });
+        return result.output;
       },
     });
     const result = await runWorkflow(workflow, {
@@ -320,7 +324,8 @@ it('preserves original validation and refuses tuples in compatibility mode befor
     input: z.null(),
     output: schema,
     async run(ctx) {
-      return (await ctx.codex.object('answer', { prompt: 'fixture', schema })).output;
+      const call = { prompt: 'fixture', schema, answerBy: 'native' } as const;
+      return (await ctx.codex.object('answer', call)).output;
     },
   });
   await expect(

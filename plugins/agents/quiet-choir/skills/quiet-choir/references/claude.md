@@ -76,14 +76,16 @@ and what it refuses.
 
 ## Structured output and errors
 
-With the default `answerBy: 'native'`, object calls require an object-root schema and pass its JSON
-Schema through `--json-schema`, which has no refinements;
-[`answerBy: 'report'`](agent-calls.md#answers-checked-in-the-session) checks those in the session.
-Successful terminal `result` envelopes have `subtype: success` and no `is_error: true`. Text calls
-read `result`; object calls require `structured_output`. The runtime parses and validates output
-against the original Zod schema. Native events are consumed as they arrive, including events after
-`result`; `--progress` displays bounded activity before exit. `onPermissionDenied: 'fail'` rejects
-reported denials and lists the denied tools. The default warns and preserves the evidence.
+Object calls hand in their answer
+[through the report tool](agent-calls.md#answers-checked-in-the-session): the adapter adds an MCP
+server and two hooks to those of the call, and Claude Code ends right after an accepted report. With
+`answerBy: 'native'` they require an object-root schema instead, pass its JSON Schema, which has no
+refinements, through `--json-schema`, and require `structured_output` in the result. Successful
+terminal `result` envelopes have `subtype: success` and no `is_error: true`. Text calls read
+`result`. The runtime parses and validates output against the original Zod schema. Native events are
+consumed as they arrive, including events after `result`; `--progress` displays bounded activity
+before exit. `onPermissionDenied: 'fail'` rejects reported denials and lists the denied tools. The
+default warns and preserves the evidence.
 
 The adapter parses stdout on both zero and nonzero normal exits. Saved errors retain reported
 reasons, subtype, terminal reason, and API status when available, plus the exit code and bounded

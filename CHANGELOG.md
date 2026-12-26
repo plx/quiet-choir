@@ -2,6 +2,31 @@
 
 ## Unreleased — 0.0.0 prototype
 
+- Let the agent hand in every typed answer of Claude Code and Codex through the report tool, which
+  checks it in the session (#24; amends ADR 0071). `answerBy: 'report'` is now the default. A paid
+  test had to show first that real agents use the tool: 10 of 10 calls were accepted, each after one
+  refused report that the agent corrected in the same session.
+  - **What you may have to change.** `answerBy: 'native'` on a call keeps the program's own
+    structured output. Use it for many short Codex calls with a simple schema, because on Codex each
+    report costs one more request to the model (on Claude Code none). A role whose `disallowedTools`
+    take the tool away, such as `mcp__*`, and a Codex `config` with `hooks` are now refused for a
+    typed call before anything starts; the message names both ways out. In a fixture file, `text` is
+    no longer the answer of a typed call: use `output`. An adapter of your own in the place of
+    Claude Code or Codex, such as a fake in your tests, now gets report calls when its `kind` is
+    `'cli'`, `'fixture'` or `'dry-run'`: hand the answer to `invocation.report`, or give it another
+    `kind` or none. The Codex option `structuredOutput` now needs `answerBy: 'native'` on the call;
+    without it, the option has no effect.
+  - No step identity changes. Finished steps replay, and an unfinished step goes on with its last
+    session, whichever way that one answered.
+  - `CliHarness`, `ClaudeAdapter`, `CodexAdapter`, fixtures and dry runs have the new default. Your
+    own adapter in their place still gets `'native'` calls when it has no `kind` or one of its own.
+  - Most schemas with an asynchronous refinement are refused before the agent starts. Before, the
+    call failed after the agent had done its work.
+  - `configuration doctor` offers the report tool in its argv probe, and fails the check when the
+    program does not start it.
+  - The guide says when native output is the better choice, and the new recipe
+    [`agent-question`](examples/patterns/agent-question.workflow.ts) lets an agent ask a person
+    instead of guessing, with a union in its own schema and `ctx.ask`.
 - Go on with the last session of an agent call with a `worktree`, and of a Codex call with
   `instructions: 'none'` (#23; amends ADR 0074, 0022 and 0031). Both started again before.
   - **A `worktree` call goes on in the checkout that the session left**, with every file as it was.

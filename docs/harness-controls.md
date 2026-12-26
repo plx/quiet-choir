@@ -167,18 +167,19 @@ long silent reasoning ends the same way on every retry, so a too-small deadline 
 retries into repeated failures.
 
 Each attempt's `diagnostics.toolUses` counts tool calls from the parsed stream (not from the lossy
-progress events): Claude assistant `tool_use` blocks by ID, without the `StructuredOutput` tool that
-carries structured output, and distinct Codex `command_execution`, `file_change`, `mcp_tool_call`
-and `web_search` items, counted from the header when the parser skips an oversized line. Codex
-0.180.0 also shows a `tool_call` item for each tool without an item type of its own, such as
-`view_image`, and that counts too; older versions show nothing for those tools. A Codex
-`tool_search`, which only finds a deferred MCP tool, does not count; the call that follows does. The
-`mcp_tool_call`, `tool_call` and `web_search` item shapes are pinned by the captures in
-`test/fixtures/harness-tools/`. A skipped oversized Claude assistant line leaves a zero count
-unknown (`null`). When the entry's `expectsToolUse` is true and a completed attempt reports
-`toolUses: 0`, the step records a `no-tool-use` warning, which the completed `agent.finished` event
-carries in `warnings` and the CLI logs at warn level ([roster](roster.md#recovery-and-diagnostics)).
-The warning never fails the attempt.
+progress events): Claude assistant `tool_use` blocks by ID, and distinct Codex `command_execution`,
+`file_change`, `mcp_tool_call` and `web_search` items, counted from the header when the parser skips
+an oversized line. The calls that hand in the answer do not count: those of the report tool on
+either program, and Claude's `StructuredOutput` with `answerBy: 'native'`. Codex 0.180.0 also shows
+a `tool_call` item for each tool without an item type of its own, such as `view_image`, and that
+counts too; older versions show nothing for those tools. A Codex `tool_search`, which only finds a
+deferred MCP tool, does not count; the call that follows does. The `mcp_tool_call`, `tool_call` and
+`web_search` item shapes are pinned by the captures in `test/fixtures/harness-tools/`. A skipped
+oversized Claude assistant line leaves a zero count unknown (`null`). When the entry's
+`expectsToolUse` is true and a completed attempt reports `toolUses: 0`, the step records a
+`no-tool-use` warning, which the completed `agent.finished` event carries in `warnings` and the CLI
+logs at warn level ([roster](roster.md#recovery-and-diagnostics)). The warning never fails the
+attempt.
 
 Custom adapters own both features. A `HarnessRequest` carries the resolved `idleTimeoutMs` in its
 options when the adapter's option schema has that key (`defineHarness` adds it); pass it to
@@ -190,33 +191,45 @@ unknown and nothing warns. See
 
 ## Answers through the report tool
 
-A call with a `schema` can say how its answer comes back
+On Claude Code and Codex the agent hands in the answer of a call with a `schema` through a tool
 ([ADR 0071](decisions/0071-answer-through-a-report-tool.md)):
 
 ```ts
-const plan = await ctx.claude.value('plan', { prompt, schema: Plan, answerBy: 'report' });
+const plan = await ctx.claude.value('plan', { prompt, schema: Plan });
 ```
 
-`answerBy: 'native'`, the default, uses the program's own structured output. The program checks the
-answer against the JSON Schema only. Refinements (`refine`, `superRefine`) run after the session has
-ended, and a failure then costs another attempt.
+It gets an MCP server, `quiet-choir`, with two tools:
 
-`answerBy: 'report'` gives the agent an MCP server, `quiet-choir`, with two tools:
-
-- `report({ result })` hands in the answer. The original Zod schema checks it at once. A refused
-  report lists one `path: message` line per broken rule, and the agent corrects it in the same
-  session.
+- `report({ result })` hands in the answer. The original Zod schema checks it at once, refinements
+  (`refine`, `superRefine`) included. A refused report lists one `path: message` line per broken
+  rule, and the agent corrects it in the same session.
 - `decline({ reason })` says that the task cannot be done.
 
-Both the server and the tools tell the agent what to do, so the prompt needs no change. A text call
-ignores the option. It is policy: it is not part of the step's identity, and a finished step replays
-whatever it says.
+Both the server and the tools tell the agent what to do, so the prompt needs no change.
+
+`answerBy: 'native'` uses the program's own structured output instead. The program checks the answer
+against the JSON Schema only. Refinements run after the session has ended, and a failure then costs
+another attempt. See
+[when native output is the better choice](#when-native-output-is-the-better-choice).
+
+`answerBy` is an option of a call, also of one through a roster entry or a bound agent; the entry
+and `bind` cannot set it. A text call ignores it. It is policy: it is not part of the step's
+identity, and a finished step replays whatever it says. An unfinished step goes on with its last
+session in either way, also when the last session used the other one.
+
+The tool is the default with `CliHarness`, `ClaudeAdapter` and `CodexAdapter`, and with the fixtures
+and dry runs that stand in for them. An adapter of your own in the place of Claude Code or Codex may
+not know how to offer it, and only its `kind` says so. With the kind `'cli'`, `'fixture'` or
+`'dry-run'` it stands in for one of these and gets report calls. With another `kind`, or none, it
+gets `'native'` calls, unless the call asks for the tool. Registered harnesses do what they declare.
 
 A schema may have any root, such as a list, and may have tuples, records, loose objects and untyped
 values on both programs. It must still convert to JSON Schema, because that is what the agent reads:
-with a transform, a class value, a map, a date or a bigint the call fails before the agent starts.
-Its refinements must be synchronous. A report that an asynchronous one should check cannot be
-judged, and the attempt fails.
+with a transform, a class value, a map, a date or a bigint the call fails before the agent starts,
+also with `answerBy: 'native'`. Its refinements must be synchronous. To find an asynchronous one
+before the agent starts, quiet-choir checks one made-up value, and the call fails then too. That
+finds most of them, but not, for example, one in a later branch of a union. Then nobody can judge
+the report, and the attempt fails.
 
 | Limit                          | Value                                                             |
 | ------------------------------ | ----------------------------------------------------------------- |
@@ -225,14 +238,19 @@ judged, and the attempt fails.
 | Time after the final verdict   | 60 seconds, then quiet-choir stops the program; the answer counts |
 | Lines in a refusal             | 20, of 300 characters each                                        |
 
-| How the session ends                                   | Outcome of the attempt                                                                     |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| An accepted report                                     | Success, even if the program then hangs or fails: a step warning. One exception is below   |
-| `decline`                                              | Kind `declined`, with the reason as the message; never retried                             |
-| The last report was refused                            | Kind `schema`; the attempt keeps the report as `response` and the rules it broke           |
-| No report                                              | Kind `no-report`; the attempt keeps the agent's last message as `response`                 |
-| The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome |
-| A time, turn or dollar limit before an accepted report | That limit's own kind                                                                      |
+| How the session ends                                   | Outcome of the attempt                                                                          |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| An accepted report                                     | Success, even if the program then hangs or fails: a step warning. One exception is below        |
+| `decline`                                              | Kind `declined`, with the reason as the message; never retried                                  |
+| The last report was refused                            | Kind `schema`; the attempt keeps the report as `response` and the rules it broke                |
+| No report                                              | Kind `no-report`; the attempt keeps the agent's last message as `response`                      |
+| The agent never got the tool                           | Kind `configuration`; the session is stopped, and the failure is never saved as an outcome      |
+| A time, turn or dollar limit before an accepted report | That limit's own kind                                                                           |
+| The run was cancelled or interrupted                   | Before an accepted report: no answer, and a resume goes on with the session. After one: success |
+
+The first accepted report or refusal stands, and the agent cannot revise it. What the agent still
+does before the program has ended is part of the call: the files of a `worktree` are captured after
+that.
 
 Another attempt would most likely end the same way, so `retry` repeats kinds `schema` and
 `no-report` of an agent call only when `retry.on` names them. It then
@@ -245,28 +263,93 @@ accepted report counts only when the program ended well or had already said the 
 killed or crashed before that, its own error is the outcome, such as kind `timeout`, and a step
 warning says why the report does not count. The attempt keeps the report.
 
-The agent's last message is not in the result of a call that reports, not even of `object`. The
-transcript has it.
+The agent's last message is not in the result of a call that reports, not even of `object`. Claude
+Code ends right after an accepted report and has none; the transcript has that of Codex. If a person
+should read some prose, ask for it in the schema, such as in a `summary` field. There it is checked
+and saved with the answer.
 
 The verdict is in the run record before the agent reads "Accepted": see `report` in the attempt's
 history. So a report can outlive its session: see
 [what a resume does with a saved report](#what-a-resume-does-with-a-saved-report).
 
 A subagent sees the tools too, but its report is refused and does not count. Claude Code ends right
-after an accepted report. Codex asks its model once more, so each of its report calls costs one
-extra request. On Claude Code a refused report and a reminder use a turn each, so leave room in
-`maxTurns`.
+after an accepted report. On Claude Code a refused report and a reminder use a turn each, so leave
+room in `maxTurns`.
 
 The call is refused before any process starts when it could not work: a `disallowedTools` rule that
 takes the tool away, such as `mcp__*`, an MCP server of your own named `quiet-choir`, or a Codex
-`config` with `hooks`. Your other servers, hooks and agent definitions stay. `disableAllHooks` in
-the settings switches off the reminder too; the agent then hears of the rule only from the tools
+`config` with `hooks`. The message says what is in the way, and names `answerBy: 'native'` as the
+other way out. Your other servers, hooks and agent definitions stay. `disableAllHooks` in the
+settings switches off the reminder too; the agent then hears of the rule only from the tools
 themselves.
 
 `npm run build && npm run test:contract:report` runs the installed Claude Code and Codex through
 these cases against a scripted model on this machine, with fake keys and at no cost. Run it before
 you widen the tested range of either program. `npm run experiment:report` asks real models instead,
-and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)).
+and costs money (see [CONTRIBUTING.md](../CONTRIBUTING.md#paid-experiments)). The maintainer's run
+of 26 December 2026 made the tool the default: 10 of 10 calls were accepted, each after one refused
+report that the agent corrected.
+
+### When native output is the better choice
+
+Requests to the model, counted with a scripted model on Claude Code 2.1.283 and 2.1.358 and Codex
+0.157.1 and 0.180.0:
+
+|                                      | `answerBy: 'native'` | Report tool |
+| ------------------------------------ | -------------------- | ----------- |
+| Claude Code, an answer at once       | 1                    | 1           |
+| Claude Code, an answer after 3 steps | 4                    | 4           |
+| Codex, an answer at once             | 1                    | 2           |
+| Codex, an answer after 3 steps       | 4                    | 5           |
+
+On Claude Code the tool costs no request more, and no turn more. Codex asks its model once more
+after each report, with the whole conversation, most of which the model's cache can serve. That is
+little for a long session. It doubles the requests of a short one. So use `answerBy: 'native'` for
+many short Codex calls with a simple schema, such as one that sorts each of 500 lines into a class:
+
+```ts
+const { label } = await ctx.codex.value(`sort/${index}`, {
+  prompt: `Which class is this line?\n${line}`,
+  schema: z.object({ label: z.enum(['bug', 'question', 'other']) }),
+  answerBy: 'native',
+});
+```
+
+Say it on each such call, because a roster entry and `bind` do not take `answerBy`. The Codex option
+`structuredOutput` counts only on such a call. On one that reports it has no effect, also when the
+roster entry sets it.
+
+Keep the tool when the schema has refinements, or a shape that native output cannot take: a list or
+a union at the root on Claude Code, tuples and untyped values on Codex.
+
+### Let the agent ask a question
+
+An agent sometimes needs a decision that only a person can make. The tool has no outcome for that,
+because your schema can say it: a union of an answer and a question.
+
+```ts
+const Reply = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('plan'), steps: z.array(z.string()) }),
+  z.object({ kind: z.literal('question'), question: z.string(), findings: z.string() }),
+]);
+const reply = await ctx.roster.Reader.value('plan/0', { prompt, schema: Reply });
+if (reply.kind === 'question') {
+  const answer = await ctx.ask('question/0', {
+    prompt: reply.question,
+    details: reply.findings,
+    schema: z.string(),
+  });
+  // Ask the agent again under a new step ID, with the findings and the answer in its prompt.
+}
+```
+
+The step is complete either way, so its work is saved while the run waits for the person, and no
+session stays open. The next step is a new session. It knows only what its prompt says, so ask for
+the findings together with the question.
+[`agent-question.workflow.ts`](../examples/patterns/agent-question.workflow.ts) is the whole loop,
+with a limit on the questions. `ctx.ask` takes one line of at most 1024 characters as its `prompt`.
+When the schema says so too, the agent corrects a longer question itself. Use `decline` for a task
+that cannot be done, and not for a question: it fails the step.
 
 ### What a resume does with a saved report
 
@@ -544,6 +627,11 @@ doctor fails closed if the argv does not carry it), and removes those copies aft
 modify user profile files. The inherited-defaults check reads selected native or legacy profile
 defaults separately. Project/managed layers can still change actual defaults; this inspection is not
 an effective-config resolver.
+
+The probe offers the report tool, as a [typed call](#answers-through-the-report-tool) does. The argv
+check fails when the program does not start it, although the rejection came as expected. The probe
+leaves out one key of its Codex configuration, `tool_input_schema_max_bytes`: Codex 0.157.1 ignores
+it in a call, and refuses it under the `--strict-config` of the probe.
 
 The exact-argv probe runs whenever the binary answered `--version`, whatever the version grade, and
 is reported independently of it. Authentication, transport, unknown flags, any other stderr warning,

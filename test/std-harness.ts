@@ -16,17 +16,19 @@ import {
   type WorkflowDefinition,
   type WorkflowResult,
 } from '../src/index.js';
+import { reply as answered } from './setup/reply.js';
 
 /** What a reply function may return: text, a JSON value (serialized), or a thrown error. */
 export type Reply = (request: HarnessRequest) => unknown;
 
 /**
  * A harness that answers every call through `reply`. A string reply is sent as-is; any other
- * value is serialized as JSON, so a structured call's reply is the object its schema expects.
+ * value is serialized as JSON, so a structured call's reply is the object its schema expects. It
+ * stands in for the built-in adapters, so a structured call reports, as it does by default.
  * Throwing from `reply` fails the attempt with that error.
  */
 export class ScriptedHarness implements Harness {
-  public readonly kind = 'std-fixture';
+  public readonly kind = 'cli';
   public readonly calls: HarnessRequest[] = [];
   public constructor(private readonly reply: Reply) {}
 
@@ -37,11 +39,7 @@ export class ScriptedHarness implements Harness {
     invocation.signal.throwIfAborted();
     this.calls.push(request);
     const value: unknown = await this.reply(request);
-    return {
-      text: typeof value === 'string' ? value : JSON.stringify(value),
-      sessionId: null,
-      usage: { inputTokens: null, outputTokens: null, costUsd: null },
-    };
+    return answered(typeof value === 'string' ? value : JSON.stringify(value), invocation);
   }
 
   /** The fully qualified step IDs called so far, in call order. */

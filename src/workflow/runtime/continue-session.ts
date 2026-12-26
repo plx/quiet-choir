@@ -282,6 +282,8 @@ export function continueMessage({ session, answer, rules, schema }: ContinueMess
     stopped(session) ||
     ['timeout', 'idle-timeout', 'output-limit'].includes(session.errorKind ?? '');
   const accepted = session.report?.accepted !== undefined;
+  // How the session answered, which need not be how the call answers now.
+  const last = session.report === undefined ? 'answer' : 'report';
   // An accepted report that counts breaks no rule of its own time.
   const why = accepted && rules !== undefined ? 'the rules have changed' : whyEnded(session);
   const then = answer === 'report' ? 'call report' : 'give your final answer';
@@ -296,9 +298,7 @@ export function continueMessage({ session, answer, rules, schema }: ContinueMess
           `The capture failed with this error. If its cause is in the files, correct that first:\n${String(session.error).trim()}`,
         ]
       : []),
-    ...(rules === undefined
-      ? []
-      : [`Your last ${answer === 'report' ? 'report' : 'answer'} breaks these rules:\n${rules}`]),
+    ...(rules === undefined ? [] : [`Your last ${last} breaks these rules:\n${rules}`]),
     ...(schema === undefined
       ? []
       : [

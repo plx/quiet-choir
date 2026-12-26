@@ -153,6 +153,47 @@ describe('a retry', () => {
     },
   );
 
+  it.for([
+    ['claude', 'native', 'report'],
+    ['claude', 'report', 'native'],
+    ['codex', 'native', 'report'],
+    ['codex', 'report', 'native'],
+  ] as const)(
+    'goes on with a session of %s that answered by %s when the call now answers by %s',
+    async ([program, before, now], { cwd: root, runs }) => {
+      const text = (id: string): JsonValue => ({ text: JSON.stringify({ id }) });
+      const base: Scenario = {
+        program,
+        root,
+        sessions:
+          before === 'native'
+            ? [[text('T9')], [report('T1')]]
+            : [[report('T9'), { text: 'I am done.' }], [text('T1')]],
+      };
+      const scenario: Scenario = { ...base, answer: before };
+      await expect(
+        runs.run(continuedWorkflow(scenario), continuedOptions(scenario)),
+      ).rejects.toThrow('id: not T1');
+      // The report tool is what a call gets that says nothing.
+      const changed: Scenario = now === 'native' ? { ...base, answer: now } : base;
+      const run = await runs.run(continuedWorkflow(changed), {
+        ...continuedOptions(changed),
+        resume: true,
+      });
+      expect(run.output).toEqual({ id: 'T1' });
+      const [first, second] = attempts(run);
+      expect(second?.continues?.attempt).toBe(1);
+      expect([first, second].map((attempt) => attempt?.report !== undefined)).toEqual([
+        before === 'report',
+        now === 'report',
+      ]);
+      expect(second?.continues?.message.split('\n').slice(2)).toEqual([
+        `Your last ${before === 'native' ? 'answer' : 'report'} breaks these rules:`,
+        '- id: not T1',
+      ]);
+    },
+  );
+
   it("goes on in another home of a Codex call with instructions 'none'", async ({
     cwd: root,
     runs,

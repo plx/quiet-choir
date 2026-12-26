@@ -22,6 +22,9 @@
   warning after a resume through another launcher and would save a machine path. Adapters therefore
   need no launcher, and the harness kit does not change. The doctor's own verdict line is computed
   per invocation and does start with the launcher.
+- Amended by #24 on 2026-12-26: the exact-argv probe offers the report tool, as a typed call does
+  ([ADR 0071](0071-answer-through-a-report-tool.md#amendment-the-tool-is-the-default-24)), and fails
+  when the program does not start its server. Without the tool every typed call would fail.
 
 ## Context
 

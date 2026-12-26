@@ -352,6 +352,28 @@ describe('what the agent is told', () => {
     );
   });
 
+  it('names the last answer as the session gave it, whatever the call asks for now', () => {
+    const session = attempt(1, { errorKind: 'schema' });
+    const told = (report: AttemptRecord['report'], answer: 'report' | 'native') =>
+      continueMessage({
+        session: { ...session, ...(report === undefined ? {} : { report }) },
+        answer,
+        rules: '- id: not T1',
+      }).split('\n');
+    expect(told(undefined, 'report')).toEqual([
+      'This session ended before a report was accepted (reason: broken rules).',
+      todo('call report'),
+      'Your last answer breaks these rules:',
+      '- id: not T1',
+    ]);
+    expect(told({ rejected: 1 }, 'native')).toEqual([
+      'This session ended before its answer was accepted (reason: broken rules).',
+      todo('give your final answer'),
+      'Your last report breaks these rules:',
+      '- id: not T1',
+    ]);
+  });
+
   it.each<[Partial<AttemptRecord>, string]>([
     [{ errorKind: 'turn-limit' }, 'This session ended before a report was accepted (reason: turn'],
     [{ errorKind: 'no-report' }, '(reason: no report)'],

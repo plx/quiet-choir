@@ -79,7 +79,7 @@ function callIssue(field: string, message: string): z.core.$ZodIssue {
 }
 
 /**
- * The runtime's side of `answerBy: 'report'` for one attempt: it judges reports one at a time,
+ * The runtime's side of an attempt whose agent reports: it judges reports one at a time,
  * enforces the limits of a session, and saves each verdict before it returns it, so the agent never
  * reads "Accepted" for something that can be lost. The first accepted report or refusal stands.
  * @internal
