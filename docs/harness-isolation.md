@@ -28,6 +28,11 @@ back in. `strictMcpConfig: false` is rejected under restricted mode. Plugin path
 their changing filesystem contents are not snapshotted. Settings and MCP configuration are trusted
 code/configuration, not inert descriptions.
 
+A call with a `schema` has one MCP server and its hooks from quiet-choir itself, on both programs
+and in both modes, also with `tools: []`: the
+[report tool](harness-controls.md#answers-through-the-report-tool). It takes the answer and can do
+nothing else, so it needs no grant and is in no manifest.
+
 Claude's file tools are confined to the working directories, including `addDirs`. Naming `Bash` in
 `tools` makes it available again; this does not confine arbitrary shell commands. Writes to
 protected settings, Git, and tool-configuration files require a human or permission handler;

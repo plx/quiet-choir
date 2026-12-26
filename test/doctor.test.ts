@@ -81,7 +81,11 @@ if(a.includes('--help')) {console.log(${JSON.stringify(provider === 'claude' ? c
 if(a.includes('abc')) {console.error(mode==='hidden'?'unknown option --max-turns':"argument 'abc' is invalid. must be a number");process.exit(1);}
 if(a.some(v=>v.includes('quiet-choir-missing-'))) {console.error('System prompt file not found');process.exit(1);}
 const paths = a.filter(v=>v.startsWith('--image=')).map(v=>v.slice(8));
-for(let i=0;i<a.length;i++) if(['--system-prompt-file','--append-system-prompt-file','--agents','--settings','--mcp-config','--output-schema'].includes(a[i])) paths.push(a[i+1]);
+for(let i=0;i<a.length;i++) if(['--system-prompt-file','--append-system-prompt-file','--agents','--settings','--mcp-config'].includes(a[i])) paths.push(a[i+1]);
+// The real programs start the server of the report tool and list its tools before the first request.
+const tools=(provider==='claude'?JSON.parse(fs.readFileSync(a[a.indexOf('--mcp-config')+1],'utf8')).mcpServers['quiet-choir'].args:JSON.parse(a.find(v=>v.startsWith('mcp_servers.quiet-choir.args=')).slice(29)))[1];
+paths.push(tools,tools+'/tools.json');
+if(!has('no-tool')) fs.writeFileSync(tools+'/listed','');
 if(provider==='codex') {paths.push(process.env.CODEX_HOME,process.env.CODEX_HOME+'/quiet-choir-probe.config.toml');if(fs.existsSync(process.env.CODEX_HOME+'/auth.json')) paths.push(process.env.CODEX_HOME+'/auth.json');}
 fs.writeFileSync(${JSON.stringify(join(directory, `${provider}-paths`))},JSON.stringify(paths.map(path=>({path, mode:fs.statSync(path).mode&511}))));
 if(provider==='codex'&&!(a.includes('model_reasoning_effort="bogus"')&&a.includes('--model')&&a[a.indexOf('--model')+1].startsWith('quiet-choir-nonexistent-'))) throw Error('probe could run inference');
@@ -111,7 +115,7 @@ if(provider==='codex'&&model){
   out=[{type:'thread.started',thread_id:'00000000-0000-4000-8000-000000000000'},{type:'item.completed',item:{id:'item_0',type:'error',message:'Model metadata for '+q+sent+q+' not found. Defaulting to fallback metadata; this can degrade performance and cause issues.'}},{type:'turn.started'},{type:'error',message:error},{type:'turn.failed',error:{message:error}}].map((line)=>JSON.stringify(line)).join('\\n')+'\\n';
 }
 if(provider==='codex'&&(has('tokens')||has('output'))) out=out.replace('{"type":"turn.failed",','{"type":"turn.failed","usage":{"input_tokens":'+(has('tokens')?1:0)+',"cached_input_tokens":0,"output_tokens":'+(has('output')?1:0)+'},');
-if(provider==='codex'&&a.includes('--output-schema')&&(mode==='linger'||(mode==='plugin-sync'&&!a.includes('features.plugins=false')))) require('node:child_process').spawn('/bin/sleep',['5'],{stdio:'ignore'}).unref();
+if(provider==='codex'&&a.includes('exec')&&(mode==='linger'||(mode==='plugin-sync'&&!a.includes('features.plugins=false')))) require('node:child_process').spawn('/bin/sleep',['5'],{stdio:'ignore'}).unref();
 process.stdout.write(out);process.exit(1);
 `,
     { mode: 0o700 },
@@ -145,10 +149,11 @@ it('runs five checks per harness using full adapter argv and proves zero inferen
     .split('\n')
     .map((line) => JSON.parse(line) as { harness: string; args: string[] });
   const claude = calls.find(
-    (call) => call.harness === 'claude' && call.args.includes('--json-schema'),
+    (call) => call.harness === 'claude' && call.args.includes('--mcp-config'),
   )?.args;
   const codex = calls.find(
-    (call) => call.harness === 'codex' && call.args.includes('--output-schema'),
+    (call) =>
+      call.harness === 'codex' && call.args.includes('mcp_servers.quiet-choir.required=true'),
   )?.args;
   expect(claude).toEqual(
     expect.arrayContaining([
@@ -209,6 +214,20 @@ it.for(['auth', 'cost', 'tokens', 'cache', 'unknown', 'warning'])(
     expect(report.zeroInference).toBe(mode === 'warning');
   },
 );
+it.for(['claude', 'codex'] as const)(
+  'fails the exact-argv check when %s does not start the report tool',
+  async (provider, { directory }) => {
+    const report = await probeHarnessContracts(
+      await probeOptions(directory, provider, 'ok+no-tool'),
+    );
+    expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
+    expect(argv(report)?.message).toMatch(
+      /^The program did not start the report tool, through which a typed call answers\. Verified/u,
+    );
+    // It still spent nothing.
+    expect(report.zeroInference).toBe(true);
+  },
+);
 it.for(['claude', 'codex'] as const)('detects %s enum drift', async (provider, { directory }) => {
   const path = await binary(directory, provider, 'enums');
   const report = await probeHarnessContracts({
@@ -229,7 +248,10 @@ it('detects hidden flag drift', async ({ directory }) => {
 });
 const callsLog = async (directory: string): Promise<string> =>
   readFile(join(directory, 'calls'), 'utf8');
-const probeArgv = { claude: '--json-schema', codex: '--output-schema' } as const;
+const probeArgv = {
+  claude: '--mcp-config',
+  codex: 'mcp_servers.quiet-choir.required=true',
+} as const;
 const version = (report: DoctorReport) => report.checks.find((check) => check.check === 'version');
 const argv = (report: DoctorReport) => report.checks.find((check) => check.check === 'argv');
 const probeOptions = async (directory: string, provider: 'claude' | 'codex', mode: string) => ({
@@ -279,7 +301,7 @@ it.for([
     expect(version(report)).toMatchObject({ status: 'fail', ok: false });
     expect(version(report)?.message).toContain(phrase);
     expect(argv(report)).toMatchObject({ status: 'pass', ok: true });
-    expect(await callsLog(directory)).toContain('--output-schema');
+    expect(await callsLog(directory)).toContain(probeArgv.codex);
     expect(report).toMatchObject({ ok: false, verdict: 'blocked', zeroInference: true });
   },
 );
@@ -401,7 +423,7 @@ it('rejects invalid Codex config with a redacted error before spawning the argv 
   expect(argv(report)?.message).toContain('Invalid TOML in Codex configuration');
   expect(JSON.stringify(report)).not.toContain(secret);
   expect(report.checks.map((check) => check.message).join('\n')).not.toContain(secret);
-  expect(await callsLog(directory)).not.toContain('--output-schema');
+  expect(await callsLog(directory)).not.toContain(probeArgv.codex);
 });
 it.for([
   {
@@ -440,7 +462,7 @@ it.for([
       'version',
     ]);
     expect(version(report)).toMatchObject({ status: 'pass', ok: true });
-    expect(await callsLog(directory)).not.toContain('--output-schema');
+    expect(await callsLog(directory)).not.toContain(probeArgv.codex);
     expect(report).toMatchObject({ ok: false, zeroInference: false, verdict: 'blocked' });
   },
 );
@@ -495,7 +517,7 @@ it('blocks an argv probe failure and still reports the probe check', async ({ di
   const report = await probeHarnessContracts(await probeOptions(directory, 'claude', 'auth'));
   expect(argv(report)).toMatchObject({ status: 'fail', ok: false });
   expect(report).toMatchObject({ ok: false, verdict: 'blocked' });
-  expect(await callsLog(directory)).toContain('--json-schema');
+  expect(await callsLog(directory)).toContain(probeArgv.claude);
 });
 it('retains an earlier cost failure across a later zero-cost provider', async ({ directory }) => {
   const report = await probeHarnessContracts({
