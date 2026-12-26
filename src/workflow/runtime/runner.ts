@@ -3690,7 +3690,7 @@ export async function runWorkflow<
               },
               `Step "${id}" agent request`,
             ) as unknown as HarnessRequestInput<ClaudeOptions & CodexOptions>;
-            if (structured && !replayOnly) assertSynchronous(schema, request.outputSchema, id);
+            if (structured && !replayOnly) assertSynchronous(schema, request.outputSchema);
           } catch (cause) {
             throw new Error(`Step ${id}: ${message(cause)}`, { cause });
           }

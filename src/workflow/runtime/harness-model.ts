@@ -103,7 +103,7 @@ export interface AgentRequest<O extends AgentOptions = AgentOptions> {
 
 /** One registered adapter; the runtime owns durability, validation and invocation admission. */
 export interface HarnessAdapter<O extends AgentOptions = AgentOptions> {
-  /** Execution provenance, outside semantic identity; see `Harness.kind` for what `'cli'` promises. */
+  /** Execution provenance, outside semantic identity; see `Harness.kind` for what some kinds promise. */
   readonly kind?: string;
   /** Pure effective limits; constructors and defaults must not launch agent work. */
   policyDefaults?(): ExecutionPolicy;

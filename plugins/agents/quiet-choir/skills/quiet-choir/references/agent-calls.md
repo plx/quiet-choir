@@ -52,8 +52,9 @@ and `decline({ reason })`. The original schema checks each report at once, refin
 `superRefine`) included. A refused one lists one `path: message` line per broken rule, and the agent
 corrects it in the same session. So put the rules of an answer into the schema, and do not write
 into the prompt how to answer. The schema may have any root and any shape that converts to JSON
-Schema (no transforms, class values, maps, dates or bigints), and its refinements must be
-synchronous; else the call fails before the agent starts.
+Schema (no transforms, class values, maps, dates or bigints); else the call fails before the agent
+starts. Its refinements must be synchronous. Most asynchronous ones are refused then too; one that
+is missed, such as in a later branch of a union, fails the attempt after the work.
 
 - A session gets 5 refused reports, or 3 in a row for the same rules at the same places. The attempt
   then fails with kind `schema`.
@@ -92,7 +93,8 @@ const { label } = await ctx.codex.value(`sort/${index}`, {
 Only a call takes `answerBy`, also one through a roster entry or a bound agent; the entry and `bind`
 do not. A finished step replays, whatever `answerBy` says now, and an unfinished one goes on with
 its last session in either way. An adapter of your own in the place of Claude Code or Codex gets
-`'native'` calls, unless its `kind` is `'cli'` or the call says `'report'`.
+report calls when its `kind` is `'cli'`, `'fixture'` or `'dry-run'`. With another `kind`, or none,
+it gets `'native'` calls, unless the call says `'report'`.
 
 ### What a resume does with a saved report
 

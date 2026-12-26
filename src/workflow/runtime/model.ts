@@ -383,9 +383,9 @@ export interface AgentOptions {
  *
  * The default is `'report'` on Claude Code and Codex, through `CliHarness`, `ClaudeAdapter` and
  * `CodexAdapter`, and in the fixtures and dry runs that stand in for them. Another adapter in their
- * place gets it when its `kind` is `'cli'`, and else has to be asked, because it may not know
- * {@link HarnessInvocation.report}. A registered harness reports when it declares
- * `structuredOutput: 'tool'`, and only then.
+ * place gets it when its `kind` is `'cli'`, `'fixture'` or `'dry-run'`, and else has to be asked,
+ * because it may not know {@link HarnessInvocation.report}. A registered harness reports when it
+ * declares `structuredOutput: 'tool'`, and only then.
  */
 export type AnswerBy = 'report' | 'native';
 
@@ -627,8 +627,9 @@ export interface Harness {
   /**
    * Checkpoint provenance; changing a recorded kind requires explicit authorization. Defaults to
    * custom. `'cli'` says that the adapter runs the installed Claude Code and Codex as `CliHarness`
-   * does, so typed calls answer through `invocation.report` by default ({@link AnswerBy}). A wrapper
-   * that forwards the invocation should forward the kind too.
+   * does, and `'fixture'` and `'dry-run'` that it stands in for them without a program. Typed calls
+   * then answer through `invocation.report` by default ({@link AnswerBy}). A wrapper that forwards
+   * the invocation should forward the kind too.
    */
   readonly kind?: string;
   /**

@@ -25,6 +25,23 @@ export function synthesizeOutput(
   stepId: string,
   section?: 'calls' | 'exec' | 'decisions' | 'steps',
 ): JsonValue {
+  return synthesize(schema, stepId, section, true);
+}
+
+/**
+ * A value of the right types, whose patterns, formats and limits nobody checked. That is much cheaper
+ * than {@link synthesizeOutput}, which compiles a validator for every node. @internal
+ */
+export function roughSample(schema: JsonValue): JsonValue {
+  return synthesize(schema, 'sample', undefined, false);
+}
+
+function synthesize(
+  schema: JsonValue,
+  stepId: string,
+  section: Parameters<typeof synthesizeOutput>[2],
+  checked: boolean,
+): JsonValue {
   const remedy =
     section === undefined
       ? 'Supply an explicit output for it.'
@@ -44,6 +61,7 @@ export function synthesizeOutput(
     const node = object(raw);
     if (!node) return fail(path, 'expected a JSON Schema object');
     const accept = (value: JsonValue): JsonValue => {
+      if (!checked) return value;
       try {
         const validation: Node = {
           ...node,
@@ -206,7 +224,9 @@ export function synthesizeOutput(
           continue;
         put(key, properties[key] ?? node['additionalProperties'] ?? {});
       }
-      const minimum = typeof node['minProperties'] === 'number' ? node['minProperties'] : 0;
+      // A rough sample shows an entry of a record too, because its value can have rules.
+      const least = !checked && object(node['additionalProperties']) ? 1 : 0;
+      const minimum = typeof node['minProperties'] === 'number' ? node['minProperties'] : least;
       if (minimum > 1000) return fail(path, 'object sample exceeds 1000 properties');
       for (let index = 0; Object.keys(result).length < minimum; index++) {
         const key = `dry-run-key-${String(index)}`;

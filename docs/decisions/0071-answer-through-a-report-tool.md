@@ -223,8 +223,11 @@ answer, and the message says whether its last report or its last answer broke th
 `CodexAdapter`, and a fixture or a dry run in their place, so that a rehearsal takes the way of the
 real run. An adapter of the operator in the place of Claude Code or Codex may know nothing of
 `invocation.report`. Its agent would work, and the call would then fail with `no-report`. So it
-keeps `'native'`, which is what the two harnesses declare, unless its `kind` is `'cli'` or the call
-asks. Registered harnesses do what they declare.
+keeps `'native'`, which is what the two harnesses declare, unless the call asks. The runtime tells
+them apart by `kind`: `'cli'`, `'fixture'` and `'dry-run'` report. An adapter of the operator that
+has one of these kinds therefore gets report calls. That is wanted for a wrapper around a built-in
+adapter, which forwards the kind, and a fake that borrows one has to know the tool. Registered
+harnesses do what they declare.
 
 **What it costs beyond native output,** counted with a scripted model on Claude Code 2.1.283 and
 2.1.358 and Codex 0.157.1 and 0.180.0: nothing on Claude Code, whose own structured output is a tool
@@ -243,8 +246,10 @@ convert to JSON Schema works in neither way, so its message does not. Every sche
 offered: 52 shapes, and the 189 different schemas that the packages, the standard library, the
 examples, the comparisons and their tests use, were listed to the four versions above. None was left
 out, and the 189 reached the model whole. New is the refusal of an asynchronous refinement, for
-native output too. Zod tells it only while it checks a value, so the runtime lets it check a made-up
-one before the session starts.
+native output too. Zod shows it only while it checks a value, so the runtime lets it check a made-up
+one before the session starts. The value has the right types and nothing more, because Zod runs a
+refinement also beside a broken pattern or length. One value does not reach every branch of a union,
+so a few are still found only when the answer comes, and fail the attempt.
 
 **The doctor offers the tool.** Its argv probe (0040) has the arguments of a typed call, and fails
 when the program does not start the server of the tool.

@@ -167,18 +167,19 @@ long silent reasoning ends the same way on every retry, so a too-small deadline 
 retries into repeated failures.
 
 Each attempt's `diagnostics.toolUses` counts tool calls from the parsed stream (not from the lossy
-progress events): Claude assistant `tool_use` blocks by ID, without the `StructuredOutput` tool that
-carries structured output, and distinct Codex `command_execution`, `file_change`, `mcp_tool_call`
-and `web_search` items, counted from the header when the parser skips an oversized line. Codex
-0.180.0 also shows a `tool_call` item for each tool without an item type of its own, such as
-`view_image`, and that counts too; older versions show nothing for those tools. A Codex
-`tool_search`, which only finds a deferred MCP tool, does not count; the call that follows does. The
-`mcp_tool_call`, `tool_call` and `web_search` item shapes are pinned by the captures in
-`test/fixtures/harness-tools/`. A skipped oversized Claude assistant line leaves a zero count
-unknown (`null`). When the entry's `expectsToolUse` is true and a completed attempt reports
-`toolUses: 0`, the step records a `no-tool-use` warning, which the completed `agent.finished` event
-carries in `warnings` and the CLI logs at warn level ([roster](roster.md#recovery-and-diagnostics)).
-The warning never fails the attempt.
+progress events): Claude assistant `tool_use` blocks by ID, and distinct Codex `command_execution`,
+`file_change`, `mcp_tool_call` and `web_search` items, counted from the header when the parser skips
+an oversized line. The calls that hand in the answer do not count: those of the report tool on
+either program, and Claude's `StructuredOutput` with `answerBy: 'native'`. Codex 0.180.0 also shows
+a `tool_call` item for each tool without an item type of its own, such as `view_image`, and that
+counts too; older versions show nothing for those tools. A Codex `tool_search`, which only finds a
+deferred MCP tool, does not count; the call that follows does. The `mcp_tool_call`, `tool_call` and
+`web_search` item shapes are pinned by the captures in `test/fixtures/harness-tools/`. A skipped
+oversized Claude assistant line leaves a zero count unknown (`null`). When the entry's
+`expectsToolUse` is true and a completed attempt reports `toolUses: 0`, the step records a
+`no-tool-use` warning, which the completed `agent.finished` event carries in `warnings` and the CLI
+logs at warn level ([roster](roster.md#recovery-and-diagnostics)). The warning never fails the
+attempt.
 
 Custom adapters own both features. A `HarnessRequest` carries the resolved `idleTimeoutMs` in its
 options when the adapter's option schema has that key (`defineHarness` adds it); pass it to
@@ -217,15 +218,18 @@ identity, and a finished step replays whatever it says. An unfinished step goes 
 session in either way, also when the last session used the other one.
 
 The tool is the default with `CliHarness`, `ClaudeAdapter` and `CodexAdapter`, and with the fixtures
-and dry runs that stand in for them. An adapter of your own in the place of Claude Code or Codex
-gets `'native'` calls, unless its `kind` is `'cli'` or the call asks for the tool, because it may
-not know how to offer it. Registered harnesses do what they declare.
+and dry runs that stand in for them. An adapter of your own in the place of Claude Code or Codex may
+not know how to offer it, and only its `kind` says so. With the kind `'cli'`, `'fixture'` or
+`'dry-run'` it stands in for one of these and gets report calls. With another `kind`, or none, it
+gets `'native'` calls, unless the call asks for the tool. Registered harnesses do what they declare.
 
 A schema may have any root, such as a list, and may have tuples, records, loose objects and untyped
 values on both programs. It must still convert to JSON Schema, because that is what the agent reads:
 with a transform, a class value, a map, a date or a bigint the call fails before the agent starts,
-also with `answerBy: 'native'`. Its refinements must be synchronous. With an asynchronous one the
-call fails before the agent starts too; to find it, quiet-choir checks one made-up value.
+also with `answerBy: 'native'`. Its refinements must be synchronous. To find an asynchronous one
+before the agent starts, quiet-choir checks one made-up value, and the call fails then too. That
+finds most of them, but not, for example, one in a later branch of a union. Then nobody can judge
+the report, and the attempt fails.
 
 | Limit                          | Value                                                             |
 | ------------------------------ | ----------------------------------------------------------------- |
@@ -310,6 +314,10 @@ const { label } = await ctx.codex.value(`sort/${index}`, {
   answerBy: 'native',
 });
 ```
+
+Say it on each such call, because a roster entry and `bind` do not take `answerBy`. The Codex option
+`structuredOutput` counts only on such a call. On one that reports it has no effect, also when the
+roster entry sets it.
 
 Keep the tool when the schema has refinements, or a shape that native output cannot take: a list or
 a union at the root on Claude Code, tuples and untyped values on Codex.

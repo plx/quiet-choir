@@ -103,11 +103,12 @@ This fake harness performs no paid calls. It has no `kind`, so the typed call as
 output: JSON text for `request.outputSchema`. An adapter that hands typed answers to
 `invocation.report` instead, as `CliHarness` does, sets `kind: 'cli'`, and a wrapper around
 `CliHarness` forwards its kind ([the report tool](agent-calls.md#answers-checked-in-the-session)).
-Use `new CliHarness()` for real installed CLIs. Its options are `claudeBinary`, `codexBinary`,
-`maxRetainedBytes` (default 8 MiB), `maxStreamBytes` (default 1 GiB), legacy `maxOutputBytes`
-(retention alias), and `killGraceMs` (default 3000 ms between SIGTERM and SIGKILL). Those adapter
-settings are not automatically added to the workflow fingerprint; account for semantic changes in
-your version or caller-supplied fingerprint.
+The kinds `'fixture'` and `'dry-run'` get report calls too, so do not borrow them for a fake that
+returns JSON text. Use `new CliHarness()` for real installed CLIs. Its options are `claudeBinary`,
+`codexBinary`, `maxRetainedBytes` (default 8 MiB), `maxStreamBytes` (default 1 GiB), legacy
+`maxOutputBytes` (retention alias), and `killGraceMs` (default 3000 ms between SIGTERM and SIGKILL).
+Those adapter settings are not automatically added to the workflow fingerprint; account for semantic
+changes in your version or caller-supplied fingerprint.
 
 For CLI rehearsals, use `--harness fixture:./fixtures.json` or `--dry-run`; no embedding wrapper is
 needed. The public `FixtureHarness` accepts the same ordered fixture rules. `CliHarness.plan()`

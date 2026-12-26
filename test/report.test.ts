@@ -45,6 +45,7 @@ import { fixturesFromRun } from '../src/workflow/loader/fixtures.js';
 import { RehearsalHarness } from '../src/workflow/loader/rehearsal.js';
 import type { AttemptReport } from '../src/workflow/runtime/record.js';
 import { ReportGate } from '../src/workflow/runtime/report-gate.js';
+import { assertSynchronous, schemaJson } from '../src/workflow/runtime/schema.js';
 import { it, type RunScope } from './setup/state-dir.js';
 
 type Program = 'claude' | 'codex';
@@ -619,6 +620,10 @@ describe('a call', () => {
     ['a dry run', new RehearsalHarness({ kind: 'cli', config: {} }), true],
     ['an adapter of the operator', {}, false],
     ['one with a kind of its own', { kind: 'recorder' }, false],
+    // Only the kind says it, so an adapter that borrows one of these has to know the tool.
+    ["one with the kind 'cli'", { kind: 'cli' }, true],
+    ["one with the kind 'fixture'", { kind: 'fixture' }, true],
+    ["one with the kind 'dry-run'", { kind: 'dry-run' }, true],
   ])(
     'follows the call, and by default what %s can do',
     async ([, { kind }, reports], { stateDir, runs }) => {
@@ -750,11 +755,17 @@ describe('a call', () => {
     runs,
   }) => {
     const invoke = vi.fn<Harness['invoke']>();
+    const known = z.string().refine((value) => Promise.resolve(value !== ''));
     for (const [id, schema] of Object.entries({
-      refine: z.object({ id: z.string().refine((value) => Promise.resolve(value !== '')) }),
+      refine: z.object({ id: known }),
       superRefine: z.string().superRefine(async () => {
         await Promise.resolve();
       }),
+      // The made-up value breaks the pattern and the format, and the refinement still runs.
+      pattern: z.object({ id: z.string().regex(/^T\d+$/u), mail: z.email(), owner: known }),
+      record: z.record(z.string(), known),
+      // Its own failure on a made-up value stays out of the way.
+      rejects: z.array(z.string().refine(() => Promise.reject(new Error('No such file.')))),
     }))
       for (const answerBy of ['report', 'native'] as const) {
         const runId = `${id}-${answerBy}`;
@@ -771,6 +782,32 @@ describe('a call', () => {
         expect(rootCauseErrorKind(failed)).toBe('configuration');
       }
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('lets a schema through when each refinement is synchronous', () => {
+    const Tree: z.ZodType = z.lazy(() =>
+      z.discriminatedUnion('op', [
+        z.object({ op: z.literal('all'), left: Tree, right: Tree }),
+        z.object({ op: z.literal('any'), left: Tree, right: Tree }),
+        z.object({ op: z.literal('leaf') }),
+      ]),
+    );
+    for (const schema of [
+      Tree,
+      z.object({}),
+      z.object({
+        paths: z.array(
+          z
+            .string()
+            .transform((path) => path)
+            .pipe(z.string()),
+        ),
+      }),
+      z.string().refine((text) => new URL(text).protocol === 'https:'),
+    ])
+      expect(() => {
+        assertSynchronous(schema, schemaJson(schema));
+      }).not.toThrow();
   });
 
   it('is what a tool adapter always gets, and what a prompted one refuses', async ({

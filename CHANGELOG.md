@@ -11,14 +11,17 @@
     report costs one more request to the model (on Claude Code none). A role whose `disallowedTools`
     take the tool away, such as `mcp__*`, and a Codex `config` with `hooks` are now refused for a
     typed call before anything starts; the message names both ways out. In a fixture file, `text` is
-    no longer the answer of a typed call: use `output`.
+    no longer the answer of a typed call: use `output`. An adapter of your own in the place of
+    Claude Code or Codex, such as a fake in your tests, now gets report calls when its `kind` is
+    `'cli'`, `'fixture'` or `'dry-run'`: hand the answer to `invocation.report`, or give it another
+    `kind` or none. The Codex option `structuredOutput` now needs `answerBy: 'native'` on the call;
+    without it, the option has no effect.
   - No step identity changes. Finished steps replay, and an unfinished step goes on with its last
     session, whichever way that one answered.
   - `CliHarness`, `ClaudeAdapter`, `CodexAdapter`, fixtures and dry runs have the new default. Your
-    own adapter in the place of Claude Code or Codex still gets `'native'` calls, unless its `kind`
-    is `'cli'`.
-  - A schema with an asynchronous refinement is refused before the agent starts. Before, the call
-    failed after the agent had done its work.
+    own adapter in their place still gets `'native'` calls when it has no `kind` or one of its own.
+  - Most schemas with an asynchronous refinement are refused before the agent starts. Before, the
+    call failed after the agent had done its work.
   - `configuration doctor` offers the report tool in its argv probe, and fails the check when the
     program does not start it.
   - The guide says when native output is the better choice, and the new recipe

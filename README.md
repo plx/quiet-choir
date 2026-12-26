@@ -229,8 +229,8 @@ conversation on disk, readable only by you, until the step is over;
 in its answer through a tool. The original Zod schema checks it in the session, refinements
 included, and the agent corrects a refused answer there. The schema may have any root, tuples,
 records, loose objects and untyped values. It must convert to JSON Schema (no transforms, class
-values, maps, dates or bigints), and its refinements must be synchronous, or the call fails before
-the agent starts. See
+values, maps, dates or bigints), or the call fails before the agent starts. Its refinements must be
+synchronous; most asynchronous ones are found then too, and any other fails the attempt. See
 [answers through the report tool](docs/harness-controls.md#answers-through-the-report-tool).
 
 `answerBy: 'native'` on a call uses the program's own structured output instead. It saves one
@@ -247,12 +247,12 @@ Unknown keys are not requested for loose objects. Tuples, `z.unknown()`/`z.any()
 are rejected locally; use named object properties or discriminated objects, give the value a
 concrete type, or request a `z.string()` and parse it locally.
 
-Choose `structuredOutput: 'strict'` to send a native Codex schema: use an object root, make every
-property required (use `.nullable()` for missing values), and avoid records, loose objects,
-discriminated unions, tuples, and untyped values (`z.unknown()`/`z.any()`).
-`checkCodexSchema(schema)` returns JSON paths and fixes before a workflow runs. Claude receives the
-original schema and requires an object root; other Codex restrictions and wire transforms do not
-apply to it.
+Choose `structuredOutput: 'strict'` to send a native Codex schema (the option has no effect without
+`answerBy: 'native'` on the call): use an object root, make every property required (use
+`.nullable()` for missing values), and avoid records, loose objects, discriminated unions, tuples,
+and untyped values (`z.unknown()`/`z.any()`). `checkCodexSchema(schema)` returns JSON paths and
+fixes before a workflow runs. Claude receives the original schema and requires an object root; other
+Codex restrictions and wire transforms do not apply to it.
 
 `workflow validate` cannot inspect call-site schemas without running the body. Schema transforms and
 class-valued schemas cannot be converted to JSON Schema. `z.date()`, `z.void()`, `z.undefined()`,

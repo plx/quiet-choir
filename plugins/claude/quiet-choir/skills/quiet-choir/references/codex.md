@@ -102,9 +102,10 @@ typed findings. See [code review](code-review.md).
 Object calls hand in their answer
 [through the report tool](agent-calls.md#answers-checked-in-the-session), an MCP server that the
 adapter adds with `--config`. Any root, tuples, records, loose objects and untyped values work. The
-schema must convert to JSON Schema (no transforms, class values, maps, dates or bigints), and its
-refinements must be synchronous, or the call fails before the agent starts. Each report costs one
-more request to the model.
+schema must convert to JSON Schema (no transforms, class values, maps, dates or bigints), or the
+call fails before the agent starts, and its refinements must be synchronous. Each report costs one
+more request to the model. `structuredOutput` has no effect on such a call, not even from a roster
+entry.
 
 The rest of this section up to the event protocol is about `answerBy: 'native'`, for
 [many short calls](agent-calls.md#answers-checked-in-the-session). Such calls write JSON Schema to a

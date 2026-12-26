@@ -424,9 +424,9 @@ a detached copy and cannot mutate the checkpoint.
 
 ## Native structured output
 
-These rules hold for calls with `answerBy: 'native'`. Claude Code requires an object root and gets
-the original schema. The engine validates the answer locally after the session has ended, so
-refinements are local checks: restate them in the prompt.
+These rules, and the Codex option `structuredOutput`, hold only for calls with `answerBy: 'native'`.
+Claude Code requires an object root and gets the original schema. The engine validates the answer
+locally after the session has ended, so refinements are local checks: restate them in the prompt.
 
 Codex object calls then default to `structuredOutput: 'compat'`. The adapter encodes optionals,
 records, discriminated unions, loose objects, and non-object roots, then decodes before validating

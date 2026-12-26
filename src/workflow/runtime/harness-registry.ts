@@ -33,9 +33,9 @@ export function answersWithoutProgram({ kind }: Pick<Harness, 'kind'>): boolean 
 
 /**
  * Whether a typed call of a built-in harness answers through the report tool when nothing says
- * otherwise. The built-in adapters offer the tool, and a fixture or a dry run stands in for them. Any
- * other adapter in their place may know nothing of `invocation.report`, so it keeps `'native'`, which
- * is what the harness declares.
+ * otherwise. The built-in adapters offer the tool, and a fixture or a dry run stands in for them. An
+ * adapter with another kind may know nothing of `invocation.report`, so it keeps `'native'`, which is
+ * what the harness declares. Only the kind tells, so that a wrapper can forward it.
  * @internal
  */
 export function reportsByDefault(adapter: Pick<Harness, 'kind'>): boolean {
