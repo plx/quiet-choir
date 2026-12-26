@@ -162,5 +162,9 @@
         "description": "Execute and inspect workflows"
       }
     }
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false
   }
 }
