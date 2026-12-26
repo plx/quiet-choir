@@ -387,11 +387,11 @@
   `REVIEW.md`, and a warning says so. A role with `isolation: 'inherit'` follows the files of the
   default branch and counts as `exec`. A review refuses a role with a persona or with
   `onPermissionDenied: 'fail'`, among others; use the new role `std.roles.NativeReviewer`, which is
-  also in `std.rosters.readers` and `standard`. No real model has done such a review yet:
-  `npm run experiment:review` now also makes four paid Claude calls, each stopped at $3, and
-  `-- --only=claude` makes only those. A harness adapter gets the installed version as
-  `HarnessInvocation.cliVersion`. No existing step identity or record changes. Code that builds a
-  `WorkflowContext` of its own has to pass `claude.review` on. See
+  also in `std.rosters.readers` and `standard`. `npm run experiment:review` now also makes four paid
+  Claude calls, each stopped at $3, and `-- --only=claude` makes only those. In the first paid run,
+  all seven reviews by both programs came out as expected. A harness adapter gets the installed
+  version as `HarnessInvocation.cliVersion`. No existing step identity or record changes. Code that
+  builds a `WorkflowContext` of its own has to pass `claude.review` on. See
   [code review](docs/code-review.md).
 - Run Codex's own code review as an agent step (part of #670; new ADR 0072, amends ADR 0031, 0041
   and 0063). `ctx.codex.review(id, { target, focus? })` reviews commits and returns a typed

@@ -6,9 +6,11 @@ review is one durable step, like any agent call: it has a role, limits, retries,
 usage record. Its instructions are the vendor's, and they change with each release of the program.
 The reasons are in [ADR 0072](decisions/0072-run-a-harness-review-as-a-call.md).
 
-**Not tried with a real model yet.** Both reviews were tested against the real programs with a
-scripted model. How Claude Code's review behaves with a real one is open until a person has run
-[the paid script](../CONTRIBUTING.md#paid-experiments) (#670).
+**Tried with real models on a small change.** In a [paid run](../CONTRIBUTING.md#paid-experiments)
+(#670), Codex 0.179.0 and Claude Code 2.1.355 reviewed a change of about 40 lines, 7 times in all.
+Both found the planted mistake each time, accepted the change without it, and followed the `focus`.
+A review took 12 to 27 seconds. Claude reported $0.11 to $0.24 for each, and Codex 22,000 to 30,000
+tokens. A larger change costs more, and nobody has measured how much.
 
 ```ts
 import { defineRoster, defineWorkflow, z } from 'quiet-choir';
