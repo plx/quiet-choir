@@ -205,6 +205,13 @@ needs no test edit. `.github/dependabot.yml` applies the same policy.
   and never substituted. Its README calls the binding experimental. Rendered text is step identity,
   so a bump must leave the render goldens in `test/prompts.test.ts` unchanged; a moved golden is a
   gate, as in `test/schema-identity.test.ts` below.
+- `allowScripts` says `false` for `esbuild` and `fsevents`: npm must not run their install scripts.
+  Both packages contain a ready binary, so nothing here needs them. Decide about a new entry when
+  `npm ci` warns about one.
+- `npm audit` lists two moderate advisories for the `minimatch` 10.x of typedoc. Typedoc 0.28.20
+  calls a method that no fixed version has, and `npm audit fix --force` would install an old typedoc
+  instead, so do not run it. Typedoc only builds the API documentation, from the patterns in
+  `typedoc.json`, and `npm audit --omit=dev` finds nothing. An update of typedoc will end this.
 
 Dependabot proposes updates every Monday, and `.github/workflows/merge-dependabot.yml` lands the
 ones that need nobody. `scripts/merge-dependabot.mjs` squash-merges the oldest Dependabot pull
